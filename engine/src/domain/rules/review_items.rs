@@ -12,7 +12,8 @@
 //!   follow's merged path.
 //! - The review send (Task 10): an open read first decides a pending send
 //!   (`review_write::at_read`: the head checked, then [`Work::SubmitReview`], or a lost send
-//!   decided from the user's review), before the user's review is taken; an end clears it,
+//!   decided from the user's review; a lane send is judged by the lane again,
+//!   `lane_approval::after_read`), before the user's review is taken; an end clears it,
 //!   a taken-over PR's merge too. [`review_sent`] takes what the send came to;
 //!   [`sends_lost_at_restart`] marks the sends an engine restart cut off, at the resumed Board
 //!   commit; [`lost_wakes`] reads a lost send's PR again once a read can decide it.
@@ -24,6 +25,7 @@ use super::super::follow;
 use super::super::ids::{InboxId, ItemId, QuestionId};
 use super::super::inbox::InboxDoc;
 use super::super::item::Item;
+use super::super::lane_approval;
 use super::super::pr_facts::PrRead;
 use super::super::probe::GONE_CLOSED;
 use super::super::review_card;
@@ -86,7 +88,10 @@ pub(super) fn read(
         if let Some(review) = item.requested_review.as_mut() {
             review.checks = Some(HeadChecks::of(facts));
         }
-        sends.extend(review_write::at_read(id, item, facts, now, ctx.write_guard));
+        // A lane send is judged by the lane again after the head check (`lane_approval`); a
+        // row it drops asks its card below, as any held row.
+        let at_read = lane_approval::after_read(id, item, facts, now, ctx.write_guard);
+        sends.extend(at_read.ok().flatten());
         let before = item
             .requested_review
             .as_ref()
@@ -218,7 +223,8 @@ fn send_held(state: &HudState, id: &ItemId) -> bool {
 }
 
 /// What the send of review item `id`'s review (`event` at `commit`) came to (`result`), as
-/// `review_write::sent` says; nothing for an Item that is gone or no review item.
+/// `review_write::sent` says (through `lane_approval::sent`, which settles a lane send);
+/// nothing for an Item that is gone or no review item.
 pub(super) fn review_sent(
     state: &HudState,
     id: &ItemId,
@@ -231,7 +237,7 @@ pub(super) fn review_sent(
     }
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
-    let work = review_write::sent(id, item, (commit, event), result, now);
+    let work = lane_approval::sent(id, item, (commit, event), result, now);
     Some(Patch {
         state: Some(next),
         work,

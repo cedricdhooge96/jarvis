@@ -441,6 +441,7 @@ fn route_choice_offering(
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }
@@ -476,6 +477,7 @@ pub(crate) fn pick_choice(
         round: Some(round),
         dispute: None,
         link: proposals.link().map(str::to_owned),
+        lane: None,
         asked_at: now.clone(),
     }
 }

@@ -647,6 +647,7 @@ fn merge_choice(
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }
@@ -687,6 +688,7 @@ pub(crate) fn confirm_choice(
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }
@@ -972,6 +974,7 @@ pub(crate) fn ci_card(
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     };
     Some((id, question))
@@ -1487,6 +1490,7 @@ pub(crate) fn part_of_choice(item: &ItemId, number: u32, n: u32, now: &Timestamp
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }

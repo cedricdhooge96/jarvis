@@ -15,7 +15,9 @@
 
 use std::collections::BTreeMap;
 
+use super::fast_lane::step_is_automatic;
 use super::flow::named_flow;
+use super::flow_step::BuiltInStep;
 use super::quick_read;
 use super::review_items::{ReviewListing, ReviewStart, is_review_item};
 use super::review_write::ReviewEvent;
@@ -246,21 +248,42 @@ fn approves_in(note: Option<&str>, repo: &RepoName) -> bool {
         .any(|name| name == repo.as_str())
 }
 
-/// The note of a card over `rows` in `state` at `now`: the reads kept and by rule counted on
-/// the items' change facts, nothing stored. No repository approves by itself yet (Task 15
-/// passes them).
-fn card_note(state: &HudState, rows: &[StartRow], now: &Timestamp) -> String {
+/// The note of a card over `rows` in `state` (with `inbox`) at `now`: the reads kept and by
+/// rule counted on the items' change facts, nothing stored; then the rows' repositories whose
+/// Send review step is Automatic now (their lane approves by itself after Start), and of those
+/// the ones whose Merge step is Automatic too.
+fn card_note(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    rows: &[StartRow],
+    now: &Timestamp,
+) -> String {
     let items: Vec<&Item> = rows
         .iter()
         .filter_map(|row| state.items.get(&row.item))
         .collect();
+    let mut repos: Vec<RepoName> = Vec::new();
+    for repo in items.iter().filter_map(|item| item.repo_name()) {
+        if !repos.contains(&repo) {
+            repos.push(repo);
+        }
+    }
+    let automatic = |step: BuiltInStep| -> Vec<RepoName> {
+        repos
+            .iter()
+            .filter(|repo| step_is_automatic(state, inbox, repo, step))
+            .cloned()
+            .collect()
+    };
+    let automatic_in = automatic(BuiltInStep::SendReview);
+    let merges_in = automatic(BuiltInStep::Merge);
     let new = items.iter().filter(|item| is_new(item)).count();
     let kept = items.iter().filter(|item| quick_read::kept(item)).count();
     let by_rule = items
         .iter()
         .filter(|item| !quick_read::kept(item) && quick_read::by_rule(item, now).is_some())
         .count();
-    note(rows, new, kept, by_rule, &[], &[])
+    note(rows, new, kept, by_rule, &automatic_in, &merges_in)
 }
 
 /// Takes the Reviews batch's answered cards out of `state` but the first Start's: the items
@@ -293,7 +316,7 @@ pub(crate) fn card(
         }
         return GateStep::NoRows;
     }
-    let note = card_note(state, &rows, now);
+    let note = card_note(state, inbox, &rows, now);
     let on_the_open_card = |item: &ItemId| {
         open.iter().any(|id| {
             matches!(&state.questions[id], Question::Start { rows, .. }

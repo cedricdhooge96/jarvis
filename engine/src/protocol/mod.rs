@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent`, `unlisted` and `checks` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent`, `unlisted` and `checks` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -3716,9 +3716,11 @@ mod tests {
         // (`ReviewItemView`).
         // Task 13: `ReviewItemView.lane` (`LaneView`, `LaneHold`) and `CommandType`'s
         // `outOfLane`.
+        // Task 15: `Question` `choice`'s `lane` (`LaneFacts`, `LaneRow`), `InboxDoc`
+        // `batchSettings`' `approveLane`, and the lane view's docs.
         (
             50,
-            "e35ee75075f35be4bde00bad6670e18bf827b9b38064c56d0c048a04a105f3b8",
+            "d035a993261e889921ed2f1091cf838c8173d90645317b5aeacbe3b5ae4ed2ce",
         ),
     ];
 

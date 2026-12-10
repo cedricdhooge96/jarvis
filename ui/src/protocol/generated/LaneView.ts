@@ -11,12 +11,14 @@ export type LaneView = {
  */
 inLane: boolean, 
 /**
- * Why it is not, from the design's closed list; absent in the lane, and for a row with no
- * reason (its quick read is still to come, or the user's earlier change request or
- * comment, whose card says it).
+ * Why it is not, from the design's closed list; absent in the lane, and for a row out of
+ * it with no reason, which its card or its state says: its quick read is still to come,
+ * an earlier change request or comment of the user, a draft PR, a PR taken over, a round
+ * the user answered, or a review of the user still sending or not sent.
  */
 hold?: LaneHold, 
 /**
- * APPROVE n approves it with no confirm card (`fast_lane::approves_by_itself`).
+ * The Send review step approves it by itself, with no APPROVE n and no confirm card
+ * (`fast_lane::approves_by_itself`).
  */
 approvesByItself: boolean, };

@@ -8,6 +8,7 @@ use super::flow::FlowChange;
 use super::host::HostName;
 use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::Attachment;
+use super::lane_approval::LaneFacts;
 use super::plan_card::PlanCard;
 use super::pr_facts::CheckCounts;
 use super::pr_facts::MergeMethod;
@@ -504,6 +505,12 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         link: Option<String>,
+        /// The confirm card of APPROVE n's facts (`<batch>-approve-<k>`, the Review desk's
+        /// design §5.5, `lane_approval`): the PRs it approves and what a Confirm sends; absent
+        /// on any other `choice`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        lane: Option<LaneFacts>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },

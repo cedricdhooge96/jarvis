@@ -535,6 +535,12 @@ dropQuestions?: boolean,
  */
 remove?: boolean, 
 /**
+ * APPROVE n on the Reviews batch (the Review desk, Task 15, `lane_approval`): ask the
+ * confirm card over the fast lane's rows that wait for it; it goes alone. Absent:
+ * false.
+ */
+approveLane?: boolean, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 

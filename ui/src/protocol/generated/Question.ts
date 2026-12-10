@@ -6,6 +6,7 @@ import type { DisputeFacts } from "./DisputeFacts";
 import type { FlowChange } from "./FlowChange";
 import type { InboxId } from "./InboxId";
 import type { ItemId } from "./ItemId";
+import type { LaneFacts } from "./LaneFacts";
 import type { MergeFacts } from "./MergeFacts";
 import type { PlanCard } from "./PlanCard";
 import type { PrSize } from "./PrSize";
@@ -103,6 +104,12 @@ dispute?: DisputeFacts,
  * (one `<title> <url>` option per proposal).
  */
 link?: string, 
+/**
+ * The confirm card of APPROVE n's facts (`<batch>-approve-<k>`, the Review desk's
+ * design §5.5, `lane_approval`): the PRs it approves and what a Confirm sends; absent
+ * on any other `choice`.
+ */
+lane?: LaneFacts, 
 /**
  * When it was asked; an answer quotes it.
  */

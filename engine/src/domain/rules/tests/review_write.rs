@@ -181,7 +181,22 @@ fn a_change_request_in_flight_at_a_restart_is_not_sent_again() {
 fn a_guarded_lane_confirm_is_not_sent_at_the_next_run_without_the_guard() {
     let mut lane = send(ReviewEvent::Approve, SendPhase::Confirmed);
     lane.lane = true;
-    let (state, inbox) = sending(Some(lane));
+    let (mut state, inbox) = sending(Some(lane));
+    // Task 15: a lane send goes only for a row still in the lane at the read: Start opened it
+    // at the head the read finds.
+    let item = state.items.get_mut(&item_id(REVIEW)).unwrap();
+    let review = item.requested_review.as_mut().unwrap();
+    review.head = HEAD.to_owned();
+    review.changes.as_mut().unwrap().head = HEAD.to_owned();
+    review.read.as_mut().unwrap().head = HEAD.to_owned();
+    review.started = Some(crate::domain::review_items::ReviewStart {
+        head: HEAD.to_owned(),
+        request: 0,
+        card: qid("b1-1"),
+        at: left(),
+        automatic: false,
+        answered: false,
+    });
     let read = read_pr(&state, &inbox, read_with_mine(None));
     assert_eq!(submits(&read.work), 1);
     let read = read.state.unwrap();

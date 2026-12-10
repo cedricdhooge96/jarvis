@@ -92,6 +92,7 @@ mod died_in_work;
 mod end_paths;
 /// Review desk Task 13: the fast lane.
 mod fast_lane;
+mod lane_approval;
 mod no_clone;
 /// User-flow P4 Task 5: own steps at five points.
 mod own_steps;

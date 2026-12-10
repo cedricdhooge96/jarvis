@@ -487,6 +487,30 @@ mod tests {
         Ok(())
     }
 
+    /// Review desk Task 15 (design §5.5): the phone's APPROVE n and its Confirm are the
+    /// desktop's.
+    #[test]
+    fn a_remote_device_may_approve_the_lane() -> TestResult {
+        let approve = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-batch-settings-approve-lane.json"),
+        )?;
+        let confirm = inbox_add(
+            "r-2",
+            &json!({
+                "kind": "answer", "question": "b3-approve-1",
+                "questionAskedAt": "2026-12-07T10:00:00.000Z", "answer": "Confirm 2",
+                "attachments": [], "at": "2026-12-07T10:01:00.000Z", "doneAt": null,
+                "note": null
+            })
+            .to_string(),
+        )?;
+        for request in [approve, confirm] {
+            assert_eq!(admit(&request, Source::Remote), Ok(()));
+        }
+        Ok(())
+    }
+
     /// User-flow P3 Task 5 (spec §5.7): a remote device may pause, resume and stop one agent.
     #[test]
     fn a_remote_device_may_pause_resume_and_stop_an_agent() -> TestResult {

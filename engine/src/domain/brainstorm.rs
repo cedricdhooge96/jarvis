@@ -533,6 +533,7 @@ pub(crate) fn choice_card(
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     })
 }

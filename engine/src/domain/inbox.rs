@@ -817,6 +817,11 @@ pub enum InboxDoc {
         /// GitHub write. Absent: false.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         remove: bool,
+        /// APPROVE n on the Reviews batch (the Review desk, Task 15, `lane_approval`): ask the
+        /// confirm card over the fast lane's rows that wait for it; it goes alone. Absent:
+        /// false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approve_lane: bool,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.

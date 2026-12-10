@@ -2879,6 +2879,11 @@ fn take_doc(
             })
         }
         InboxDoc::AddWork { .. } => Some(Taking::Taken(take_add_work(state, id, doc, &taken_at))),
+        InboxDoc::BatchSettings {
+            approve_lane: true, ..
+        } => Some(lane_approval::take_approve_lane(
+            state, inbox, id, doc, &taken_at, ctx,
+        )),
         InboxDoc::BatchSettings { .. } => {
             views::take_batch_settings(state, inbox, id, doc, &taken_at, ctx)
         }
@@ -3112,6 +3117,12 @@ fn dispatched(
     // After the reads: a read stored in this commit makes its item due for a Review card.
     review_card::close_moved(&mut next, docs);
     for work in review_card::card_reads(state, &next, docs) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
+    // After the reads: a lane row whose read landed in this commit may be approved by itself.
+    for work in lane_approval::after_commit(&mut next, docs, ctx) {
         if !patch.work.contains(&work) {
             patch.work.push(work);
         }
@@ -15311,6 +15322,7 @@ pub(crate) mod ask_me;
 pub(crate) mod disputes;
 pub mod file_card;
 pub(crate) mod if_fails;
+pub(crate) mod lane_approval;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
 pub(crate) mod qa_decision;

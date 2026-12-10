@@ -185,7 +185,7 @@ pub struct ReviewItemView {
     /// Its head is in a fork, or the read did not say: it runs no code of the PR (no Run QA).
     pub head_in_fork: bool,
     /// Where it stands with the fast lane (`fast_lane::lane`); absent for a row Start did not
-    /// open at its head, which is on no part of the desk.
+    /// open at its head, or one that ended: such a row is on no part of the desk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lane: Option<LaneView>,
@@ -199,13 +199,15 @@ pub struct ReviewItemView {
 pub struct LaneView {
     /// It is in the fast lane: APPROVE n approves it, and it has no Review card.
     pub in_lane: bool,
-    /// Why it is not, from the design's closed list; absent in the lane, and for a row with no
-    /// reason (its quick read is still to come, or the user's earlier change request or
-    /// comment, whose card says it).
+    /// Why it is not, from the design's closed list; absent in the lane, and for a row out of
+    /// it with no reason, which its card or its state says: its quick read is still to come,
+    /// an earlier change request or comment of the user, a draft PR, a PR taken over, a round
+    /// the user answered, or a review of the user still sending or not sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hold: Option<LaneHold>,
-    /// APPROVE n approves it with no confirm card (`fast_lane::approves_by_itself`).
+    /// The Send review step approves it by itself, with no APPROVE n and no confirm card
+    /// (`fast_lane::approves_by_itself`).
     pub approves_by_itself: bool,
 }
 

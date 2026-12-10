@@ -4671,3 +4671,101 @@ fn a_send_confirmed_under_the_guard_is_not_sent_by_an_unguarded_engine() {
     assert_eq!(review_sends(&fake), 0);
     assert_eq!(fake.mutations(), Vec::<Value>::new());
 }
+
+// Review desk Task 15: APPROVE n end to end. The PRs acme/api#482 and #480 are put in the
+// store as Start left them in the lane (read at their heads, the change facts docs
+// only); the fake's reads find their checks green.
+
+/// The review item of acme/api#480.
+const OTHER: &str = "acme-api-480";
+/// The head of acme/api#480 as the review fixtures serve it.
+const OTHER_HEAD: &str = "4848484848484848484848484848484848484848";
+
+/// Review item `item`'s review put in the store as a lane row Start opened at `head`.
+fn opened_in_the_lane(site: &Site, item: &str, head: &str) {
+    let path = site.path("data/store.json");
+    let mut store = stored(site);
+    let review = &mut store["hud"]["items"][item]["requestedReview"];
+    review["headInFork"] = json!(false);
+    review["started"] = json!({"head": head, "request": 0, "card": "b1-1",
+        "at": "2026-12-07T09:00:00.000Z", "automatic": false});
+    review["changes"] = json!({"head": head, "kind": "docs", "lines": 12,
+        "filesComplete": true, "botCommitsOnly": false});
+    review["read"] = json!({"head": head, "summary": "It fixes a typo in the README.",
+        "risk": "low", "proposed": "approve", "byRule": false,
+        "at": "2026-12-07T09:30:00.000Z"});
+    // The checks an earlier read found; the Confirm's read finds them again.
+    review["checks"] = json!({"head": head,
+        "counts": {"pass": 1, "fail": 0, "pending": 0, "skipping": 0, "cancel": 0}});
+    fs::write(&path, store.to_string()).unwrap();
+}
+
+/// Whether `frame` shows review item `item` in the fast lane.
+fn in_the_lane(frame: &Value, item: &str) -> bool {
+    frame["itemViews"][item]["review"]["lane"]["inLane"] == true
+}
+
+/// APPROVE n asks one card over both rows; its Confirm reads each PR and sends one approval
+/// per row, with no text, at the head that read found.
+#[test]
+fn confirm_sends_one_approval_per_row_at_its_read_commit() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    engine.until(|frame| item(frame, OTHER)["class"] == "in-review");
+    drop(engine);
+    opened_in_the_lane(&site, REVIEW, REVIEW_HEAD);
+    opened_in_the_lane(&site, OTHER, OTHER_HEAD);
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.until(|frame| in_the_lane(frame, REVIEW) && in_the_lane(frame, OTHER));
+    engine.send(
+        &json!({"type": "inbox.add", "req": "approve-n", "id": "1796630000000-batchSettings-a",
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null, "close": false,
+            "approveLane": true, "at": "2026-12-07T10:00:00.000Z", "doneAt": null,
+            "note": null}}),
+    );
+    let asked = engine.until(|frame| frame["state"]["questions"]["b1-approve-1"].is_object());
+    let card = &asked["state"]["questions"]["b1-approve-1"];
+    assert_eq!(card["options"], json!(["Back", "Confirm 2"]));
+    engine.send(
+        &json!({"type": "inbox.add", "req": "confirm", "id": "1796630000001-answer-c",
+        "doc": {"kind": "answer", "question": "b1-approve-1",
+            "questionAskedAt": card["askedAt"], "answer": "Confirm 2", "attachments": [],
+            "at": "2026-12-07T10:01:00.000Z", "doneAt": null, "note": null}}),
+    );
+    let sent = engine
+        .until(|frame| frame["state"]["questions"]["b1-approve-1"]["lane"]["result"].is_string());
+
+    assert_eq!(
+        sent["state"]["questions"]["b1-approve-1"]["lane"]["result"],
+        "2 approved"
+    );
+    let mut commits: Vec<(Value, Value)> = fake
+        .mutations()
+        .iter()
+        .map(|applied| {
+            (
+                applied["variables"]["commitOID"].clone(),
+                applied["variables"]["event"].clone(),
+            )
+        })
+        .collect();
+    commits.sort_by_key(|(commit, _)| commit.to_string());
+    assert_eq!(
+        commits,
+        [
+            (json!(OTHER_HEAD), json!("APPROVE")),
+            (json!(REVIEW_HEAD), json!("APPROVE"))
+        ]
+    );
+    assert!(
+        fake.mutations()
+            .iter()
+            .all(|applied| applied["variables"]["body"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()),
+        "no text"
+    );
+    assert_eq!(review_sends(&fake), 2);
+}

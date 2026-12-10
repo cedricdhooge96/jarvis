@@ -32,6 +32,6 @@ draftStale: boolean,
 headInFork: boolean, 
 /**
  * Where it stands with the fast lane (`fast_lane::lane`); absent for a row Start did not
- * open at its head, which is on no part of the desk.
+ * open at its head, or one that ended: such a row is on no part of the desk.
  */
 lane?: LaneView, };

@@ -276,6 +276,17 @@ pub(crate) fn take_answer(
     if seeded::is_card(question, asked) {
         return Some(seeded::take_answer(state, (id, doc), question, asked, now));
     }
+    // APPROVE n's confirm card names review items only: no live batch or Board commit needed.
+    if super::lane_approval::is_card(question, asked) {
+        return Some(super::rules::lane_approval::take_answer(
+            state,
+            inbox,
+            (id, doc),
+            question,
+            asked,
+            ctx,
+        ));
+    }
     if setup_card::is_setup_card(asked) {
         return Some(setup_card::take_setup_answer(
             state,
@@ -3174,7 +3185,8 @@ fn with_always(
 }
 
 /// What taking the `dismiss` doc `id` does, at `now`: the user handled a `permission` or an
-/// input-wait `text` Question (`worker::is_input_wait`) in a terminal. One that matches its
+/// input-wait `text` Question (`worker::is_input_wait`) in a terminal, or closed APPROVE n's
+/// confirm card (`lane_approval`), which approves nothing. One that matches its
 /// Question as it was asked is taken with no note and deletes the Question (the next agents
 /// poll reads where the Worker is); any other is taken with [`SUPERSEDED`]. A `permission` Question's approval that
 /// still waits (its row read gave up) is taken [`SUPERSEDED`] with it, and the Item's
@@ -3195,8 +3207,11 @@ pub(crate) fn take_dismiss(
     else {
         return None;
     };
+    // APPROVE n's confirm card: its Esc is its Back, and a new APPROVE n asks it again.
     let dismissed = state.questions.get(question).filter(|asked| {
-        (matches!(asked, Question::Permission { .. }) || is_input_wait(asked))
+        (matches!(asked, Question::Permission { .. })
+            || is_input_wait(asked)
+            || super::lane_approval::is_card(question, asked))
             && asked.asked_at().as_str() == question_asked_at.as_str()
     });
     if dismissed.is_none() {

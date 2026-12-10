@@ -231,6 +231,7 @@ fn card(left: Count, docs: usize, now: &Timestamp) -> Question {
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }

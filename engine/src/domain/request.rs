@@ -662,6 +662,7 @@ fn ask(
             round: None,
             dispute: None,
             link: None,
+            lane: None,
             asked_at: now.clone(),
         },
     );

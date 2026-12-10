@@ -31,7 +31,7 @@ use super::quick_read::{ReadRisk, read_of_head};
 use super::review_items::{RequestedReview, is_trusted_bot};
 use super::review_start::opened;
 use super::review_write::ReviewEvent;
-use super::{FlowId, HudState, InboxDoc, InboxId, Item};
+use super::{FlowId, HudState, InboxDoc, InboxId, Item, RepoName};
 
 /// The most changed lines (additions plus deletions) of a docs-only or tests-only PR in the
 /// lane: a fixed engine number, not a setting (design §7.6).
@@ -148,7 +148,7 @@ pub(crate) fn lane(item: &Item) -> Option<Lane> {
         .requested_review
         .as_ref()
         .filter(|_| opened(item) && !ended(item))?;
-    if waits_on_its_card(review) {
+    if the_users_own_row(review) {
         return Some(Lane::Out);
     }
     let green = || {
@@ -183,8 +183,11 @@ pub(crate) fn lane(item: &Item) -> Option<Lane> {
 /// Whether `review`'s row stands outside the lane whatever its facts say, with no reason of the
 /// closed list: the user's own change request or comment, a draft, a PR taken over, a round
 /// the user answered, or a send of theirs in flight or not sent. Approving such a row would
-/// override what the user said or sent, and its card (or its send) is the reason it shows.
-fn waits_on_its_card(review: &RequestedReview) -> bool {
+/// override what the user said or sent, and its card (or its send) is the reason it shows. The
+/// lane's own approval in flight (`PendingSend.lane`) is not the user's: its row stays in the
+/// lane, so the re-check at its read (`lane_approval::after_read`) judges the facts, and the
+/// view does not flip the row to ONE AT A TIME while it goes.
+fn the_users_own_row(review: &RequestedReview) -> bool {
     let asked_before = review.verdict.as_ref().is_some_and(|verdict| {
         matches!(
             verdict.event,
@@ -196,7 +199,7 @@ fn waits_on_its_card(review: &RequestedReview) -> bool {
         || review.draft
         || review.taken_over.is_some()
         || answered
-        || review.pending_send.is_some()
+        || review.pending_send.as_ref().is_some_and(|send| !send.lane)
         || review.unsent.is_some()
 }
 
@@ -262,7 +265,8 @@ pub(crate) fn take_out(item: &mut Item) -> Result<(), &'static str> {
 /// Whether APPROVE n approves review item `item` of `state` by itself, with no confirm card:
 /// the Start that opened it said so (`ReviewStart.automatic`, so a later switch approves no row
 /// of an earlier Start), and its repository's Send review step is on Automatic now (a switch
-/// back to Ask me holds it). Task 15 reads it too.
+/// back to Ask me holds it). `lane_approval` reads it for the confirm card's rows and for the
+/// approvals Automatic sends.
 #[must_use]
 pub(crate) fn approves_by_itself(
     state: &HudState,
@@ -274,18 +278,28 @@ pub(crate) fn approves_by_itself(
         .as_ref()
         .and_then(|review| review.started.as_ref())
         .is_some_and(|start| start.automatic);
-    let Some(repo) = item.repo_name() else {
-        return false;
-    };
     started_automatic
-        && resolve(
-            &FlowId::review_request(),
-            &layers_of_repo(state, inbox, &repo),
-        )
-        .and_then(|flow| {
-            flow.settings(BuiltInStep::SendReview)
-                .map(|step| step.decides)
-        }) == Some(Decides::Automatic)
+        && item
+            .repo_name()
+            .is_some_and(|repo| step_is_automatic(state, inbox, &repo, BuiltInStep::SendReview))
+}
+
+/// Whether the Review request flow's `step` resolves to Automatic in repository `repo` of
+/// `state` now: the Send review step for the lane, the Merge step for the bot PRs that merge
+/// after it.
+#[must_use]
+pub(crate) fn step_is_automatic(
+    state: &HudState,
+    inbox: &std::collections::BTreeMap<InboxId, InboxDoc>,
+    repo: &RepoName,
+    step: BuiltInStep,
+) -> bool {
+    resolve(
+        &FlowId::review_request(),
+        &layers_of_repo(state, inbox, repo),
+    )
+    .and_then(|flow| flow.settings(step).map(|settings| settings.decides))
+        == Some(Decides::Automatic)
 }
 
 #[cfg(test)]
@@ -652,6 +666,24 @@ mod tests {
         let mut item = bump();
         review(&mut item).unsent = Some(send());
         assert_eq!(lane(&item), Some(Lane::Out));
+    }
+
+    /// Task 15: the lane's own approval in flight keeps its row in the lane, so the re-check at
+    /// its read and the view judge the row by its facts, not by its own send.
+    #[test]
+    fn the_lanes_own_send_in_flight_keeps_the_row_in_the_lane() {
+        for phase in [SendPhase::Confirmed, SendPhase::Sending] {
+            let mut item = bump();
+            review(&mut item).pending_send = Some(PendingSend {
+                event: ReviewEvent::Approve,
+                body: String::new(),
+                phase,
+                lane: true,
+                ..send()
+            });
+
+            assert_eq!(lane(&item), Some(Lane::In), "{phase:?}");
+        }
     }
 
     #[test]
