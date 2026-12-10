@@ -2930,6 +2930,7 @@ fn take_doc(
         }
         InboxDoc::Message { .. } => take_message(state, inbox, id, doc, ctx, board),
         InboxDoc::PlanAnswer { .. } => take_plan_answer(state, inbox, id, doc, ctx, board),
+        InboxDoc::ReviewAnswer { .. } => Some(review_card::take_answer(state, inbox, id, doc, ctx)),
         InboxDoc::Request { .. } => None,
     }
 }
@@ -3104,6 +3105,13 @@ fn dispatched(
     }
     // After the connect: a quick read needs the repository connected and its clone.
     for work in quick_read::reads(&mut next, docs, &ctx.places(), ctx.wake.now) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
+    // After the reads: a read stored in this commit makes its item due for a Review card.
+    review_card::close_moved(&mut next, docs);
+    for work in review_card::card_reads(state, &next, docs) {
         if !patch.work.contains(&work) {
             patch.work.push(work);
         }
@@ -3887,16 +3895,18 @@ fn pr_read(
     };
     match review_items::read((state, inbox), id, read, ctx) {
         review_items::ReviewRead::Ends(patch) => Some(patch),
-        review_items::ReviewRead::Took(taken, sends) => {
+        review_items::ReviewRead::Took(taken, sends, asked) => {
             match followed_pr_read(&taken, inbox, id, number, read, ctx) {
                 Some(mut patch) => {
                     patch.state.get_or_insert(taken);
                     patch.work.extend(sends);
+                    patch.asked.extend(asked);
                     Some(patch)
                 }
                 None => Some(Patch {
                     state: Some(taken),
                     work: sends,
+                    asked,
                     ..Patch::default()
                 }),
             }
@@ -4514,6 +4524,7 @@ fn after_merge_clean_up(
     // The end of every item passes here or through `merge_clean_up`: a review item's PR ref
     // goes with it.
     work.extend(super::pr_ref::drop_work(id, item));
+    super::review_write::forget_unsent(item);
     work
 }
 
@@ -4543,6 +4554,7 @@ fn merge_clean_up(
     // The end of every item passes here or through `after_merge_clean_up`'s kept worktrees: a
     // review item's PR ref goes with it.
     work.extend(super::pr_ref::drop_work(id, item));
+    super::review_write::forget_unsent(item);
     work
 }
 
@@ -15303,6 +15315,7 @@ pub(crate) mod own_steps;
 pub(crate) mod pause;
 pub(crate) mod qa_decision;
 mod quick_read;
+mod review_card;
 mod review_items;
 pub(crate) mod splits;
 #[cfg(test)]

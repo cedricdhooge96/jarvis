@@ -253,7 +253,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     // user's review text before it is sent.
     item.requested_review = Some(of(json!({"author": "teammate-a", "authorIsBot": false,
         "createdAt": at, "head": "abc", "base": "main", "draft": false, "request": 2,
-        "started": {"head": "abc", "request": 2, "card": "b1-3", "at": at, "automatic": false},
+        "started": {"head": "abc", "request": 2, "card": "b1-3", "at": at, "automatic": false,
+            "answered": true},
         "listedAt": {"head": "abc", "request": 2},
         "connect": {"kind": "clone", "machine": "Laptop"},
         "pendingSend": {"head": "abc", "event": "approve", "body": "THE REVIEW BODY",

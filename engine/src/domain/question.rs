@@ -6,11 +6,14 @@ use ts_rs::TS;
 use super::HudState;
 use super::flow::FlowChange;
 use super::host::HostName;
-use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
+use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::Attachment;
 use super::plan_card::PlanCard;
+use super::pr_facts::CheckCounts;
 use super::pr_facts::MergeMethod;
+use super::quick_read::QuickRead;
 use super::review::Severity;
+use super::review_card::{PrSize, ReviewAnswer, ReviewAnswerWord, UnsentReview};
 use super::routing::{Risk, Size, Tier};
 use super::setup_card::SetupCard;
 
@@ -767,6 +770,38 @@ pub enum Question {
         /// When it was asked.
         asked_at: Timestamp,
     },
+    /// A review item's Review card (the Review desk, design §5.6; `domain::review_card`): one
+    /// card per PR at one head (`review-<item>-<head12>`), answered by a `reviewAnswer` doc.
+    /// Built once at its ask: a newer fact asks a new card, never an edit of this one.
+    Review {
+        /// The review item.
+        item: ItemId,
+        /// The PR's repository.
+        repo: RepoName,
+        /// The full oid of the head the card is of: a send goes at it.
+        head: String,
+        /// The PR's author's login; a bot's ends in `[bot]`.
+        author: String,
+        /// How big the PR is.
+        size: PrSize,
+        /// The head's checks.
+        checks: CheckCounts,
+        /// The quick read of the head; a failed one says why.
+        read: Option<QuickRead>,
+        /// What the user may answer: approve, request changes, comment, and take over on a
+        /// trusted bot's PR only.
+        #[ts(as = "Vec<ReviewAnswerWord>")]
+        answers: Vec<ReviewAnswer>,
+        /// The answer the quick read proposes; none for a failed read or no proposal.
+        #[ts(as = "Option<ReviewAnswerWord>")]
+        proposed: Option<ReviewAnswer>,
+        /// The text of a send of the user's that was not sent: the card starts from it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        unsent: Option<UnsentReview>,
+        /// When it was asked.
+        asked_at: Timestamp,
+    },
 }
 
 /// A `confirm`'s Yes.
@@ -874,6 +909,7 @@ impl Question {
             | Self::Report { item, .. }
             | Self::Design { item, .. }
             | Self::FlowFile { item, .. } => item.as_ref(),
+            Self::Review { item, .. } => Some(item),
         }
     }
 
@@ -903,7 +939,10 @@ impl Question {
             | Self::Plan { repo, .. }
             | Self::Qa { repo, .. } => repo.as_deref(),
             Self::Draft { repo, .. } | Self::FlowFile { repo, .. } => Some(repo),
-            Self::Start { .. } | Self::Report { .. } | Self::Design { .. } => None,
+            Self::Start { .. }
+            | Self::Report { .. }
+            | Self::Design { .. }
+            | Self::Review { .. } => None,
         }
     }
 
@@ -921,7 +960,8 @@ impl Question {
             | Self::Draft { asked_at, .. }
             | Self::Report { asked_at, .. }
             | Self::Design { asked_at, .. }
-            | Self::FlowFile { asked_at, .. } => asked_at,
+            | Self::FlowFile { asked_at, .. }
+            | Self::Review { asked_at, .. } => asked_at,
         }
     }
 
@@ -946,6 +986,7 @@ impl Question {
             Self::Draft { title, .. } => format!("Create the issue \"{title}\"?"),
             Self::Design { .. } => "Approve this design?".to_owned(),
             Self::FlowFile { repo, .. } => format!("Use the flow file of {repo}?"),
+            Self::Review { .. } => "Review this PR?".to_owned(),
             Self::Permission {
                 reason: Some(reason),
                 ..
@@ -968,7 +1009,8 @@ impl Question {
             | Self::Draft { asked_at, .. }
             | Self::Report { asked_at, .. }
             | Self::Design { asked_at, .. }
-            | Self::FlowFile { asked_at, .. } => *asked_at = now.clone(),
+            | Self::FlowFile { asked_at, .. }
+            | Self::Review { asked_at, .. } => *asked_at = now.clone(),
         }
     }
 
@@ -986,7 +1028,8 @@ impl Question {
             | Self::Draft { .. }
             | Self::Report { .. }
             | Self::Design { .. }
-            | Self::FlowFile { .. } => &[],
+            | Self::FlowFile { .. }
+            | Self::Review { .. } => &[],
         }
     }
 }

@@ -245,10 +245,6 @@ pub(crate) const WAITS_FOR_A_MACHINE: &str =
 /// [`WAITS_FOR_A_MACHINE`]), and neither the pause nor the usage hold holds its read: exactly
 /// when the rules send the read.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the review item's view reads it (Task 11)")
-)]
 pub(crate) fn reading(state: &HudState, id: &ItemId) -> bool {
     let Some(item) = state.items.get(id) else {
         return false;
@@ -823,6 +819,7 @@ mod tests {
             card: crate::domain::QuestionId::new("b3-1").unwrap(),
             at: now(),
             automatic: false,
+            answered: false,
         });
         state.items.insert(id.clone(), item.clone());
         assert!(reading(&state, &id));
@@ -871,6 +868,7 @@ mod tests {
             card: crate::domain::QuestionId::new("b3-1").unwrap(),
             at: now(),
             automatic: false,
+            answered: false,
         });
         let head = review.head.clone();
         let id = ItemId::new("acme-api-482").unwrap();
@@ -957,6 +955,7 @@ mod tests {
             card: crate::domain::QuestionId::new("b3-1").unwrap(),
             at: now(),
             automatic: false,
+            answered: false,
         });
         let id = ItemId::new("acme-api-482").unwrap();
         let mut state = HudState::default();

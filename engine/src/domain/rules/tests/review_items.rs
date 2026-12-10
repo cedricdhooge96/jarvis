@@ -1112,6 +1112,7 @@ fn started(state: &mut HudState) {
         card: qid("reviews-b1-1"),
         at: now(),
         automatic: false,
+        answered: false,
     });
 }
 

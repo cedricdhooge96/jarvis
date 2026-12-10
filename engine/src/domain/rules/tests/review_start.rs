@@ -169,6 +169,7 @@ fn started_with(event: ReviewEvent) -> HudState {
         card: qid("b1-1"),
         at: now(),
         automatic: false,
+        answered: false,
     });
     review.verdict = Some(SentVerdict {
         event,
@@ -440,6 +441,7 @@ fn start_stores_the_head_the_request_and_the_card() {
             card,
             at: now(),
             automatic: false,
+            answered: false,
         })
     );
     assert!(crate::domain::review_start::opened(

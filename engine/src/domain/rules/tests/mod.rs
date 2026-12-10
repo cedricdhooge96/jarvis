@@ -105,6 +105,8 @@ mod reconcile;
 mod results_and_commands;
 mod resume;
 mod review;
+/// Review desk Task 11: the Review card.
+mod review_card;
 /// Review desk Task 6c: a review item's repository after Start.
 mod review_connect;
 /// Review desk Task 4: a review item lives by its PR, not by the search.

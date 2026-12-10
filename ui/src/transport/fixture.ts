@@ -1457,7 +1457,9 @@ export class FixtureTransport implements Transport {
                 ? "Approve this design?"
                 : question.kind === "flowFile"
                   ? `Use the flow file of ${question.repo}?`
-                  : question.question;
+                  : question.kind === "review"
+                    ? "Review this PR?"
+                    : question.question;
     const item = question.kind === "qa" || question.item === null ? undefined : this.#hud.items[question.item];
     return item ? `${item.title}: ${text}` : text;
   }

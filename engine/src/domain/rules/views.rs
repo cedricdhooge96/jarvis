@@ -148,7 +148,8 @@ fn target(state: &HudState, doc: &InboxDoc) -> Target {
         InboxDoc::Answer { question, .. }
         | InboxDoc::Dismiss { question, .. }
         | InboxDoc::Approval { question, .. }
-        | InboxDoc::PlanAnswer { question, .. } => {
+        | InboxDoc::PlanAnswer { question, .. }
+        | InboxDoc::ReviewAnswer { question, .. } => {
             focus_of_question(state, question).map_or(Target::Shared, Target::Focus)
         }
         InboxDoc::Command { .. } | InboxDoc::Message { .. } => doc
@@ -1320,6 +1321,7 @@ fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) -> V
         }
         item.add_line(now, BATCH_CLOSED.to_owned());
         work.extend(crate::domain::pr_ref::drop_work(id, item));
+        crate::domain::review_write::forget_unsent(item);
         skipped.insert(id.clone());
     }
     next.questions

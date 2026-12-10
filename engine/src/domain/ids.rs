@@ -214,6 +214,15 @@ impl QuestionId {
         Self(format!("{item}-design"))
     }
 
+    /// The id of review item `item`'s Review card at a head whose first 12 characters are
+    /// `head12` (the Review desk, Task 11): `review-<item>-<head12>`. A new head is a new card;
+    /// a card asked again at the same head keeps the id, and its `askedAt` tells the askings
+    /// apart.
+    #[must_use]
+    pub(crate) fn of_review(item: &ItemId, head12: &str) -> Self {
+        Self(format!("review-{item}-{head12}"))
+    }
+
     /// The `<k>` of this id when it is `<prefix>-<k>`, `<k>` all digits.
     #[must_use]
     pub(crate) fn number_of(&self, prefix: &str) -> Option<u64> {

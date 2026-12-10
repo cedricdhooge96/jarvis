@@ -758,3 +758,112 @@ async fn trust_and_setup_work_survive_a_close() {
     );
     engine.close().await;
 }
+
+/// A data folder whose store holds an open Reviews batch `b1` with a teammate's PR #482 of
+/// acme/api and its Review card `review-acme-api-482-3f1c9a526f1e`, asked and open.
+fn with_an_open_review_card() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let mut item: Value = serde_json::from_str(include_str!(
+        "../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    item["batch"] = json!("b1");
+    item["requestedReview"]["author"] = json!("teammate-a");
+    item["requestedReview"]["authorIsBot"] = json!(false);
+    item["requestedReview"]["changes"]["botCommitsOnly"] = json!(false);
+    let mut card: Value =
+        serde_json::from_str(include_str!("../../fixtures/samples/question-review.json")).unwrap();
+    card["author"] = json!("teammate-a");
+    card["answers"] = json!(["approve", "requestChanges", "comment"]);
+    let hud = serde_json::from_value(json!({
+        "items": {"acme-api-482": item},
+        "questions": {"review-acme-api-482-3f1c9a526f1e": card},
+        "workspace": {"batches": {"b1": {
+            "id": "b1", "name": "Reviews", "mark": "R", "source": {"type": "reviews"},
+            "iteration": null, "state": "open", "newItems": "ask", "repos": [],
+            "beganAt": 1_793_534_400_000_u64
+        }}}
+    }))
+    .unwrap();
+    let fixture = Fixture {
+        now: Timestamp::new(NOW).unwrap(),
+        hud,
+        inbox: Vec::new(),
+    };
+    drop(Store::seed(dir.path(), fixture).unwrap());
+    dir
+}
+
+/// A `reviewAnswer` doc `answer` with `body` to the open card of [`with_an_open_review_card`].
+fn review_answer(answer: &str, body: Option<&str>) -> Value {
+    json!({"kind": "reviewAnswer", "question": "review-acme-api-482-3f1c9a526f1e",
+        "questionAskedAt": "2026-12-07T09:31:00.000Z", "answer": answer, "body": body,
+        "threads": [], "at": "2026-12-07T09:40:00.000Z", "doneAt": null, "note": null})
+}
+
+/// Review desk Task 11 (design §5.6): the engine, not only the HUD, refuses a take over of a
+/// teammate's PR; nothing is stored and the card stays open.
+#[tokio::test]
+async fn the_engine_refuses_take_over_on_a_teammates_pr() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("takeOver", None)}))
+        .await;
+
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"],
+        "take over is only for a trusted bot's PR: Jarvis never pushes to a teammate's PR",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-reviewAnswer-a"), None);
+    engine.close().await;
+}
+
+/// Review desk Task 11: a change request with no text is refused.
+#[tokio::test]
+async fn request_changes_needs_text() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+
+    for body in [None, Some("  ")] {
+        let reply = engine
+            .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+                "doc": review_answer("requestChanges", body)}))
+            .await;
+
+        assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+        assert_eq!(
+            reply["error"]["message"], "a change request or a comment needs its text",
+            "{reply}"
+        );
+    }
+    engine.close().await;
+}
+
+/// Review desk Task 11: a second answer to a Review card is refused and sends nothing; a resend
+/// of the first is the same doc, answered `ok`.
+#[tokio::test]
+async fn a_second_answer_to_a_review_card_sends_nothing() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+    let first = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("approve", None)}))
+        .await;
+    assert_eq!(first["ok"], true, "{first}");
+
+    let second = engine
+        .call(json!({"type": "inbox.add", "id": "2-reviewAnswer-b",
+            "doc": review_answer("comment", Some("Looks right."))}))
+        .await;
+    let resent = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("approve", None)}))
+        .await;
+
+    assert_eq!(second["error"]["code"], "invalid", "{second}");
+    assert_eq!(engine.stored_inbox().get("2-reviewAnswer-b"), None);
+    assert_eq!(resent["ok"], true, "{resent}");
+    engine.close().await;
+}

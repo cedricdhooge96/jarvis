@@ -364,6 +364,7 @@ pub(crate) fn answered(
                 card: card.clone(),
                 at: now.clone(),
                 automatic: repo.is_some_and(|repo| approves_in(note.as_deref(), &repo)),
+                answered: false,
             });
         }
     }

@@ -142,8 +142,9 @@ pub struct RequestedReview {
     #[ts(skip)]
     pub pending_send: Option<PendingSend>,
     /// Engine-only: a confirmed send that was not sent (refused, a moved head, another write
-    /// guard, or lost with no review GitHub took). It holds the user's text; nothing sends it
-    /// by itself.
+    /// guard, held by the write guard, or lost with no review GitHub took). It holds the user's
+    /// text; nothing sends it by itself: the Review card asked again starts from it, and its
+    /// answer or the item's end clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub unsent: Option<PendingSend>,
@@ -216,6 +217,11 @@ pub struct ReviewStart {
     /// The answered card said its repository's fast lane approves by itself: a later switch to
     /// Automatic approves no row of an earlier Start.
     pub automatic: bool,
+    /// The user answered this Start's round: its Review card, or a review on GitHub. No card
+    /// is asked again in the round unless a send of it was not sent
+    /// (`RequestedReview.unsent`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
 }
 
 /// Where an answered Reviews start card listed a review item: its head and request round then.

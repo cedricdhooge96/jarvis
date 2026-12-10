@@ -120,6 +120,7 @@ fn closing_the_reviews_batch_drops_a_started_items_pr_ref() {
         card: QuestionId::new("reviews-b1-1").unwrap(),
         at: Timestamp::new(NOW).unwrap(),
         automatic: false,
+        answered: false,
     });
     let patch = taken_patch(&state, &inbox, &id(SETTINGS), &close());
     assert_eq!(

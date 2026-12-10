@@ -606,7 +606,8 @@ impl PrRead {
 }
 
 /// The checks of the head per `gh pr checks` bucket.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct CheckCounts {
     /// Passed.
     pub pass: u32,

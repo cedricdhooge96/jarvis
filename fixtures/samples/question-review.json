@@ -1,0 +1,30 @@
+{
+  "kind": "review",
+  "item": "acme-api-482",
+  "repo": "acme/api",
+  "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+  "author": "dependabot[bot]",
+  "size": {
+    "files": 2,
+    "additions": 7,
+    "deletions": 7
+  },
+  "checks": {
+    "pass": 2,
+    "fail": 0,
+    "pending": 0,
+    "skipping": 0,
+    "cancel": 0
+  },
+  "read": {
+    "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+    "summary": "A patch bump of serde in Cargo.toml and Cargo.lock.",
+    "risk": "low",
+    "proposed": "approve",
+    "byRule": true,
+    "at": "2026-12-07T09:30:00.000Z"
+  },
+  "answers": ["approve", "requestChanges", "comment", "takeOver"],
+  "proposed": "approve",
+  "askedAt": "2026-12-07T09:31:00.000Z"
+}

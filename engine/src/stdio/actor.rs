@@ -2167,6 +2167,15 @@ impl Actor {
                         &id,
                         &doc,
                     )
+                })
+                // Review desk Task 11: a Review card's answer the engine cannot take.
+                .or_else(|| {
+                    crate::domain::review_card::answer_refusal(
+                        self.store.state(),
+                        self.store.inbox(),
+                        &id,
+                        &doc,
+                    )
                 }) {
                     return self.reply(Some(req), Err(error_of(ErrorCode::Invalid, &reason)));
                 }

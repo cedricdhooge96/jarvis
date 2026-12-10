@@ -150,6 +150,39 @@ pub struct ItemView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pr_read: Option<PrReadView>,
+    /// A review item's facts the HUD draws (the Review desk, Task 11), each derived on each
+    /// snapshot, never stored. Absent for an Item that is no review item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review: Option<ReviewItemView>,
+}
+
+/// What the snapshot derives for one review item (the Review desk): the states its row and its
+/// Review card draw as fields, never a `next` string the HUD compares.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the wire's view: four derived facts the HUD draws, each its own yes or no"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ReviewItemView {
+    /// Start listed it at its head and request round (`review_start::opened`): the desk puts a
+    /// row Start did not list in no part of it.
+    pub opened: bool,
+    /// Its quick read runs now (`quick_read::reading`): the HUD's `TODO · READING`.
+    pub reading: bool,
+    /// The login whose move it waits on after the user asked for changes, until the author
+    /// asks for a review again (`review_card::waits_for`): the HUD's WAITING FOR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waits_for: Option<String>,
+    /// Its deep review's draft is of an older head than the PR's now
+    /// (`review_card::draft_stale`): the card says so, and the draft goes at the commit it
+    /// reviewed.
+    pub draft_stale: bool,
+    /// Its head is in a fork, or the read did not say: it runs no code of the PR (no Run QA).
+    pub head_in_fork: bool,
 }
 
 /// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.

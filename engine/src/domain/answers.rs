@@ -109,8 +109,8 @@ pub(crate) const RATE_NOT_NOW: &str = "not rated: the batch is closed";
 const STAYS_ON_HOLD: &str = "stays On Hold";
 
 /// Whether `doc` answers the Question `id` as it was asked: the same id and the same
-/// `askedAt`, compared exactly. A Plan card is answered by a `planAnswer` doc, any other
-/// Question by an `answer` doc.
+/// `askedAt`, compared exactly. A Plan card is answered by a `planAnswer` doc, a Review card
+/// by a `reviewAnswer` doc, any other Question by an `answer` doc.
 #[must_use]
 pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> bool {
     let (answered, asked_at) = match (doc, question) {
@@ -121,6 +121,14 @@ pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> b
                 ..
             },
             Question::Plan { .. },
+        )
+        | (
+            InboxDoc::ReviewAnswer {
+                question: answered,
+                question_asked_at,
+                ..
+            },
+            Question::Review { .. },
         ) => (answered, question_asked_at),
         (
             InboxDoc::Answer {
@@ -129,7 +137,9 @@ pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> b
                 ..
             },
             asked,
-        ) if !plan_card::is_plan_card(asked) => (answered, question_asked_at),
+        ) if !plan_card::is_plan_card(asked) && !matches!(asked, Question::Review { .. }) => {
+            (answered, question_asked_at)
+        }
         _ => return false,
     };
     answered == id && asked_at.as_str() == question.asked_at().as_str()

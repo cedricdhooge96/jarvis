@@ -394,6 +394,10 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     const ask = doc.kind === "flowFile" ? "question" : doc.kind;
     return { id: doc.id, kind: doc.kind, ask, title, head: null, window: null, evidence: null, options: [], recommendedIndex: -1, allowsText: false, draft: null };
   }
+  // The Review card (the Review desk) has its own card (Task 12); here only its closed row reads it.
+  if (doc.kind === "review") {
+    return { id: doc.id, kind: doc.kind, ask: "question", title: "Review this PR?", head: null, window: null, evidence: null, options: [], recommendedIndex: -1, allowsText: false, draft: null };
+  }
   if (doc.kind === "start" || doc.kind === "draft") {
     const counted = doc.kind === "start" ? doc.rows.filter((row) => row.inBatch === null).length : 0;
     const title =

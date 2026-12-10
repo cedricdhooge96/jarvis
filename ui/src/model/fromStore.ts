@@ -198,14 +198,16 @@ export function fromStore(stateDoc: HudState | null | undefined, inbox: readonly
   const parked = parkedItems({ items: Object.fromEntries(entriesOf(stateDoc?.items)), questions: Object.fromEntries(entriesOf(stateDoc?.questions)) }, inbox);
   const questions = withAskedAgain(
       entriesOf(stateDoc?.questions).map(
-        ([id, question]): StoredQuestion => ({
-          ...question,
-          item: question.item ?? itemOfRequestQuestion.get(id) ?? null,
-          id,
-          ...(question.kind === "draft"
-            ? draftStatus(draftReplyTo(drafts, question), draftRefusal(drafts, question))
-            : replyStatus(replyTo(replies, id, question.askedAt), question.item !== null && parked.has(question.item))),
-        }),
+        ([id, question]): StoredQuestion => {
+          const status =
+            question.kind === "draft"
+              ? draftStatus(draftReplyTo(drafts, question), draftRefusal(drafts, question))
+              : replyStatus(replyTo(replies, id, question.askedAt), question.item !== null && parked.has(question.item));
+          // A Review card always names its Item, so only another kind takes its request's.
+          return question.kind === "review"
+            ? { ...question, id, ...status }
+            : { ...question, item: question.item ?? itemOfRequestQuestion.get(id) ?? null, id, ...status };
+        },
       ),
       replies,
     );

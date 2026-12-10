@@ -461,6 +461,19 @@ mod tests {
         Ok(())
     }
 
+    /// Review desk Task 11 (design §5.10): the phone answers a Review card as the desktop does.
+    #[test]
+    fn a_remote_device_may_answer_a_review_card() -> TestResult {
+        let answer = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-review-answer.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&answer, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
     /// User-flow P3 Task 5 (spec §5.7): a remote device may pause, resume and stop one agent.
     #[test]
     fn a_remote_device_may_pause_resume_and_stop_an_agent() -> TestResult {

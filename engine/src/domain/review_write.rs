@@ -7,8 +7,9 @@
 //! after the request left, and an engine restart while the send was in flight ([`lost_at_restart`]),
 //! make the send `Lost`, and a complete PR read decides from the user's own review on GitHub:
 //! one GitHub took after the send left is the verdict; none, in a read fetched
-//! [`LOST_SETTLE_MS`] after it left, is "not sent". A send that is not sent keeps its text in
-//! `RequestedReview.unsent`, and nothing sends it by itself. While the send is `Sending` its
+//! [`LOST_SETTLE_MS`] after it left, is "not sent". A send that is not sent (or that the write
+//! guard held) keeps its text in `RequestedReview.unsent`, and nothing sends it by itself: the
+//! Review card is asked again with it (`review_card::due`). While the send is `Sending` its
 //! outcome is still to come, so a read decides nothing of it.
 
 use serde::{Deserialize, Serialize};
@@ -233,13 +234,6 @@ pub(crate) fn event_of(state: ReviewState) -> Option<ReviewEvent> {
 /// when `guarded`, and asks for a read of its PR: the node id and the head the review goes at
 /// come from that read, never from the answer. Nothing when the item has no PR, or while a send
 /// of it is `Sending` or `Lost` (that send stays).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Review card's answer sends through it (Task 11)"
-    )
-)]
 pub(crate) fn ask_send(
     id: &ItemId,
     item: &mut Item,
@@ -433,6 +427,14 @@ fn settles_at(send: &PendingSend) -> Option<i64> {
         .map(|left| left.epoch_millis() + LOST_SETTLE_MS)
 }
 
+/// Review item `item`'s text of a send that was not sent dropped at the item's end: no card is
+/// asked of it any more.
+pub(crate) fn forget_unsent(item: &mut Item) {
+    if let Some(review) = item.requested_review.as_mut() {
+        review.unsent = None;
+    }
+}
+
 /// Marks review item `item`'s send in flight `Lost` at an engine restart: its outcome died with
 /// the engine, so the resumed read decides. A send the pause holds (`held`) has not left, and
 /// stays `Sending` until Resume hands it out. `now` is the latest its request can have left.
@@ -449,9 +451,9 @@ pub(crate) fn lost_at_restart(item: &mut Item, held: bool, now: &Timestamp) {
 
 /// What review item `id`'s (`item`) send of `event` at `commit` came to (`result`), taken only
 /// when its pending send is that send in flight: the verdict and its line when GitHub took it,
-/// its "would" line once per head and event under the write guard, the moved head's or
-/// GitHub's words otherwise (the text kept in `unsent`), each with no verdict and the pending
-/// send cleared. A lost answer makes the send `Lost` and reads the PR again: a read decides
+/// its "would" line once per head and event under the write guard (the text kept in `unsent`,
+/// so the card is asked again and nothing goes by itself), the moved head's or GitHub's words
+/// otherwise (the text kept in `unsent` too), each with no verdict and the pending send cleared. A lost answer makes the send `Lost` and reads the PR again: a read decides
 /// ([`at_read`]), so the review is never sent twice. An outcome no pending send matches (a
 /// send the item no longer holds) writes its one line and nothing else.
 pub(crate) fn sent(
@@ -473,8 +475,9 @@ pub(crate) fn sent(
     let line = match result {
         Ok(SendOutcome::Sent { .. }) => review_line(Tense::Sent, event, key.number, commit),
         Ok(SendOutcome::Guarded) => {
+            // The guard's "would" is no send: the text waits on the card asked again (F15).
             if matched {
-                review.pending_send = None;
+                review.unsent = review.pending_send.take();
             }
             let line = review_line(Tense::Would, event, key.number, commit);
             item.add_once(now, line, None);

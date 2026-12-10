@@ -16,6 +16,8 @@ use super::ids::{AssetId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timesta
 use super::plan_card::PlanVerdictOfUser;
 use super::repo_settings::RepoOverrides;
 use super::repo_setup::{AllowEntry, PermissionMode, RepoSetup, SetupRefusal};
+use super::review_card::{ReviewAnswer, ReviewAnswerWord};
+use super::review_write::ReviewThread;
 use super::routing::{FloorRefusal, LadderStep, Tier};
 use super::workspace::{NewItems, Source};
 
@@ -503,6 +505,30 @@ pub enum InboxDoc {
         /// Jarvis's note.
         note: Option<String>,
     },
+    /// The user's answer to a Review card (the Review desk, Task 11; `domain::review_card`):
+    /// approve, request changes or comment with its text and line comments, or take over.
+    #[serde(rename = "reviewAnswer")]
+    #[ts(rename = "reviewAnswer")]
+    ReviewAnswer {
+        /// The card answered.
+        question: QuestionId,
+        /// The card's `askedAt`, so a card asked again never inherits an old answer.
+        question_asked_at: Timestamp,
+        /// What the user answered.
+        #[ts(as = "ReviewAnswerWord")]
+        answer: ReviewAnswer,
+        /// The review's text: a change request and a comment need one, an approval may have
+        /// one.
+        body: Option<String>,
+        /// The review's line comments.
+        threads: Vec<ReviewThread>,
+        /// When the HUD wrote it.
+        at: Timestamp,
+        /// When Jarvis took it.
+        done_at: Option<Timestamp>,
+        /// Jarvis's note.
+        note: Option<String>,
+    },
     /// An order for an Item, or to pause or resume the workspace.
     Command {
         /// What to do.
@@ -854,6 +880,7 @@ impl InboxDoc {
             | Self::Dismiss { at, .. }
             | Self::Approval { at, .. }
             | Self::PlanAnswer { at, .. }
+            | Self::ReviewAnswer { at, .. }
             | Self::Command { at, .. }
             | Self::Request { at, .. }
             | Self::Settings { at, .. }
@@ -877,6 +904,7 @@ impl InboxDoc {
             | Self::Dismiss { done_at, .. }
             | Self::Approval { done_at, .. }
             | Self::PlanAnswer { done_at, .. }
+            | Self::ReviewAnswer { done_at, .. }
             | Self::Command { done_at, .. }
             | Self::Request { done_at, .. }
             | Self::Settings { done_at, .. }
@@ -951,7 +979,8 @@ impl InboxDoc {
             Self::Answer { question, .. }
             | Self::Dismiss { question, .. }
             | Self::Approval { question, .. }
-            | Self::PlanAnswer { question, .. } => Some(question),
+            | Self::PlanAnswer { question, .. }
+            | Self::ReviewAnswer { question, .. } => Some(question),
             Self::Request { question, .. } => question.as_ref(),
             _ => None,
         }
@@ -985,6 +1014,7 @@ impl InboxDoc {
             | Self::MyDefaults { done_at, .. }
             | Self::Approval { done_at, .. }
             | Self::PlanAnswer { done_at, .. }
+            | Self::ReviewAnswer { done_at, .. }
             | Self::Message { done_at, .. } => done_at.is_none(),
             Self::Command { done_at, .. } => commands_go && done_at.is_none(),
             Self::Request {
@@ -1054,6 +1084,7 @@ impl InboxDoc {
             | Self::Dismiss { done_at, note, .. }
             | Self::Approval { done_at, note, .. }
             | Self::PlanAnswer { done_at, note, .. }
+            | Self::ReviewAnswer { done_at, note, .. }
             | Self::Command { done_at, note, .. }
             | Self::Request { done_at, note, .. }
             | Self::Settings { done_at, note, .. }

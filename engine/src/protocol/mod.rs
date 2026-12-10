@@ -50,8 +50,8 @@ pub use event::{
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
     MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView,
     ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
-    ResourceWorktree, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview, TailscaleView,
-    UnnamedResource,
+    ResourceWorktree, ReviewItemView, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview,
+    TailscaleView, UnnamedResource,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent` and `unlisted` left out of every frame, and the Reviews start card's `StartRow.review`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent` and `unlisted` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -1061,10 +1061,28 @@ fn item_views(
                         .pr
                         .as_ref()
                         .and_then(|_| live.pr_reads.get(id).cloned()),
+                    review: review_view(state, id, item),
                 },
             )
         })
         .collect()
+}
+
+/// The review facts of review item `id` (`item`) of `state` the HUD draws; none for an Item that
+/// is no review item. A fork state that was not read counts as a fork: such a head runs no code.
+fn review_view(
+    state: &HudState,
+    id: &ItemId,
+    item: &crate::domain::Item,
+) -> Option<ReviewItemView> {
+    let review = item.requested_review.as_ref()?;
+    Some(ReviewItemView {
+        opened: crate::domain::review_start::opened(item),
+        reading: crate::domain::quick_read::reading(state, id),
+        waits_for: crate::domain::review_card::waits_for(item).map(str::to_owned),
+        draft_stale: crate::domain::review_card::draft_stale(item),
+        head_in_fork: review.head_in_fork != Some(false),
+    })
 }
 
 /// D7: each Item whose start is in flight (`rules::start_in_flight`) on a machine that is
@@ -3576,9 +3594,12 @@ mod tests {
         // `RunWhen`'s `takenOver` and `approvedOrTakenOver`, the Review request flow.
         // Task 6a: `StartRow.review`, and `ChangeFacts.security`'s evidence rule.
         // Task 10 fix round 1: `SentVerdict.at` optional, GitHub's time or none.
+        // Task 11: `Question`'s `review` (`PrSize`, `CheckCounts`, `ReviewAnswer`,
+        // `UnsentReview`), `InboxDoc`'s `reviewAnswer`, and `ItemView.review`
+        // (`ReviewItemView`).
         (
             50,
-            "bedc35801a7fa20ab485843cd8261c5070aa4ca89d5d965aef35fcb01d3fb0bb",
+            "02ec6eddadab321ece1ee651f1752d3e8486245eb1d114eee183373d47d0aa03",
         ),
     ];
 
