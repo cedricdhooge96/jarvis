@@ -544,6 +544,7 @@ pub(crate) fn take_pause(
 /// once, but an ended Item's ([`still_wanted`]); while not paused, taken with [`NOT_PAUSED`].
 pub(crate) fn take_resume(
     state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &InboxId,
     doc: &InboxDoc,
     taken_at: &Timestamp,
@@ -553,6 +554,8 @@ pub(crate) fn take_resume(
     };
     let mut next = state.clone();
     next.workspace.paused = None;
+    // A lane approval held through the pause is judged again: the pause can outlast the lane.
+    crate::domain::lane_approval::at_resume(&mut next, inbox, &paused.held, taken_at);
     for (item, was) in &paused.before {
         if let Some(item) = next.items.get_mut(item).filter(|item| {
             item.next
@@ -636,6 +639,11 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
             .is_some_and(|send| {
                 send.phase == SendPhase::Sending && send.head == *commit && send.event == *event
             })
+    {
+        return false;
+    }
+    if matches!(work, Work::SubmitReview { .. })
+        && !crate::domain::lane_approval::still_in_the_lane(item)
     {
         return false;
     }

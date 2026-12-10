@@ -371,6 +371,8 @@ all the rules.
 - **It says what will happen:** "7 approvals with no text go to GitHub, in 5 repositories, each
   for the commit Jarvis read. Then the 3 bot PRs in web-app and engine-core merge by their
   Merge step."
+  The engine names each repository in full (`acme/web-app`), not by its short name: two
+  owners can have a repository of the same name (Task 15 review ruling).
 - **The set is fixed at the first press (call).** A PR whose head commit moves after the read
   drops out, with a line that says so. It goes back to TODO, and the next start card lists it
   for a new read; nothing reads it again by itself.

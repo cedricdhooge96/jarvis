@@ -90,8 +90,13 @@ pub(super) fn read(
         }
         // A lane send is judged by the lane again after the head check (`lane_approval`); a
         // row it drops asks its card below, as any held row.
-        let at_read = lane_approval::after_read(id, item, facts, now, ctx.write_guard);
-        sends.extend(at_read.ok().flatten());
+        sends.extend(lane_approval::after_read(
+            id,
+            item,
+            facts,
+            now,
+            ctx.write_guard,
+        ));
         let before = item
             .requested_review
             .as_ref()

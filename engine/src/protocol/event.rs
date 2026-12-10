@@ -209,6 +209,10 @@ pub struct LaneView {
     /// The Send review step approves it by itself, with no APPROVE n and no confirm card
     /// (`fast_lane::approves_by_itself`).
     pub approves_by_itself: bool,
+    /// A lane approval of it is on its way (a Confirm's or Automatic's): APPROVE n counts the
+    /// rows in the lane that are not sending and do not approve by themselves, the rows its
+    /// confirm card would list (`lane_approval::rows`).
+    pub sending: bool,
 }
 
 /// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.

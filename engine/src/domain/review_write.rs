@@ -104,6 +104,11 @@ pub enum SendPhase {
 /// user's text, so it never reaches the HUD or a paired device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of the send read on its own path: the lane re-check, \
+              Automatic's re-check at Resume, a draft's commit, the guard at the confirm"
+)]
 pub struct PendingSend {
     /// The full oid of the commit the review is for.
     pub head: String,
@@ -119,6 +124,11 @@ pub struct PendingSend {
     /// The fast lane's batch approval sent it, so the lane is checked again at the read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lane: bool,
+    /// Automatic sent this lane approval, with no press: it goes only while the repository's
+    /// Send review step is still Automatic, so a switch back to Ask me during the pause stops
+    /// it at Resume (`lane_approval::at_resume`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     /// A deep review's draft: its Comment or Request changes still goes at the commit that was
     /// reviewed after the head moved (the draft is tied to that commit), an Approve does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -594,6 +604,7 @@ mod tests {
             threads: Vec::new(),
             phase,
             lane: false,
+            automatic: false,
             draft: false,
             guarded: false,
             sending_at: (phase != SendPhase::Confirmed).then(left),

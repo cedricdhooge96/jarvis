@@ -83,7 +83,11 @@ fn keeps_a_worktree(state: &HudState, id: &ItemId, item: &Item) -> bool {
 fn is_card_of(id: &str, batch: &BatchId) -> bool {
     id.strip_prefix(batch.as_str())
         .and_then(|rest| rest.strip_prefix('-'))
-        .map(|rest| rest.strip_prefix("rate-").unwrap_or(rest))
+        .map(|rest| {
+            rest.strip_prefix("rate-")
+                .or_else(|| rest.strip_prefix("approve-"))
+                .unwrap_or(rest)
+        })
         .is_some_and(|k| !k.is_empty() && k.bytes().all(|byte| byte.is_ascii_digit()))
 }
 

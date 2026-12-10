@@ -210,6 +210,7 @@ fn unsent(state: &mut HudState) {
         threads: Vec::new(),
         phase: SendPhase::Confirmed,
         lane: false,
+        automatic: false,
         draft: false,
         guarded: false,
         sending_at: None,

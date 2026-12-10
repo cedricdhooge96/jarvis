@@ -584,7 +584,7 @@ fn take_a_command(
     // The workspace's pause waits for no batch's Board commit (P3 Task 5).
     match command {
         CommandType::Pause => return Some(pause::take_pause(state, id, doc, now)),
-        CommandType::Resume => return Some(pause::take_resume(state, id, doc, now)),
+        CommandType::Resume => return Some(pause::take_resume(state, inbox, id, doc, now)),
         // The first launch's end (user-flow P5, D1) is the workspace's, as the pause.
         CommandType::SetupPassed => {
             return Some(super::machine_setup::take_setup_passed(state, id, doc, now));

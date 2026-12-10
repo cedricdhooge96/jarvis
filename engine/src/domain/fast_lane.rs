@@ -649,6 +649,7 @@ mod tests {
             threads: Vec::new(),
             phase: SendPhase::Confirmed,
             lane: false,
+            automatic: false,
             draft: false,
             guarded: false,
             sending_at: None,
@@ -679,6 +680,7 @@ mod tests {
                 body: String::new(),
                 phase,
                 lane: true,
+                automatic: false,
                 ..send()
             });
 

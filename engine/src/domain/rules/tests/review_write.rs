@@ -45,6 +45,7 @@ fn send(event: ReviewEvent, phase: SendPhase) -> PendingSend {
         threads: Vec::new(),
         phase,
         lane: false,
+        automatic: false,
         draft: false,
         guarded: false,
         sending_at: (phase != SendPhase::Confirmed).then(left),

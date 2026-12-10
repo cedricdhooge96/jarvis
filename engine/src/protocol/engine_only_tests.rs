@@ -106,6 +106,7 @@ const CLEARED: &[(&str, &[&str])] = &[
             "unsent",
             "unlisted",
             "checks",
+            "laneOutcome",
         ],
     ),
 ];
@@ -264,7 +265,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
             "phase": "sending"},
         "unlisted": true,
         "checks": {"head": "abc", "counts": {"pass": 2, "fail": 0, "pending": 0, "skipping": 0,
-            "cancel": 0}}}))?);
+            "cancel": 0}},
+        "laneOutcome": {"head": "abc", "end": "failed"}}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

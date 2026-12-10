@@ -26,6 +26,7 @@ use ts_rs::TS;
 use super::change_facts::ChangeFacts;
 use super::fast_lane::HeadChecks;
 use super::flow::ResolvedFlow;
+use super::lane_approval::LaneOutcome;
 use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
 use super::quick_read::QuickRead;
@@ -130,6 +131,12 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub checks: Option<HeadChecks>,
+    /// Engine-only: how the newest lane approval of the item ended, and at which head
+    /// (`lane_approval`): the confirm card's result counts a refused send apart from a row that
+    /// never went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub lane_outcome: Option<LaneOutcome>,
     /// The user took the row out of the fast lane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -188,6 +195,7 @@ impl RequestedReview {
             changes: None,
             read: None,
             checks: None,
+            lane_outcome: None,
             lane_out_by_you: false,
             verdict: None,
             approved_head: None,

@@ -21,4 +21,10 @@ hold?: LaneHold,
  * The Send review step approves it by itself, with no APPROVE n and no confirm card
  * (`fast_lane::approves_by_itself`).
  */
-approvesByItself: boolean, };
+approvesByItself: boolean, 
+/**
+ * A lane approval of it is on its way (a Confirm's or Automatic's): APPROVE n counts the
+ * rows in the lane that are not sending and do not approve by themselves, the rows its
+ * confirm card would list (`lane_approval::rows`).
+ */
+sending: boolean, };

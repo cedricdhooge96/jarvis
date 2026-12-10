@@ -679,7 +679,7 @@ fn read_ends(
         head: HEAD.to_owned(),
         outcome,
     };
-    apply_at(state, inbox, &result(START, outcome)).unwrap()
+    apply_at(state, inbox, &result(START, outcome)).unwrap_or_default()
 }
 
 /// A lane row of acme/api, Start on Automatic, whose quick read is still to come.
@@ -903,4 +903,310 @@ fn the_confirm_line_names_the_bot_prs_that_then_merge() {
         "4 approvals with no text go to GitHub, in 3 repositories, each for the commit Jarvis \
          read. Then the 2 bot PRs in acme/web-app merge by their Merge step."
     );
+}
+
+// Task 15 fix round 1.
+
+/// A read of #482 at [`HEAD`] that holds the user's (`dev-a`) own latest review `state` there.
+fn read_with_mine(state: &str) -> PrRead {
+    read_of(HEAD, |pr| {
+        pr["latestReviews"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "state": state, "submittedAt": "2026-11-01T11:59:00.000Z",
+                "author": {"login": "dev-a", "__typename": "User", "id": "U_dev_a"},
+                "commit": {"oid": HEAD},
+            }));
+    })
+}
+
+/// Finding 1: the user asked for changes on GitHub after the lane read: the read that would send
+/// the approval sees that review first, so nothing overrides what the user said.
+#[test]
+fn a_change_request_on_github_before_the_send_is_not_overridden() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+
+    let read = read_pr(&confirmed, &inbox, API, read_with_mine("CHANGES_REQUESTED"));
+
+    assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
+    let next = read.state.unwrap();
+    assert!(
+        lines(&next, API).contains(&"not approved: no longer in the fast lane".to_owned()),
+        "{:?}",
+        lines(&next, API)
+    );
+    assert_eq!(review_of(&next, API).pending_send, None);
+}
+
+/// The pause holding #482's approval, sent by its Confirm: the state once the read held it.
+fn held_by_the_pause(
+    state: HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let mut state = state;
+    state.workspace.paused = Some(Paused {
+        at: now(),
+        held: Vec::new(),
+        before: BTreeMap::new(),
+    });
+    let (_, confirmed, inbox) = confirmed(&state, inbox);
+    let (_, held) = read_green(&confirmed, &inbox, API);
+    assert_eq!(
+        approvals(&held.workspace.paused.as_ref().unwrap().held),
+        [(API, HEAD)]
+    );
+    (held, inbox)
+}
+
+/// The `resume` command taken on `state`.
+fn resumed_on(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+    let (doc_id, doc) = command("resume", None);
+    taken_patch(state, inbox, &doc_id, &doc)
+}
+
+/// Finding 2: "Not in the lane" while the pause held the approval: Resume sends nothing.
+#[test]
+fn a_row_taken_out_during_the_pause_is_not_approved_at_resume() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (held, inbox) = held_by_the_pause(state, &inbox);
+    let (doc_id, doc) = command("outOfLane", Some(API));
+    let out = taken_patch(&held, &inbox, &doc_id, &doc).state.unwrap();
+
+    let resumed = resumed_on(&out, &inbox);
+
+    assert_eq!(approvals(&resumed.work), [] as [(&str, &str); 0]);
+    let next = resumed.state.unwrap();
+    assert_eq!(review_of(&next, API).pending_send, None);
+    assert!(lines(&next, API).contains(&"not approved: taken out by you".to_owned()));
+}
+
+/// Finding 2: the checks turned red while the pause held the approval.
+#[test]
+fn a_row_whose_checks_turned_red_during_the_pause_is_not_approved_at_resume() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (held, inbox) = held_by_the_pause(state, &inbox);
+    let red =
+        read_pr(
+            &held,
+            &inbox,
+            API,
+            read_of(HEAD, |pr| {
+                pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]
+                    ["conclusion"] = json!("FAILURE");
+            }),
+        )
+        .state
+        .unwrap();
+
+    let resumed = resumed_on(&red, &inbox);
+
+    assert_eq!(approvals(&resumed.work), [] as [(&str, &str); 0]);
+    let next = resumed.state.unwrap();
+    assert_eq!(review_of(&next, API).pending_send, None);
+    assert!(lines(&next, API).contains(&"not approved: checks not green".to_owned()));
+}
+
+/// Finding 2: an approval Automatic sent, held by the pause while Send review went back to Ask
+/// me: Resume sends nothing.
+#[test]
+fn an_automatic_approval_held_while_send_review_went_back_to_ask_me_is_not_sent() {
+    let (mut state, mut inbox) = automatic_desk();
+    state.workspace.paused = Some(Paused {
+        at: now(),
+        held: Vec::new(),
+        before: BTreeMap::new(),
+    });
+    let landed = read_ends(&state, &inbox, API, Ok(low_read(HEAD)))
+        .state
+        .unwrap();
+    let (_, held) = read_green(&landed, &inbox, API);
+    assert_eq!(
+        approvals(&held.workspace.paused.as_ref().unwrap().held),
+        [(API, HEAD)]
+    );
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "flows", "repo": "acme/api",
+        "layer": {"flows": {"review-request": {"steps": {"sendReview": {"decides": "askMe"}}}}},
+        "at": "2026-11-01T11:45:00.000Z", "doneAt": "2026-11-01T11:45:00.000Z", "note": null
+    }))
+    .unwrap();
+    inbox.insert(id("1793533500000-flows-askme"), doc);
+
+    let resumed = resumed_on(&held, &inbox);
+
+    assert_eq!(approvals(&resumed.work), [] as [(&str, &str); 0]);
+    let next = resumed.state.unwrap();
+    assert_eq!(review_of(&next, API).pending_send, None);
+    assert!(
+        lines(&next, API).contains(&"not approved: Send review is on Ask me now".to_owned()),
+        "{:?}",
+        lines(&next, API)
+    );
+}
+
+/// Finding 3: an Approve of an earlier round is no sign that this lane send went: a refused
+/// send leaves the row in the lane, its round not answered.
+#[test]
+fn a_refused_lane_send_is_not_taken_for_an_older_approval() {
+    let (mut state, inbox) = desk(&[("acme/api", 482, false)]);
+    review_mut(&mut state, API).verdict = Some(crate::domain::review_items::SentVerdict {
+        event: ReviewEvent::Approve,
+        commit: MOVED.to_owned(),
+        at: None,
+        on_github: false,
+    });
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+    let (_, read) = read_green(&confirmed, &inbox, API);
+
+    let refused = review_sent(
+        &read,
+        &inbox,
+        API,
+        Err(SendError::Refused("Something went wrong".to_owned())),
+    );
+
+    assert!(!review_of(&refused, API).started.as_ref().unwrap().answered);
+    assert_eq!(lane_of(&refused, API), Some(Lane::In));
+    assert_eq!(facts_of(&refused).result.as_deref(), Some("1 failed"));
+}
+
+/// The confirm card's JSON with its volatile `askedAt` left out.
+fn without_asked_at(question: &Question) -> Value {
+    let mut value = serde_json::to_value(question).unwrap();
+    value.as_object_mut().unwrap().remove("askedAt");
+    value
+}
+
+/// A sample of `fixtures/samples/`, its `askedAt` left out.
+fn sample(text: &str) -> Value {
+    let mut value: Value = serde_json::from_str(text).unwrap();
+    value.as_object_mut().unwrap().remove("askedAt");
+    value
+}
+
+/// Finding 4: the HUD's samples are what the engine asks: a card over Dependabot's bump in
+/// acme/api (whose Merge step is Automatic) and a row in acme/web-app, then that card once one
+/// approval went and one was refused.
+#[test]
+fn the_card_is_the_huds_sample() {
+    let (state, mut inbox) = two_rows();
+    automatic_in(&mut inbox, "acme/api", &["merge"]);
+    let (_, asked, inbox) = approve_lane(&state, &inbox);
+
+    assert_eq!(
+        without_asked_at(&asked.questions[&card()]),
+        sample(include_str!(
+            "../../../../../fixtures/samples/question-choice-lane.json"
+        ))
+    );
+
+    let (_, confirmed, inbox) = answered(&asked, &inbox, "Confirm 2");
+    let (_, read) = read_green(&confirmed, &inbox, API);
+    let (_, read) = read_green(&read, &inbox, WEB);
+    let one = review_sent(&read, &inbox, API, Ok(approved_at_head()));
+    let settled = review_sent(
+        &one,
+        &inbox,
+        WEB,
+        Err(SendError::Refused("Something went wrong".to_owned())),
+    );
+    assert_eq!(
+        without_asked_at(&settled.questions[&card()]),
+        sample(include_str!(
+            "../../../../../fixtures/samples/question-choice-lane-settled.json"
+        ))
+    );
+}
+
+/// Minor f: a Start of an older head said Automatic; the head now in the lane on its facts was
+/// never started, so nothing approves it.
+#[test]
+fn an_automatic_start_of_an_older_head_approves_nothing() {
+    let (mut state, inbox) = automatic_desk();
+    review_mut(&mut state, API).started.as_mut().unwrap().head = MOVED.to_owned();
+
+    let landed = read_ends(&state, &inbox, API, Ok(low_read(HEAD)));
+    let (read, _) = read_green(&state, &inbox, API);
+
+    for work in [&landed.work, &read.work] {
+        assert_eq!(reads(work), [] as [&str; 0]);
+        assert_eq!(approvals(work), [] as [(&str, &str); 0]);
+    }
+}
+
+/// Minor d: a row the Confirm found out of the lane is counted apart from a failed send.
+#[test]
+fn the_result_counts_rows_not_approved_apart() {
+    let (state, inbox) = two_rows();
+    let (_, asked, inbox) = approve_lane(&state, &inbox);
+    let (doc_id, doc) = command("outOfLane", Some(WEB));
+    let out = taken_patch(&asked, &inbox, &doc_id, &doc).state.unwrap();
+    let (_, confirmed, inbox) = answered(&out, &inbox, "Confirm 2");
+    let (_, read) = read_green(&confirmed, &inbox, API);
+
+    let settled = review_sent(&read, &inbox, API, Ok(approved_at_head()));
+
+    assert_eq!(
+        facts_of(&settled).result.as_deref(),
+        Some("1 approved, 1 not approved")
+    );
+}
+
+/// Minor g: a second device's answer, noted superseded, picked no option: Back stays the
+/// card's answer, and no result is written.
+#[test]
+fn a_superseded_confirm_picks_nothing() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, asked, mut inbox) = approve_lane(&state, &inbox);
+    let (_, mut late) = answer_to(&asked, &card(), "Confirm 1");
+    if let InboxDoc::Answer { done_at, note, .. } = &mut late {
+        *done_at = Some(now());
+        *note = Some(crate::domain::answers::SUPERSEDED.to_owned());
+    }
+    inbox.insert(id("1793534400200-answer-late"), late);
+
+    let (patch, next, _) = answered(&asked, &inbox, "Back");
+
+    assert_eq!(reads(&patch.work), [] as [&str; 0]);
+    assert_eq!(facts_of(&next).result, None);
+}
+
+/// Minor h: closing the Reviews batch takes its confirm card with it, and a Remove names it.
+#[test]
+fn the_confirm_card_goes_with_its_batch() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, asked, inbox) = approve_lane(&state, &inbox);
+    let close: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null, "close": true,
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let closed = taken_patch(&asked, &inbox, &id("1793534400700-batchSettings-c"), &close);
+
+    assert!(!closed.state.unwrap().questions.contains_key(&card()));
+    assert!(crate::domain::batch_remove::goes_with(
+        &card(),
+        &asked.questions[&card()],
+        &first_batch(),
+        &std::collections::BTreeSet::new(),
+    ));
+}
+
+/// Minor i: the next APPROVE n keeps a confirmed card whose approvals are still on their way,
+/// so its result line is still written.
+#[test]
+fn a_confirmed_card_in_flight_stays_at_the_next_approve_n() {
+    let (mut state, inbox) = two_rows();
+    review_mut(&mut state, WEB).checks = None;
+    let (_, asked, inbox) = approve_lane(&state, &inbox);
+    let (_, confirmed, inbox) = answered(&asked, &inbox, "Confirm 1");
+    let (_, entered) = read_green(&confirmed, &inbox, WEB);
+
+    let (patch, next, _) = approve_lane(&entered, &inbox);
+
+    assert_eq!(patch.asked, [qid("b1-approve-2")]);
+    assert!(next.questions.contains_key(&card()), "{:?}", next.questions);
 }

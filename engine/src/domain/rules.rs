@@ -2880,10 +2880,25 @@ fn take_doc(
         }
         InboxDoc::AddWork { .. } => Some(Taking::Taken(take_add_work(state, id, doc, &taken_at))),
         InboxDoc::BatchSettings {
-            approve_lane: true, ..
-        } => Some(lane_approval::take_approve_lane(
-            state, inbox, id, doc, &taken_at, ctx,
-        )),
+            batch,
+            new_items,
+            close,
+            start_again,
+            drop_questions,
+            remove,
+            approve_lane: true,
+            ..
+        } => {
+            let alone =
+                !(*close || *start_again || *drop_questions || *remove || new_items.is_some());
+            Some(lane_approval::take_approve_lane(
+                (state, inbox),
+                (id, doc),
+                (batch, alone),
+                &taken_at,
+                ctx,
+            ))
+        }
         InboxDoc::BatchSettings { .. } => {
             views::take_batch_settings(state, inbox, id, doc, &taken_at, ctx)
         }

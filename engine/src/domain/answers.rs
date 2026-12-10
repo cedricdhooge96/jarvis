@@ -277,13 +277,16 @@ pub(crate) fn take_answer(
         return Some(seeded::take_answer(state, (id, doc), question, asked, now));
     }
     // APPROVE n's confirm card names review items only: no live batch or Board commit needed.
-    if super::lane_approval::is_card(question, asked) {
+    if let Question::Choice {
+        lane: Some(facts), ..
+    } = asked
+        && super::lane_approval::is_card(question, asked)
+    {
         return Some(super::rules::lane_approval::take_answer(
-            state,
-            inbox,
+            (state, inbox),
             (id, doc),
-            question,
-            asked,
+            (question, asked, facts),
+            (answer, *clarify),
             ctx,
         ));
     }

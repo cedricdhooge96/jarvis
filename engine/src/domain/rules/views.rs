@@ -1326,6 +1326,7 @@ fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) -> V
     }
     next.questions
         .retain(|_, question| question.item().is_none_or(|item| !skipped.contains(item)));
+    crate::domain::lane_approval::drop_cards_of(next, batch);
     work
 }
 

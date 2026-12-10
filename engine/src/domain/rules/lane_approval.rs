@@ -14,19 +14,19 @@ use std::collections::BTreeMap;
 use super::super::answers::{ONE_OF_ITS_OPTIONS, SUPERSEDED, answered_before};
 use super::super::asked::ask;
 use super::super::lane_approval::{
-    self, APPROVE_LANE_ALONE, NOT_THE_REVIEWS_BATCH, Pick, card_prefix,
+    self, APPROVE_LANE_ALONE, LaneFacts, NOT_THE_REVIEWS_BATCH, Pick, card_prefix,
 };
-use super::super::{HudState, InboxDoc, InboxId, Question, QuestionId, Source, Timestamp};
+use super::super::{BatchId, HudState, InboxDoc, InboxId, Question, QuestionId, Source, Timestamp};
 use super::{Patch, Taking, Work, WorkContext, noted, taken};
 
-/// What taking the `batchSettings` doc `id` with `approveLane` (APPROVE n) does at `taken_at`:
-/// the confirm card asked on the open Reviews batch, with `notify`; else the doc taken with the
-/// note of why none is asked. It changes nothing else of the batch.
+/// What taking the `batchSettings` doc `id` with `approveLane` (APPROVE n) on `batch` does at
+/// `taken_at`: the confirm card asked on the open Reviews batch, with `notify`; else the doc
+/// taken with the note of why none is asked. `alone` is false when the doc changes anything
+/// else of the batch.
 pub(super) fn take_approve_lane(
-    state: &HudState,
-    inbox: &BTreeMap<InboxId, InboxDoc>,
-    id: &InboxId,
-    doc: &InboxDoc,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    (id, doc): (&InboxId, &InboxDoc),
+    (batch, alone): (&BatchId, bool),
     taken_at: &Timestamp,
     ctx: &WorkContext<'_>,
 ) -> Taking {
@@ -36,18 +36,6 @@ pub(super) fn take_approve_lane(
             ..Patch::default()
         })
     };
-    let InboxDoc::BatchSettings {
-        batch,
-        new_items,
-        close,
-        start_again,
-        drop_questions,
-        remove,
-        ..
-    } = doc
-    else {
-        return note(NOT_THE_REVIEWS_BATCH);
-    };
     let reviews = state
         .workspace
         .batches
@@ -56,7 +44,7 @@ pub(super) fn take_approve_lane(
     if !reviews {
         return note(NOT_THE_REVIEWS_BATCH);
     }
-    if *close || *start_again || *drop_questions || *remove || new_items.is_some() {
+    if !alone {
         return note(APPROVE_LANE_ALONE);
     }
     let question = match lane_approval::ask(state, inbox, batch, ctx.wake.now) {
@@ -80,39 +68,27 @@ pub(super) fn take_approve_lane(
     })
 }
 
-/// What the `answer` doc `id` to the confirm card `question` (`asked`) does on `state`: a
-/// second answer is [`SUPERSEDED`]; a clarify and a text that names no option are refused with
-/// [`ONE_OF_ITS_OPTIONS`], the card left open; Back is taken and sends nothing; Confirm sends
-/// each row still in the lane (`lane_approval::confirm`).
+/// What the `answer` doc `id` (its `words`, a `clarify`) to the confirm card `question`
+/// (`asked`, with `facts`) does on `state`: a second answer is [`SUPERSEDED`]; a clarify and a
+/// text that names no option are refused with [`ONE_OF_ITS_OPTIONS`], the card left open; Back
+/// is taken and sends nothing; Confirm sends each row still in the lane
+/// (`lane_approval::confirm`).
 pub(crate) fn take_answer(
-    state: &HudState,
-    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     (id, doc): (&InboxId, &InboxDoc),
-    question: &QuestionId,
-    asked: &Question,
+    (question, asked, facts): (&QuestionId, &Question, &LaneFacts),
+    (words, clarify): (&str, bool),
     ctx: &WorkContext<'_>,
 ) -> Taking {
     let now = ctx.wake.now;
     let only = |note: &str| noted(id, doc, now, Some(note));
-    let InboxDoc::Answer {
-        answer, clarify, ..
-    } = doc
-    else {
-        return noted(id, doc, now, None);
-    };
     if answered_before(inbox, id, question, asked) {
         return only(SUPERSEDED);
     }
-    let Question::Choice {
-        lane: Some(facts), ..
-    } = asked
-    else {
-        return only(SUPERSEDED);
-    };
-    if *clarify {
+    if clarify {
         return only(ONE_OF_ITS_OPTIONS);
     }
-    match Pick::of(answer, facts.rows.len()) {
+    match Pick::of(words, facts.rows.len()) {
         None => only(ONE_OF_ITS_OPTIONS),
         Some(Pick::Back) => noted(id, doc, now, None),
         Some(Pick::Confirm) => {

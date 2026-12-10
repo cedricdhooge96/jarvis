@@ -14,12 +14,15 @@
 //!   the Start's `automatic`, so a failed approval is never sent again by itself and waits for
 //!   APPROVE n.
 //! - [`after_read`]: at the read a send asked, `review_write::at_read` decides first (it owns
-//!   the moved head, fail closed: an Approve goes only at the head just read). A lane send it
-//!   would send is then judged by `fast_lane::lane` again: a row the read found out of the lane
-//!   is not approved, and goes to its card with its reason.
-//! - [`sent`]: a lane send's outcome. An approval answers the row's round, so it leaves the
-//!   lane; a send that was not sent keeps no text (a lane approval has none), so the row stays
-//!   in the lane for the next APPROVE n.
+//!   the head check, fail closed: an Approve goes only at the head just read). A lane send it
+//!   would send is then judged by `fast_lane::lane` again, on the item with this read applied
+//!   (the user's own review on GitHub, a draft): a row out of the lane is not approved, and
+//!   goes to its card with its reason.
+//! - [`at_resume`]: an approval the pause held is judged again before Resume hands it out.
+//! - [`sent`]: a lane send's outcome, read from GitHub's answer itself. An approval answers the
+//!   row's round, so it leaves the lane; a send that was not sent keeps no text (a lane
+//!   approval has none), so the row stays in the lane for the next APPROVE n. Each end is kept
+//!   (`RequestedReview.laneOutcome`) for the card's result.
 //! - [`settle`]: once every row of a confirmed card is decided, the card's `result` line.
 
 use std::collections::BTreeMap;
@@ -33,9 +36,8 @@ use super::answers::answers;
 use super::fast_lane::{Lane, approves_by_itself, lane, step_is_automatic};
 use super::flow_step::BuiltInStep;
 use super::pr_facts::PrFacts;
-use super::relay::relayed_nothing;
 use super::review_card;
-use super::review_items::is_trusted_bot;
+use super::review_items::{is_trusted_bot, take_my_review};
 use super::review_write::{
     self, HEAD_MOVED, PendingSend, ReviewEvent, SendError, SendOutcome, SendPhase,
 };
@@ -107,13 +109,30 @@ pub struct LaneFacts {
     pub result: Option<String>,
 }
 
-/// A row of the set that the confirm or its read found out of the lane: it is not approved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LaneDrop {
-    /// The review item.
-    pub item: ItemId,
-    /// Why, in the HUD's words.
-    pub reason: String,
+/// How a lane approval of a row ended, for the confirm card's result line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LaneEnd {
+    /// GitHub took the approval at the head.
+    Approved,
+    /// The approval went, or was to go, and GitHub did not take it at the head: refused, lost
+    /// with no review found, held by the write guard, or put on another commit.
+    Failed,
+    /// It never went: the row was out of the lane or its head moved, at the Confirm, at the
+    /// read or at Resume.
+    NotApproved,
+}
+
+/// Engine-only: how review item's newest lane approval ended, and at which head
+/// (`RequestedReview.laneOutcome`). The item's state after the end cannot tell a refused send
+/// from a dropped one, and the card's result counts them apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneOutcome {
+    /// The full oid the approval was for.
+    pub head: String,
+    /// How it ended.
+    pub end: LaneEnd,
 }
 
 /// The prefix of batch `batch`'s confirm card ids.
@@ -140,8 +159,9 @@ fn facts_of(question: &Question) -> Option<&LaneFacts> {
     }
 }
 
-/// The taken answer that picked an option of the card `qid` (`question`): a clarify and a
-/// refused free answer pick none.
+/// The taken answer that picked an option of the card `qid` (`question`): one taken with no
+/// note. A clarify, a refused free answer and a second device's answer (noted superseded)
+/// pick none.
 fn picked<'a>(
     qid: &QuestionId,
     question: &Question,
@@ -154,9 +174,7 @@ fn picked<'a>(
             note,
             done_at: Some(_),
             ..
-        } if !relayed_nothing(note.as_deref()) && answers(doc, qid, question) => {
-            Some(answer.as_str())
-        }
+        } if note.is_none() && answers(doc, qid, question) => Some(answer.as_str()),
         _ => None,
     })
 }
@@ -171,17 +189,19 @@ pub(crate) enum Pick {
 }
 
 impl Pick {
-    /// The option `words` name, word for word (case aside): `Back`, or `Confirm <rows>` (or
-    /// `Confirm` alone). None for any other text, which the card refuses.
+    /// The option `words` name, word for word (case and outer spaces aside): `Back`, or
+    /// `Confirm <rows>`. None for any other text, which the card refuses: a bare "Confirm"
+    /// names no count, so it cannot say the user saw how many go.
     #[must_use]
     pub(crate) fn of(words: &str, rows: usize) -> Option<Self> {
         let words = words.trim();
         if words.eq_ignore_ascii_case(BACK) {
-            return Some(Self::Back);
+            Some(Self::Back)
+        } else if words.eq_ignore_ascii_case(&confirm_option(rows)) {
+            Some(Self::Confirm)
+        } else {
+            None
         }
-        let confirm = words.eq_ignore_ascii_case(CONFIRM)
-            || words.eq_ignore_ascii_case(&confirm_option(rows));
-        confirm.then_some(Self::Confirm)
     }
 }
 
@@ -360,16 +380,9 @@ pub(crate) fn ask(
     })
 }
 
-/// Why `item` may not be approved by a lane send of `head` now; none while it is in the lane
-/// at that head.
-fn out_of_the_lane(item: &Item, head: &str) -> Option<String> {
-    let at_head = item
-        .requested_review
-        .as_ref()
-        .is_some_and(|review| review.head == head);
-    if !at_head {
-        return Some(HEAD_MOVED.to_owned());
-    }
+/// Why lane row `item` may not be approved now, as its line; none while `fast_lane::lane` holds
+/// it in the lane. It reads the lane alone: each caller owns its check of the head.
+fn lane_reason(item: &Item) -> Option<String> {
     match lane(item) {
         Some(Lane::In) => None,
         Some(Lane::Held(hold)) => Some(dropped_line(hold.words())),
@@ -377,8 +390,40 @@ fn out_of_the_lane(item: &Item, head: &str) -> Option<String> {
     }
 }
 
-/// A lane approval of `head`: an Approve with no text.
-fn lane_send(head: &str) -> PendingSend {
+/// The line of an approval Automatic sent that Resume found on Ask me.
+const ASK_ME_NOW: &str = "Send review is on Ask me now";
+
+/// `item`'s newest lane approval, of `head`, ended as `end`. An approval GitHub took answers
+/// the row's round, so the row leaves the lane and nothing approves it twice; a lane approval
+/// has no text to keep, so one that did not go leaves no `unsent`, and the row stays in the
+/// lane for the next APPROVE n.
+fn ended(item: &mut Item, head: &str, end: LaneEnd) {
+    let Some(review) = item.requested_review.as_mut() else {
+        return;
+    };
+    if review.unsent.as_ref().is_some_and(|unsent| unsent.lane) {
+        review.unsent = None;
+    }
+    review.lane_outcome = Some(LaneOutcome {
+        head: head.to_owned(),
+        end,
+    });
+    if end == LaneEnd::Approved {
+        review_card::answered(item, head);
+    }
+}
+
+/// `item`'s lane approval of `head` not sent, with its `line`.
+fn not_approved(item: &mut Item, head: &str, line: String, now: &Timestamp) {
+    if let Some(review) = item.requested_review.as_mut() {
+        review.pending_send = None;
+    }
+    item.add_line(now, line);
+    ended(item, head, LaneEnd::NotApproved);
+}
+
+/// A lane approval of `head`: an Approve with no text, sent by Automatic when `automatic`.
+fn lane_send(head: &str, automatic: bool) -> PendingSend {
     PendingSend {
         head: head.to_owned(),
         event: ReviewEvent::Approve,
@@ -386,6 +431,7 @@ fn lane_send(head: &str) -> PendingSend {
         threads: Vec::new(),
         phase: SendPhase::Confirmed,
         lane: true,
+        automatic,
         draft: false,
         guarded: false,
         sending_at: None,
@@ -409,14 +455,25 @@ pub(crate) fn confirm(
         let Some(item) = items.get_mut(&row.item) else {
             continue;
         };
-        if let Some(line) = out_of_the_lane(item, &row.head) {
+        // The card listed this head; an approval of any other would be one nobody looked at.
+        let moved = item
+            .requested_review
+            .as_ref()
+            .is_none_or(|review| review.head != row.head);
+        let reason = if moved {
+            Some(HEAD_MOVED.to_owned())
+        } else {
+            lane_reason(item)
+        };
+        if let Some(line) = reason {
             item.add_line(now, line);
+            ended(item, &row.head, LaneEnd::NotApproved);
             continue;
         }
         work.extend(review_write::ask_send(
             &row.item,
             item,
-            lane_send(&row.head),
+            lane_send(&row.head, false),
             guarded,
         ));
     }
@@ -425,9 +482,7 @@ pub(crate) fn confirm(
 
 /// Each lane row of `state` that its Send review step approves by itself
 /// (`fast_lane::approves_by_itself`) and that no send of it is on its way for: its approval
-/// asked as a Confirm asks it, in an engine whose write guard is `guarded`. The try spends the
-/// Start's `automatic`: a failed approval is never sent again by itself on that head, and the
-/// row then waits for APPROVE n.
+/// asked as a Confirm asks it, in an engine whose write guard is `guarded`.
 pub(crate) fn automatic(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -455,83 +510,114 @@ pub(crate) fn automatic(
             continue;
         };
         let head = review.head.clone();
+        // The global constraint: a failed Automatic approval is never sent again by itself on
+        // that head. Spending the Start's word at the try makes the row an Ask me row, which
+        // APPROVE n then lists, rather than one nothing would ever approve again.
         if let Some(start) = review.started.as_mut() {
             start.automatic = false;
         }
-        work.extend(review_write::ask_send(&id, item, lane_send(&head), guarded));
+        work.extend(review_write::ask_send(
+            &id,
+            item,
+            lane_send(&head, true),
+            guarded,
+        ));
     }
     work
 }
 
-/// The head of review item `item`'s lane send, if one is pending.
-fn lane_send_head(item: &Item) -> Option<String> {
+/// Review item `item`'s pending lane approval, if any.
+fn lane_send_of(item: &Item) -> Option<&PendingSend> {
     item.requested_review
         .as_ref()
         .and_then(|review| review.pending_send.as_ref())
         .filter(|send| send.lane)
-        .map(|send| send.head.clone())
 }
 
-/// After a step of review item `item`'s lane send of `head`: a send that was not sent keeps no
-/// text (a lane approval has none, and its row stays in the lane for the next APPROVE n), and
-/// an approval GitHub took answers the row's round, so the row leaves the lane.
-fn after_lane_step(item: &mut Item, head: &str) {
-    let Some(review) = item.requested_review.as_mut() else {
-        return;
+/// `item` as the read `facts` at `now` leave it for the lane: the user's own review on GitHub
+/// taken (a review that answers the round answers it) and the draft state read. The rules take
+/// that review only after the send's decision (Task 10's order for the user's own sends), so
+/// the lane is judged on this copy.
+fn with_this_read(item: &Item, facts: &PrFacts, now: &Timestamp) -> Item {
+    let mut read = item.clone();
+    let before = read
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.verdict.clone());
+    take_my_review(&mut read, facts, now);
+    let Some(review) = read.requested_review.as_mut() else {
+        return read;
     };
-    if review.unsent.as_ref().is_some_and(|unsent| unsent.lane) {
-        review.unsent = None;
+    review.draft = facts.draft;
+    let new_on_github = review
+        .verdict
+        .as_ref()
+        .is_some_and(|verdict| verdict.on_github && Some(verdict) != before.as_ref());
+    if new_on_github {
+        let head = review.head.clone();
+        review_card::answered(&mut read, &head);
     }
-    let approved = review.pending_send.is_none()
-        && review
-            .verdict
-            .as_ref()
-            .is_some_and(|verdict| verdict.event == ReviewEvent::Approve);
-    if approved {
-        review_card::answered(item, head);
-    }
+    read
 }
 
 /// What review item `id`'s (`item`) pending send does at the complete read `facts` of its PR
 /// at `now`, in an engine whose write guard is `guarded`. `review_write::at_read` decides first,
-/// and alone for a send that is not the lane's. A lane send it would send is sent only while
-/// `fast_lane::lane` still holds the row in the lane on this read's facts; else it is not sent,
-/// with its line, and the [`LaneDrop`] says why.
-///
-/// # Errors
-///
-/// The [`LaneDrop`] of a lane send the read found out of the lane.
+/// and alone for a send that is not the lane's: it owns the head check. A lane send it would
+/// send goes only while `fast_lane::lane` still holds the row in the lane with this read
+/// applied ([`with_this_read`]); else it is not sent, with its line.
 pub(crate) fn after_read(
     id: &ItemId,
     item: &mut Item,
     facts: &PrFacts,
     now: &Timestamp,
     guarded: bool,
-) -> Result<Option<Work>, LaneDrop> {
-    let Some(head) = lane_send_head(item) else {
-        return Ok(review_write::at_read(id, item, facts, now, guarded));
+) -> Option<Work> {
+    let Some(send) = lane_send_of(item).cloned() else {
+        return review_write::at_read(id, item, facts, now, guarded);
     };
+    let before = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.verdict.clone());
     let mut read = item.clone();
     let work = review_write::at_read(id, &mut read, facts, now, guarded);
-    if matches!(work, Some(Work::SubmitReview { .. }))
-        && let Some(reason) = out_of_the_lane(item, &head)
-    {
-        if let Some(review) = item.requested_review.as_mut() {
-            review.pending_send = None;
+    if matches!(work, Some(Work::SubmitReview { .. })) {
+        if let Some(line) = lane_reason(&with_this_read(item, facts, now)) {
+            not_approved(item, &send.head, line, now);
+            return None;
         }
-        item.add_line(now, reason.clone());
-        return Err(LaneDrop {
-            item: id.clone(),
-            reason,
-        });
+        *item = read;
+        return work;
     }
     *item = read;
-    after_lane_step(item, &head);
-    Ok(work)
+    let decided = item
+        .requested_review
+        .as_ref()
+        .filter(|review| review.pending_send.is_none());
+    if let Some(review) = decided {
+        let found = review
+            .verdict
+            .as_ref()
+            .filter(|verdict| Some(*verdict) != before.as_ref())
+            .is_some_and(|verdict| {
+                verdict.event == ReviewEvent::Approve && verdict.commit == send.head
+            });
+        let moved = send.phase == SendPhase::Confirmed && send.guarded == guarded;
+        let end = if found {
+            LaneEnd::Approved
+        } else if moved {
+            LaneEnd::NotApproved
+        } else {
+            LaneEnd::Failed
+        };
+        ended(item, &send.head, end);
+    }
+    work
 }
 
 /// What review item `id`'s (`item`) send of `event` at `commit` came to (`result`) at `now`, as
-/// `review_write::sent` takes it; for a lane send, then [`after_lane_step`].
+/// `review_write::sent` takes it; a lane send's end is then read from `result` itself, never
+/// from a verdict an earlier round left.
 pub(crate) fn sent(
     id: &ItemId,
     item: &mut Item,
@@ -539,20 +625,78 @@ pub(crate) fn sent(
     result: &Result<SendOutcome, SendError>,
     now: &Timestamp,
 ) -> Vec<Work> {
-    let head = lane_send_head(item);
+    let lane = lane_send_of(item).is_some_and(|send| {
+        send.head == commit && send.event == event && send.phase != SendPhase::Confirmed
+    });
     let work = review_write::sent(id, item, (commit, event), result, now);
-    if let Some(head) = head {
-        after_lane_step(item, &head);
+    if lane {
+        let end = match result {
+            Ok(SendOutcome::Sent { commit: put_on, .. })
+                if put_on == commit && event == ReviewEvent::Approve =>
+            {
+                Some(LaneEnd::Approved)
+            }
+            Ok(_) | Err(SendError::Refused(_)) => Some(LaneEnd::Failed),
+            Err(SendError::HeadMoved) => Some(LaneEnd::NotApproved),
+            // Still `Lost`: the next read decides it (`after_read`).
+            Err(SendError::Lost { .. }) => None,
+        };
+        if let Some(end) = end {
+            ended(item, commit, end);
+        }
     }
     work
 }
 
-/// Where a row of a confirmed card stands.
+/// `state` at a Resume at `now`, before the pause hands out `held`: each lane approval it held
+/// is judged again, as the pause may have lasted long: a row no longer in the lane, or an
+/// approval Automatic sent in a repository whose Send review step is back on Ask me, is not
+/// approved, with its line, and its send cleared, so `rules::pause::still_wanted` drops it.
+pub(crate) fn at_resume(
+    state: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    held: &[Work],
+    now: &Timestamp,
+) {
+    let dropped: Vec<(ItemId, String, String)> = held
+        .iter()
+        .filter_map(|work| {
+            let Work::SubmitReview {
+                item: id, commit, ..
+            } = work
+            else {
+                return None;
+            };
+            let item = state.items.get(id)?;
+            let send = lane_send_of(item).filter(|send| send.head == *commit)?;
+            let ask_me_now = send.automatic
+                && !item.repo_name().is_some_and(|repo| {
+                    step_is_automatic(state, inbox, &repo, BuiltInStep::SendReview)
+                });
+            let line =
+                lane_reason(item).or_else(|| ask_me_now.then(|| dropped_line(ASK_ME_NOW)))?;
+            Some((id.clone(), send.head.clone(), line))
+        })
+        .collect();
+    for (id, head, line) in dropped {
+        if let Some(item) = state.items.get_mut(&id) {
+            not_approved(item, &head, line, now);
+        }
+    }
+}
+
+/// Whether a held review send of `item` may go at Resume as far as the lane goes: a lane
+/// approval only while its row is still in the lane.
+#[must_use]
+pub(crate) fn still_in_the_lane(item: &Item) -> bool {
+    lane_send_of(item).is_none() || lane(item) == Some(Lane::In)
+}
+
+/// How a row of a confirmed card stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowState {
     Sending,
-    Approved,
-    Failed,
+    Ended(LaneEnd),
 }
 
 fn row_state(items: &IndexMap<ItemId, Item>, row: &LaneRow) -> RowState {
@@ -560,7 +704,7 @@ fn row_state(items: &IndexMap<ItemId, Item>, row: &LaneRow) -> RowState {
         .get(&row.item)
         .and_then(|item| item.requested_review.as_ref())
     else {
-        return RowState::Failed;
+        return RowState::Ended(LaneEnd::NotApproved);
     };
     if review
         .pending_send
@@ -569,31 +713,47 @@ fn row_state(items: &IndexMap<ItemId, Item>, row: &LaneRow) -> RowState {
     {
         return RowState::Sending;
     }
-    let approved = review
-        .verdict
-        .as_ref()
-        .is_some_and(|verdict| verdict.event == ReviewEvent::Approve && verdict.commit == row.head);
-    if approved {
-        RowState::Approved
-    } else {
-        RowState::Failed
-    }
+    // An item that ended while its approval went has no outcome: it was not approved.
+    RowState::Ended(
+        review
+            .lane_outcome
+            .as_ref()
+            .filter(|outcome| outcome.head == row.head)
+            .map_or(LaneEnd::NotApproved, |outcome| outcome.end),
+    )
 }
 
-/// The result line of a card whose rows are all decided: "5 approved, 2 failed", or "5
-/// approved" when none failed; none while a row's send is on its way.
+/// The result line of a card whose rows are all decided: "5 approved, 1 failed, 1 not
+/// approved", each part left out when it is zero; none while a row's send is on its way.
 fn result_line(items: &IndexMap<ItemId, Item>, facts: &LaneFacts) -> Option<String> {
     let states: Vec<RowState> = facts.rows.iter().map(|row| row_state(items, row)).collect();
     if states.contains(&RowState::Sending) {
         return None;
     }
-    let approved = states.iter().filter(|s| **s == RowState::Approved).count();
-    let failed = states.len() - approved;
-    Some(if failed == 0 {
-        format!("{approved} approved")
-    } else {
-        format!("{approved} approved, {failed} failed")
+    let count = |end: LaneEnd| {
+        states
+            .iter()
+            .filter(|s| **s == RowState::Ended(end))
+            .count()
+    };
+    let parts: Vec<String> = [
+        (LaneEnd::Approved, "approved"),
+        (LaneEnd::Failed, "failed"),
+        (LaneEnd::NotApproved, "not approved"),
+    ]
+    .into_iter()
+    .filter_map(|(end, words)| {
+        let n = count(end);
+        (n > 0).then(|| format!("{n} {words}"))
     })
+    .collect();
+    Some(parts.join(", "))
+}
+
+/// Whether the card `qid` (`question`) was answered Confirm.
+fn confirmed(qid: &QuestionId, question: &Question, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
+    let rows = facts_of(question).map_or(0, |facts| facts.rows.len());
+    picked(qid, question, inbox).and_then(|words| Pick::of(words, rows)) == Some(Pick::Confirm)
 }
 
 /// `state` with the result line of each confirmed card of APPROVE n whose rows are all decided
@@ -602,11 +762,9 @@ pub(crate) fn settle(state: &mut HudState, inbox: &BTreeMap<InboxId, InboxDoc>) 
     let settled: Vec<(QuestionId, String)> = state
         .questions
         .iter()
-        .filter(|(qid, question)| is_card(qid, question))
+        .filter(|(qid, question)| is_card(qid, question) && confirmed(qid, question, inbox))
         .filter_map(|(qid, question)| {
             let facts = facts_of(question).filter(|facts| facts.result.is_none())?;
-            let words = picked(qid, question, inbox)?;
-            (Pick::of(words, facts.rows.len()) == Some(Pick::Confirm)).then_some(())?;
             Some((qid.clone(), result_line(&state.items, facts)?))
         })
         .collect();
@@ -621,7 +779,8 @@ pub(crate) fn settle(state: &mut HudState, inbox: &BTreeMap<InboxId, InboxDoc>) 
 }
 
 /// `state` without batch `batch`'s confirm cards an option was picked on: a new card replaces
-/// them, as the Reviews batch never ends to drop them.
+/// them, as the Reviews batch never ends to drop them. A confirmed card whose result is still
+/// to come stays, so that line is still written.
 pub(crate) fn drop_answered_cards(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -632,9 +791,12 @@ pub(crate) fn drop_answered_cards(
         .questions
         .iter()
         .filter(|(qid, question)| {
+            let in_flight = confirmed(qid, question, inbox)
+                && facts_of(question).is_some_and(|facts| facts.result.is_none());
             is_card(qid, question)
                 && qid.number_of(&prefix).is_some()
                 && picked(qid, question, inbox).is_some()
+                && !in_flight
         })
         .map(|(qid, _)| qid.clone())
         .collect();
@@ -643,32 +805,23 @@ pub(crate) fn drop_answered_cards(
     }
 }
 
+/// `state` without batch `batch`'s confirm cards: a closed Reviews batch approves nothing more.
+pub(crate) fn drop_cards_of(state: &mut HudState, batch: &BatchId) {
+    let prefix = card_prefix(batch);
+    state
+        .questions
+        .retain(|qid, question| !(is_card(qid, question) && qid.number_of(&prefix).is_some()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_card_is_the_huds_sample() {
-        let sample: Question = serde_json::from_str(include_str!(
-            "../../../fixtures/samples/question-choice-lane.json"
-        ))
-        .unwrap();
-        let qid = QuestionId::new("b3-approve-1").unwrap();
-
-        assert!(is_card(&qid, &sample));
-        let facts = facts_of(&sample).unwrap();
-        assert_eq!(facts.rows.len(), 2);
-        let Question::Choice { options, .. } = &sample else {
-            panic!("a choice")
-        };
-        assert_eq!(options, &["Back", "Confirm 2"]);
-    }
-
-    #[test]
     fn only_its_own_options_are_picked() {
         assert_eq!(Pick::of("Back", 3), Some(Pick::Back));
         assert_eq!(Pick::of(" confirm 3 ", 3), Some(Pick::Confirm));
-        assert_eq!(Pick::of("Confirm", 3), Some(Pick::Confirm));
+        assert_eq!(Pick::of("Confirm", 3), None);
         assert_eq!(Pick::of("Confirm 2", 3), None);
         assert_eq!(Pick::of("yes, approve them", 3), None);
     }

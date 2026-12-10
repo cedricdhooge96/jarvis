@@ -581,6 +581,7 @@ fn lost_send(phase: SendPhase) -> PendingSend {
         threads: Vec::new(),
         phase,
         lane: false,
+        automatic: false,
         draft: false,
         guarded: false,
         sending_at: Some(Timestamp::new("2026-11-01T10:00:00.000Z").unwrap()),

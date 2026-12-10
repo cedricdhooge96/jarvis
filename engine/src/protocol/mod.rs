@@ -338,6 +338,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.unsent = None;
         review.unlisted = false;
         review.checks = None;
+        review.lane_outcome = None;
     }
     if let Some(worker) = item.worker.as_mut() {
         worker.last_result = None;
@@ -1089,6 +1090,7 @@ fn review_view(
             Lane::In | Lane::Out => None,
         },
         approves_by_itself: approves_by_itself(state, inbox, item),
+        sending: review.pending_send.as_ref().is_some_and(|send| send.lane),
     });
     Some(ReviewItemView {
         opened: crate::domain::review_start::opened(item),
@@ -1935,6 +1937,10 @@ mod tests {
     /// approves by itself; only acme/api's Send review step is on Automatic now, so only its row
     /// approves by itself. A row Start did not open has no lane.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one desk whose rows are each a case of the lane view, read in one frame"
+    )]
     fn the_view_says_which_rows_approve_by_themselves() -> TestResult {
         use crate::domain::fast_lane::{HeadChecks, LaneHold};
         use crate::domain::pr_facts::CheckCounts;
@@ -1988,6 +1994,24 @@ mod tests {
                 on_github: false,
             });
         })?;
+        // Task 15 fix round 1: a row whose lane approval is on its way says so, so APPROVE n
+        // does not count it.
+        let sending = lane_row("acme/web-app", 80, |review| {
+            review.pending_send = Some(crate::domain::review_write::PendingSend {
+                head: review.head.clone(),
+                event: crate::domain::review_write::ReviewEvent::Approve,
+                body: String::new(),
+                threads: Vec::new(),
+                phase: crate::domain::review_write::SendPhase::Sending,
+                lane: true,
+                automatic: false,
+                draft: false,
+                guarded: false,
+                sending_at: None,
+                left_at: None,
+                lost_at: None,
+            });
+        })?;
         let automatic: InboxDoc = serde_json::from_value(json!({
             "kind": "flows", "repo": "acme/api",
             "layer": {"flows": {"review-request": {"steps": {
@@ -2015,16 +2039,21 @@ mod tests {
         let wire = serde_json::to_value(api_lane)?;
         assert_eq!(
             wire,
-            json!({"inLane": true, "approvesByItself": true}),
+            json!({"inLane": true, "approvesByItself": true, "sending": false}),
             "{wire}"
         );
         assert_eq!(
             serde_json::to_value(lane(&held).ok_or("the held row has no lane")?)?,
-            json!({"inLane": false, "hold": "checksNotGreen", "approvesByItself": false})
+            json!({"inLane": false, "hold": "checksNotGreen", "approvesByItself": false,
+                "sending": false})
         );
         assert_eq!(
             serde_json::to_value(lane(&asked_changes).ok_or("the row has no lane")?)?,
-            json!({"inLane": false, "approvesByItself": false})
+            json!({"inLane": false, "approvesByItself": false, "sending": false})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&sending).ok_or("the sending row has no lane")?)?,
+            json!({"inLane": true, "approvesByItself": false, "sending": true})
         );
         assert_eq!(
             serde_json::to_value(LaneHold::NotABumpOrDocsOrTests)?,
@@ -3717,10 +3746,10 @@ mod tests {
         // Task 13: `ReviewItemView.lane` (`LaneView`, `LaneHold`) and `CommandType`'s
         // `outOfLane`.
         // Task 15: `Question` `choice`'s `lane` (`LaneFacts`, `LaneRow`), `InboxDoc`
-        // `batchSettings`' `approveLane`, and the lane view's docs.
+        // `batchSettings`' `approveLane`, and the lane view's docs; fix round 1: `LaneView.sending`.
         (
             50,
-            "d035a993261e889921ed2f1091cf838c8173d90645317b5aeacbe3b5ae4ed2ce",
+            "b5f1eac8be8bfbdfdb3e363c1ceedafb1d6decce8f87210943224bb50217a6dd",
         ),
     ];
 
