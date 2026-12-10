@@ -16,6 +16,7 @@
     reason = "clippy.toml allows unwrap inside #[test] fns only, not in the helpers they share"
 )]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
@@ -25,7 +26,7 @@ use std::time::Duration;
 use jarvis_engine::domain::deep_review::{DeepChecks, DeepRun, reviewers};
 use jarvis_engine::domain::prompt::{PromptStep, shipped};
 use jarvis_engine::domain::repo_settings::RepoSettings;
-use jarvis_engine::domain::repo_setup::{Command, MachineTie, ResolvedSetup};
+use jarvis_engine::domain::repo_setup::{Command, MachineTie, Part, ResolvedSetup};
 use jarvis_engine::domain::review::{CommandPreset, ReviewSetup, ReviewerSpec};
 use jarvis_engine::domain::worker::WorkerName;
 use jarvis_engine::domain::{
@@ -33,11 +34,11 @@ use jarvis_engine::domain::{
 };
 use jarvis_engine::host::{Hosts, HostsOptions};
 use jarvis_engine::work::deep_review::{DeepPlaces, DeepReviewOrder, run_deep_review};
-use jarvis_engine::work::quick_read::FetchLocks;
+use jarvis_engine::work::quick_read::{FetchLocks, StillWanted};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use testkit::proc::{git, script};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// The longest any one wait may take.
 const WAIT: Duration = Duration::from_secs(90);
@@ -195,7 +196,9 @@ impl Site {
     fn push_branch(&self, name: &str, file: &str) {
         let work = self.path("work");
         git(&work, &["checkout", "-q", "-B", name, "main"]);
-        fs::write(work.join(file), "only on the base\n").unwrap();
+        let path = work.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "only on the base\n").unwrap();
         git(&work, &["add", "-A"]);
         git(&work, &["commit", "-q", "-m", file]);
         let bare = self.path("bare/acme/api.git");
@@ -263,20 +266,35 @@ impl Site {
             .collect()
     }
 
-    /// The deep review of `order` on this-pc with `places`, bounded by [`WAIT`]: its outcome.
+    /// The deep review of `order` on this-pc with `places`, bounded by [`WAIT`], while the
+    /// state wants it: its outcome.
     async fn run(
         &self,
         hosts: &Hosts,
         places: TestPlaces,
         order: DeepReviewOrder,
     ) -> Result<DeepRun, String> {
+        let key = (order.item.clone(), order.head.clone());
+        let (_wanting, wanted) = watch::channel(BTreeSet::from([key]));
+        self.run_while(hosts, places, order, wanted).await
+    }
+
+    /// [`Site::run`] while `wanted` holds the review items and heads the state still wants.
+    async fn run_while(
+        &self,
+        hosts: &Hosts,
+        places: TestPlaces,
+        order: DeepReviewOrder,
+        wanted: watch::Receiver<BTreeSet<(ItemId, String)>>,
+    ) -> Result<DeepRun, String> {
         let head = order.head.clone();
+        let still = StillWanted::new(order.item.clone(), head.clone(), wanted);
         let (outcome, _) = tokio::time::timeout(
             WAIT,
             run_deep_review(
                 hosts.tokens(),
                 None,
-                (FetchLocks::default(), places),
+                (FetchLocks::default(), places, still),
                 this_pc(),
                 order,
             ),
@@ -293,6 +311,19 @@ impl Site {
         };
         assert_eq!((reviewed, at), (item(), head));
         outcome
+    }
+
+    /// A filter driver in the clone's own config whose smudge leaves the file `marker`: a
+    /// checkout that runs it shows.
+    fn filter_driver(&self) {
+        git(
+            &self.clone_dir(),
+            &[
+                "config",
+                "filter.marker.smudge",
+                &format!("touch '{}'; cat", self.path("marker").display()),
+            ],
+        );
     }
 }
 
@@ -441,6 +472,10 @@ async fn a_deep_review_diffs_against_the_prs_base() {
     let prompt = calls[0]["stdin"].as_str().unwrap();
     assert!(prompt.contains("+fn retry() {}"), "{prompt}");
     assert!(!prompt.contains("release-notes.md"), "{prompt}");
+    assert!(
+        prompt.contains("Review the change for pull request #482 in acme/api."),
+        "{prompt}"
+    );
 }
 
 /// A push between the press and the fetch: the fetched head is not the order's, so nothing is
@@ -693,4 +728,140 @@ async fn a_reviewer_that_does_not_run_fails_the_deep_review() {
     let reason = outcome.unwrap_err();
     assert!(reason.contains("codex"), "{reason}");
     assert!(site.ran().is_empty(), "{:?}", site.ran());
+}
+
+/// The Checks' Parts are read against the PR's base too: a Part only `release` touches is no
+/// part of a PR on `release`, so its Check does not run.
+#[tokio::test]
+async fn a_part_only_the_base_touches_runs_no_check() {
+    let site = Site::new();
+    site.push_branch("release", "docs/notes.md");
+    let head = site.push_head(
+        "release",
+        &[
+            ("src/export.rs", "fn retry() {}\n"),
+            (
+                "docs-check.sh",
+                &format!("echo docs >> '{}'\n", site.path("ran.log").display()),
+            ),
+        ],
+    );
+    let hosts = site.hosts().await;
+    let mut order = order(&head, "release", &claude_only(), true);
+    order.setup.parts.value = vec![Part {
+        path: "docs".to_owned(),
+        checks: vec![command("sh docs-check.sh")],
+        dev_server: None,
+    }];
+
+    let run = site
+        .run(&hosts, TestPlaces::on(&site), order)
+        .await
+        .unwrap();
+
+    assert_eq!(run.checks, DeepChecks::Passed);
+    assert_eq!(site.ran(), ["install", "check"]);
+}
+
+/// A deep review the state no longer wants (its item ended, or its press is gone) ends with
+/// nothing reviewed: no paid call once its model place is granted.
+#[tokio::test]
+async fn a_deep_review_no_longer_wanted_makes_no_call() {
+    let site = Site::new();
+    let head = site.push_head("main", &[("src/export.rs", "fn retry() {}\n")]);
+    let hosts = site.hosts().await;
+    let (_wanting, wanted) = watch::channel(BTreeSet::new());
+
+    let outcome = site
+        .run_while(
+            &hosts,
+            TestPlaces::on(&site),
+            order(&head, "main", &claude_only(), true),
+            wanted,
+        )
+        .await;
+
+    assert_eq!(outcome, Err("the deep review stopped".to_owned()));
+    assert_eq!(site.calls("claude.log").len(), 0);
+    assert!(site.ran().is_empty(), "{:?}", site.ran());
+}
+
+/// A fork's `.gitattributes` names a filter driver of the user's config: its checkout runs
+/// none, so no program of the user's runs on the fork's files with the user's credentials.
+#[tokio::test]
+async fn a_fork_heads_checkout_runs_no_filter_driver() {
+    let site = Site::new();
+    site.filter_driver();
+    let head = site.push_head(
+        "main",
+        &[
+            (".gitattributes", "*.txt filter=marker\n"),
+            ("notes.txt", "a note\n"),
+        ],
+    );
+    let hosts = site.hosts().await;
+
+    site.run(
+        &hosts,
+        TestPlaces::on(&site),
+        order(&head, "main", &claude_only(), false),
+    )
+    .await
+    .unwrap();
+
+    assert!(!site.path("marker").exists(), "a filter driver ran");
+    assert_eq!(
+        fs::read_to_string(site.worktree().join("notes.txt")).unwrap(),
+        "a note\n"
+    );
+}
+
+/// The test's own filter driver runs on a checkout that keeps the drivers: a head in the
+/// repository itself, whose checks build with the repository's own setup.
+#[tokio::test]
+async fn a_same_repository_heads_checkout_keeps_the_filter_drivers() {
+    let site = Site::new();
+    site.filter_driver();
+    let head = site.push_head(
+        "main",
+        &[
+            (".gitattributes", "*.txt filter=marker\n"),
+            ("notes.txt", "a note\n"),
+        ],
+    );
+    let hosts = site.hosts().await;
+
+    site.run(
+        &hosts,
+        TestPlaces::on(&site),
+        order(&head, "main", &claude_only(), true),
+    )
+    .await
+    .unwrap();
+
+    assert!(site.path("marker").exists(), "the filter driver ran");
+}
+
+/// A fork's symlink is checked out as a small file that names its target: the reviewer's Read
+/// cannot follow it to a file of the user's (a key, a credential) and put it in the draft.
+#[tokio::test]
+async fn a_fork_heads_symlink_is_a_file_that_names_its_target() {
+    let site = Site::new();
+    let work = site.path("work");
+    git(&work, &["checkout", "-q", "main"]);
+    std::os::unix::fs::symlink("/etc/hostname", work.join("secret")).unwrap();
+    let head = site.push_head("main", &[("src/export.rs", "fn retry() {}\n")]);
+    let hosts = site.hosts().await;
+
+    site.run(
+        &hosts,
+        TestPlaces::on(&site),
+        order(&head, "main", &claude_only(), false),
+    )
+    .await
+    .unwrap();
+
+    let secret = site.worktree().join("secret");
+    assert!(fs::symlink_metadata(&secret).unwrap().file_type().is_file());
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "/etc/hostname");
 }

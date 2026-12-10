@@ -23,7 +23,8 @@
 //!   [`design`];
 //! - `-p …` whose prompt's last line led by "Review the work plan for GitHub issue #" names
 //!   `#<n> in <repo>` is the plan reviewer's call (Task 8): see [`plan_review`];
-//! - `-p …` whose prompt's last line led by "Review the change for GitHub issue #" names
+//! - `-p …` whose prompt's last line led by "Review the change for GitHub issue #" (or "pull
+//!   request #", a deep review's) names
 //!   `#<n> in <repo>` is the Review step's Claude reviewer (user-flow P2 Task 7): see
 //!   [`change_review`];
 //! - `-p …` whose prompt's first line is "Check one step for GitHub issue #<n> in <repo>: …"
@@ -461,9 +462,14 @@ fn review_issue_of(prompt: &str) -> Option<(String, String)> {
 /// `<n>` and `<repo>` of the Review step's reviewer prompt's last task line, "Review the change
 /// for GitHub issue #<n> in <repo>.".
 fn change_review_of(prompt: &str) -> Option<(String, String)> {
-    const LEAD: &str = "Review the change for GitHub issue #";
-    let line = prompt.lines().rfind(|line| line.starts_with(LEAD))?;
-    issue_after(line, LEAD)
+    const LEADS: [&str; 2] = [
+        "Review the change for GitHub issue #",
+        "Review the change for pull request #",
+    ];
+    LEADS.iter().find_map(|lead| {
+        let line = prompt.lines().rfind(|line| line.starts_with(lead))?;
+        issue_after(line, lead)
+    })
 }
 
 /// `<n>` and `<repo>` of the QA author's first line, "Write the manual QA plan for GitHub

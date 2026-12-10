@@ -12,19 +12,27 @@
 //! on it (the clone's branch when there, else a new one at the fetched default branch), so
 //! `claude --worktree` takes it and the Worker makes no branch.
 //!
+//! A review item's deep review (Task 17b) shares the planner's make-or-move, [`at_commit`],
+//! through [`for_review`]: a head in the repository itself is moved to and cleaned of an
+//! earlier run's untracked files; a head that runs no code (a fork's) goes into a worktree made
+//! afresh, checked out with no filter driver of the user's config and with symlinks as plain
+//! files (`plan_base::untrusted_checkout`), so the fork's `.gitattributes` runs no program of the
+//! user's and a reviewer's read cannot follow a link to the user's files.
+//!
 //! Every `git` call runs hardened (`clean_up::hardened`: no hook, no file monitor): a
 //! `post-checkout` hook of the repository must not run with the user's rights.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::checks::{Ready, ready};
 use super::patiently;
 use super::publish::fetch_once;
-use super::rate::{Git, git, said};
+use super::rate::{Git, git_in_env, said};
 use crate::domain::clean_up::{PRUNE_ARGV, hardened};
 use crate::domain::plan_base::{
-    CLEAN_ARGV, HEAD_ARGV, PlanBase, add_argv, branch_list_argv, commit_argv, move_argv,
-    worktree_on_argv,
+    CLEAN_ARGV, CONFIG_NAMES_ARGV, HEAD_ARGV, PlanBase, UNTRUSTED_ENV, add_argv, branch_list_argv,
+    commit_argv, filter_drivers, move_argv, remove_argv, untrusted_checkout, worktree_on_argv,
 };
 use crate::domain::publish::NO_HOOKS;
 use crate::domain::worker::{WorkerName, worktree_of};
@@ -190,19 +198,43 @@ pub(super) async fn at_commit(
     Ok(worktree)
 }
 
-/// [`at_commit`], with the untracked files an earlier run left in the worktree removed
-/// (`plan_base::CLEAN_ARGV`).
+/// The deep review's worktree of `name` at `commit` (a PR's head). A head in the repository
+/// itself is [`at_commit`] with what an earlier run left untracked removed
+/// (`plan_base::CLEAN_ARGV`), so its checks start from the head's tree. An `untrusted` head (a
+/// fork's, or one whose fork state was not read) goes into a worktree made afresh, checked out
+/// with no filter driver and no symlink (`plan_base::untrusted_checkout`).
 ///
 /// # Errors
 ///
-/// As [`at_commit`].
-pub(super) async fn clean_at_commit(
+/// As [`at_commit`], or the config's names did not read.
+pub(super) async fn for_review(
     ready: &Ready,
     name: &WorkerName,
     commit: &str,
+    untrusted: bool,
 ) -> Result<PathBuf, String> {
-    let worktree = at_commit(ready, name, commit).await?;
-    run(ready, &worktree, CLEAN_ARGV.map(str::to_owned).to_vec()).await?;
+    if !untrusted {
+        let worktree = at_commit(ready, name, commit).await?;
+        run(ready, &worktree, CLEAN_ARGV.map(str::to_owned).to_vec()).await?;
+        return Ok(worktree);
+    }
+    let worktree = worktree_of(&ready.clone, name);
+    if is_there(&ready.client, &worktree).await? {
+        run(ready, &ready.clone, remove_argv(&worktree)).await?;
+    }
+    run(ready, &ready.clone, PRUNE_ARGV.map(str::to_owned).to_vec()).await?;
+    let names = run(
+        ready,
+        &ready.clone,
+        CONFIG_NAMES_ARGV.map(str::to_owned).to_vec(),
+    )
+    .await?;
+    let argv = untrusted_checkout(add_argv(&worktree, name, commit), &filter_drivers(&names));
+    let env = UNTRUSTED_ENV
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect();
+    run_in(ready, &ready.clone, argv, env).await?;
     Ok(worktree)
 }
 
@@ -217,12 +249,23 @@ async fn is_there(client: &HostClient, worktree: &Path) -> Result<bool, String> 
 
 /// One hardened `git` call `argv` in `cwd` on `ready`'s host: its trimmed stdout, or why not.
 async fn run(ready: &Ready, cwd: &Path, argv: Vec<String>) -> Result<String, String> {
+    run_in(ready, cwd, argv, BTreeMap::new()).await
+}
+
+/// [`run`] with `env` set over the helper's environment.
+async fn run_in(
+    ready: &Ready,
+    cwd: &Path,
+    argv: Vec<String>,
+    env: BTreeMap<String, String>,
+) -> Result<String, String> {
     let hooks = crate::domain::path_on(&ready.home, NO_HOOKS);
     let words = argv
         .get(1..3)
         .map(|words| words.join(" "))
         .unwrap_or_default();
-    match git(&ready.client, cwd, hardened(argv, &hooks), MAX_GIT_BYTES).await {
+    let call = hardened(argv, &hooks);
+    match git_in_env(&ready.client, cwd, call, MAX_GIT_BYTES, (env, Vec::new())).await {
         Git::Out(stdout) => Ok(String::from_utf8_lossy(&stdout).trim().to_owned()),
         Git::Lost => Err(format!("host {} went", ready.host)),
         Git::TooLong => Err(format!("git {words} printed too much")),

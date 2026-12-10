@@ -6,10 +6,12 @@
 //! 1. The fetch of the PR's head and its base into the clone on the order's machine, under the
 //!    clone's fetch lock, and the check that the fetched head is the order's: a push since the
 //!    press stops the run with [`HEAD_MOVED`] (the quick read's fetch, `quick_read`).
-//! 2. The worktree `gh-<n>-deep` at that oid, its branch `worktree-gh-<n>-deep`: made, or, for
-//!    "Deep review again", moved there with what an earlier run left untracked removed
-//!    (`plan_base::clean_at_commit`). A deep review never writes in it, so nothing of the
-//!    user's is dropped.
+//! 2. The worktree `gh-<n>-deep` at that oid, its branch `worktree-gh-<n>-deep`
+//!    (`plan_base::for_review`): for a head in the repository itself made, or, for "Deep review
+//!    again", moved there with what an earlier run left untracked removed; for a head that runs
+//!    no code made afresh with no filter driver and no symlink, so the fork's `.gitattributes`
+//!    runs no program of the user's and a link cannot lead a reviewer to the user's files. A
+//!    deep review never writes in it, so nothing of the user's is dropped.
 //! 3. The reviewers, one model place for them all, through the Review step's run with the PR's
 //!    base (`review::run_review`, every call under the session lock). A reviewer that did not
 //!    run fails the deep review: a draft without its findings would read as a review it never
@@ -21,7 +23,9 @@
 //!    worktree and has read-only tools (`CliAgent::argv`, `ToolPolicy::read_only`).
 //!
 //! The machine is the executor's choice, made with the rules' own rule before the run
-//! (`Places::tied_clone`); this module runs on the one it is given.
+//! (`Places::tied_clone`); this module runs on the one it is given, and waits for it while it is
+//! down no longer than the checks wait (`checks::HOST_WAIT`). After each place it checks that the
+//! state still wants it ([`StillWanted`]): one no longer wanted ends [`stopped`] with no call.
 //!
 //! [`Work::DeepReview`]: crate::domain::Work::DeepReview
 
@@ -29,7 +33,7 @@ use std::future::Future;
 
 use super::checks::{self, ChecksOrder};
 use super::plan_base;
-use super::quick_read::{self, FetchLocks, Fetched};
+use super::quick_read::{self, FetchLocks, Fetched, StillWanted};
 use super::review::{self, ReviewOrder};
 use crate::domain::checks::ChecksResult;
 use crate::domain::deep_review::{DeepChecks, DeepRun};
@@ -99,7 +103,7 @@ pub trait DeepPlaces: Send + Sync {
 pub async fn run_deep_review<P: DeepPlaces>(
     hosts: HostTokens,
     reading: Option<UsageReading>,
-    (fetches, places): (FetchLocks, P),
+    (fetches, places, wanted): (FetchLocks, P, StillWanted),
     host: HostName,
     order: DeepReviewOrder,
 ) -> (WorkOutcome, Vec<WorkOutcome>) {
@@ -107,9 +111,13 @@ pub async fn run_deep_review<P: DeepPlaces>(
     let on = On {
         fetches: &fetches,
         places: &places,
+        wanted: &wanted,
         host: &host,
     };
-    let outcome = run(hosts, reading, on, &order, &mut before).await;
+    let Some(outcome) = run(hosts, reading, on, &order, &mut before).await else {
+        tracing::info!(item = %order.item, head = order.head, "the deep review is no longer wanted: it stops");
+        return (stopped(order.item, order.head), before);
+    };
     match &outcome {
         Ok(run) => {
             tracing::info!(item = %order.item, head = order.head, findings = run.findings.len(), checks = ?run.checks, "the deep review ran");
@@ -136,37 +144,63 @@ pub fn stopped(item: ItemId, head: String) -> WorkOutcome {
     }
 }
 
-/// What a run runs on: the clones' fetch locks, its places and its machine.
+/// What a run runs on: the clones' fetch locks, its places, whether the state still wants it,
+/// and its machine.
 struct On<'a, P> {
     fetches: &'a FetchLocks,
     places: &'a P,
+    wanted: &'a StillWanted,
     host: &'a HostName,
 }
 
+/// The run; none when the state stopped wanting it before a place's work: a place can be long
+/// in coming, and the item may end or its deep review fail meanwhile.
 async fn run<P: DeepPlaces>(
     hosts: HostTokens,
     reading: Option<UsageReading>,
     on: On<'_, P>,
     order: &DeepReviewOrder,
     before: &mut Vec<WorkOutcome>,
-) -> Result<DeepRun, String> {
-    fetch(&hosts, on.fetches, on.host, order).await?;
-    let mut waiting = hosts.clone();
-    let ready = checks::ready(&mut waiting, &order.repo, Some(on.host)).await?;
-    plan_base::clean_at_commit(&ready, &order.worker, &order.head)
-        .await
-        .map_err(|reason| format!("the worktree was not made at the head: {reason}"))?;
+) -> Option<Result<DeepRun, String>> {
+    if let Err(reason) = worktree(&hosts, &on, order).await {
+        return Some(Err(reason));
+    }
     let findings = {
         let _place = on.places.model(on.host).await;
-        reviewed(hosts.clone(), reading, on.host, order, before).await?
+        if !on.wanted.now() {
+            return None;
+        }
+        match reviewed(hosts.clone(), reading, on.host, order, before).await {
+            Ok(findings) => findings,
+            Err(reason) => return Some(Err(reason)),
+        }
     };
     let checks = if order.runs_code {
         let _place = on.places.build(on.host).await;
+        if !on.wanted.now() {
+            return None;
+        }
         checked(hosts, on.host, order).await
     } else {
         DeepChecks::HeadInFork
     };
-    Ok(DeepRun { findings, checks })
+    Some(Ok(DeepRun { findings, checks }))
+}
+
+/// The fetch of the PR at the order's head, then its worktree there: made afresh with no filter
+/// driver and no symlink for a head that runs no code (`plan_base::for_review`).
+async fn worktree<P>(
+    hosts: &HostTokens,
+    on: &On<'_, P>,
+    order: &DeepReviewOrder,
+) -> Result<(), String> {
+    fetch(hosts, on.fetches, on.host, order).await?;
+    let mut waiting = hosts.clone();
+    let ready = checks::ready(&mut waiting, &order.repo, Some(on.host)).await?;
+    plan_base::for_review(&ready, &order.worker, &order.head, !order.runs_code)
+        .await
+        .map_err(|reason| format!("the worktree was not made at the head: {reason}"))?;
+    Ok(())
 }
 
 /// The fetch of the order's PR at its head on `host`, again after each loss of the host.
@@ -178,7 +212,9 @@ async fn fetch(
 ) -> Result<(), String> {
     let mut hosts = hosts.clone();
     for _ in 0..HOST_LOSSES {
-        let ready = quick_read::ready_on(&mut hosts, &order.repo, host).await?;
+        // Bounded as the checks' wait: a deep review that waits with no end stays running.
+        let until = tokio::time::Instant::now() + checks::HOST_WAIT;
+        let ready = quick_read::ready_on(&mut hosts, &order.repo, host, Some(until)).await?;
         let at = (order.n, order.base.as_str(), order.head.as_str());
         match quick_read::fetch_at_head(&ready, fetches, host, at).await {
             Fetched::AtHead => return Ok(()),

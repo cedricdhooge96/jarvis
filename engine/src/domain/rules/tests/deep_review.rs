@@ -912,3 +912,25 @@ fn a_failed_deep_review_says_why() {
         1
     );
 }
+
+/// Task 17b fix round 1: the run checks it is still wanted before each paid call: a deep review
+/// running at its head on an item that has not ended, and nothing once it landed or the item
+/// ended.
+#[test]
+fn a_deep_review_is_wanted_while_it_runs_on_an_open_item() {
+    let (state, inbox) = asked(&[claude()]);
+    let pair = (item_id(REVIEW), HEAD.to_owned());
+    assert_eq!(
+        crate::domain::deep_review::wanted(&state),
+        BTreeSet::from([pair])
+    );
+
+    let mut ended = state.clone();
+    ended.items.get_mut(&item_id(REVIEW)).unwrap().class = crate::domain::Class::Skipped;
+    assert_eq!(crate::domain::deep_review::wanted(&ended), BTreeSet::new());
+
+    let after = landed(&state, &inbox, HEAD, Ok(run_of(Vec::new())))
+        .state
+        .unwrap();
+    assert_eq!(crate::domain::deep_review::wanted(&after), BTreeSet::new());
+}

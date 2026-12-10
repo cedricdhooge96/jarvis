@@ -101,6 +101,72 @@ pub(crate) fn move_argv(name: &WorkerName, commit: &str) -> Vec<String> {
 /// Ignored files stay: an install's output is used again.
 pub(crate) const CLEAN_ARGV: [&str; 5] = ["git", "clean", "--quiet", "--force", "-d"];
 
+/// `git config --name-only --list`, run in the clone: every config name the user's layers set,
+/// read for [`filter_drivers`]. It exits 0 with no filter set, where a `--get-regexp` exits 1.
+pub(crate) const CONFIG_NAMES_ARGV: [&str; 4] = ["git", "config", "--name-only", "--list"];
+
+/// The filter drivers a smudge or process program is configured for, of a
+/// [`CONFIG_NAMES_ARGV`] listing: `filter.<driver>.smudge` and `filter.<driver>.process`, each
+/// driver once.
+#[must_use]
+pub(crate) fn filter_drivers(names: &str) -> Vec<String> {
+    let mut drivers: Vec<String> = Vec::new();
+    for name in names.lines().map(str::trim) {
+        let driver = name.strip_prefix("filter.").and_then(|rest| {
+            rest.strip_suffix(".smudge")
+                .or_else(|| rest.strip_suffix(".process"))
+        });
+        if let Some(driver) = driver.filter(|driver| !driver.is_empty())
+            && !drivers.iter().any(|known| known == driver)
+        {
+            drivers.push(driver.to_owned());
+        }
+    }
+    drivers
+}
+
+/// `argv` (a `git` checkout: [`add_argv`], [`move_argv`]) of a head whose author Jarvis does not
+/// know: no filter driver of `drivers` runs (a `.gitattributes` in the head picks which driver
+/// runs on its files, and the driver's program runs with the user's credentials; for LFS the
+/// head's `.lfsconfig` would also pick the server it reaches), and each symlink becomes a small
+/// file that holds its target (a reviewer that reads a file must not reach a key or a
+/// credential of the user's through it).
+#[must_use]
+pub(crate) fn untrusted_checkout(argv: Vec<String>, drivers: &[String]) -> Vec<String> {
+    let mut words = argv.into_iter();
+    let program = words.next();
+    let mut settings = vec!["core.symlinks=false".to_owned()];
+    for driver in drivers {
+        settings.push(format!("filter.{driver}.smudge="));
+        settings.push(format!("filter.{driver}.process="));
+        settings.push(format!("filter.{driver}.required=false"));
+    }
+    program
+        .into_iter()
+        .chain(
+            settings
+                .into_iter()
+                .flat_map(|setting| ["-c".to_owned(), setting]),
+        )
+        .chain(words)
+        .collect()
+}
+
+/// The environment of an [`untrusted_checkout`]: Git LFS skips its download even where a
+/// driver of a name [`filter_drivers`] did not list runs it.
+pub(crate) const UNTRUSTED_ENV: [(&str, &str); 1] = [("GIT_LFS_SKIP_SMUDGE", "1")];
+
+/// `git worktree remove --force --force <worktree>`, run in the clone: a worktree an untrusted
+/// head goes into is made afresh, as a checkout over an earlier one keeps each unchanged file as
+/// it was (a symlink stays a symlink).
+#[must_use]
+pub(crate) fn remove_argv(worktree: &Path) -> Vec<String> {
+    owned(&["git", "worktree", "remove", "--force", "--force"])
+        .into_iter()
+        .chain([worktree.to_string_lossy().into_owned()])
+        .collect()
+}
+
 /// `git branch --list <branch>`, run in the clone: the branch's line when the clone has it,
 /// nothing when not. `branch` is a branch name (`branch_name::fill`), so no glob and no flag.
 #[must_use]
@@ -144,7 +210,10 @@ fn owned(words: &[&str]) -> Vec<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{PlanBase, add_argv, branch_list_argv, commit_argv, move_argv, worktree_on_argv};
+    use super::{
+        PlanBase, add_argv, branch_list_argv, commit_argv, filter_drivers, move_argv, owned,
+        untrusted_checkout, worktree_on_argv,
+    };
     use crate::domain::worker::WorkerName;
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -241,6 +310,42 @@ mod tests {
                 "worktree-gh-17-plan",
                 COMMIT
             ]
+        );
+    }
+
+    /// Task 17b fix round 1: the drivers of a listing are those with a smudge or a process
+    /// program, each once, a dotted name kept whole.
+    #[test]
+    fn the_filter_drivers_are_read_from_the_config_names() {
+        let names = "core.bare\nfilter.lfs.smudge\nfilter.lfs.process\nfilter.lfs.clean\nfilter.my.tool.smudge\nfilter.clean-only.clean\n";
+
+        assert_eq!(filter_drivers(names), ["lfs", "my.tool"]);
+    }
+
+    /// Task 17b fix round 1: an untrusted head's checkout turns off each driver and the
+    /// symlinks, before the checkout's own words.
+    #[test]
+    fn an_untrusted_checkout_runs_no_driver_and_makes_no_symlink() {
+        let argv = owned(&["git", "checkout", "--force", "-B", "b", "abc"]);
+
+        assert_eq!(
+            untrusted_checkout(argv, &["lfs".to_owned()]),
+            owned(&[
+                "git",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "filter.lfs.smudge=",
+                "-c",
+                "filter.lfs.process=",
+                "-c",
+                "filter.lfs.required=false",
+                "checkout",
+                "--force",
+                "-B",
+                "b",
+                "abc",
+            ])
         );
     }
 }

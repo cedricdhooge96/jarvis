@@ -160,7 +160,7 @@ impl StillWanted {
         }
     }
 
-    fn now(&self) -> bool {
+    pub(super) fn now(&self) -> bool {
         self.wanted.borrow().contains(&self.key)
     }
 
@@ -440,15 +440,17 @@ fn read_of_result(
 
 /// The order's machine, once it is up and holds the clone.
 async fn ready(hosts: &mut HostTokens, order: &QuickReadOrder) -> Result<Ready, String> {
-    ready_on(hosts, &order.repo, &order.host).await
+    // No limit: the read ends once the state no longer wants it (`StillWanted`).
+    ready_on(hosts, &order.repo, &order.host, None).await
 }
 
-/// Machine `host`, once it is up and holds `repo`'s clone: while it is down this waits with no
-/// time limit, as the rules wait for a machine of the Tie that is up.
+/// Machine `host`, once it is up and holds `repo`'s clone, waiting while it is down until
+/// `until` (none: no limit).
 pub(super) async fn ready_on(
     hosts: &mut HostTokens,
     repo: &RepoName,
     host: &HostName,
+    until: Option<tokio::time::Instant>,
 ) -> Result<Ready, String> {
     loop {
         match hosts.rating_host_on(repo, Some(host)) {
@@ -465,7 +467,13 @@ pub(super) async fn ready_on(
                 });
             }
             RatingHost::Down { .. } => {
-                if !hosts.changed().await {
+                let changed = match until {
+                    Some(until) => tokio::time::timeout_at(until, hosts.changed())
+                        .await
+                        .map_err(|_| format!("host {host} stayed down"))?,
+                    None => hosts.changed().await,
+                };
+                if !changed {
                     return Err("the hosts stopped".to_owned());
                 }
             }

@@ -1,7 +1,8 @@
 //! The Checks step's I/O ([`Work::RunChecks`], user-flow spec §6.2 step 8, P1 Task 9): on the
 //! host of the repository's clone, in the Worker's worktree (`<clone>/.claude/worktrees/<name>`),
 //! the engine's fixed `git` reads first (`HEAD`, the status, the diff's paths against the merge
-//! base of `origin/HEAD`), then each command `checks::commands_for` names for those paths, one
+//! base of `origin/HEAD`, or of `refs/remotes/origin/<base>` only for an order with a PR's base:
+//! a deep review), then each command `checks::commands_for` names for those paths, one
 //! by one through the helper's `command` frame, stopping at the first that fails. Each command
 //! runs with no shell, at most `checks::CHECK_TIMEOUT` (the helper kills its process group
 //! past it), under the agent's session lock (`SessionLock::env`, `env_remove`; Ruling R23: the

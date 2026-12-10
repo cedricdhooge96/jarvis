@@ -260,6 +260,9 @@ struct LiveExecutor {
     /// The machines and clones the rules read (`Actor::machines`, `Actor::clones`): told at
     /// each snapshot, so a deep review waits for a machine of its Tie as the rules see it.
     machines: watch::Sender<MachineFacts>,
+    /// The review items and heads whose deep review the state still wants
+    /// (`deep_review::wanted`): told as the quick reads are.
+    deep_reviews: watch::Sender<BTreeSet<(ItemId, String)>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -376,6 +379,8 @@ impl Batches {
             watch::channel(crate::domain::quick_read::changes_wanted(store.state()));
         // The actor tells the machines at its next snapshot: a deep review waits for them.
         let (telling_machines, machines) = watch::channel(MachineFacts::default());
+        let (wanting_deep, deep_reviews) =
+            watch::channel(crate::domain::deep_review::wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -391,6 +396,7 @@ impl Batches {
                 quick_reads,
                 change_reads,
                 machines,
+                deep_reviews,
             },
             results.clone(),
             received,
@@ -413,6 +419,7 @@ impl Batches {
             quick_reads: wanting_reads,
             change_reads: wanting_changes,
             machines: telling_machines,
+            deep_reviews: wanting_deep,
         });
     }
 
@@ -1195,7 +1202,7 @@ fn review_desk_order(store: &Store, work: Work) -> Option<WorkCommand> {
     }
 }
 
-/// Tells `executor` the Review desk's reads `store` still wants: a read sent before its commit
+/// Tells `executor` the Review desk's reads and deep reviews `store` still wants: one sent before its commit
 /// told them would be dropped as unwanted.
 fn tell_wanted_reads(executor: &LiveExecutor, store: &Store) {
     tell_if_changed(
@@ -1205,6 +1212,10 @@ fn tell_wanted_reads(executor: &LiveExecutor, store: &Store) {
     tell_if_changed(
         &executor.change_reads,
         crate::domain::quick_read::changes_wanted(store.state()),
+    );
+    tell_if_changed(
+        &executor.deep_reviews,
+        crate::domain::deep_review::wanted(store.state()),
     );
 }
 

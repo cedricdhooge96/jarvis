@@ -21,7 +21,7 @@
 //!   A running deep review or its draft or failure at the head keeps the row out of the fast
 //!   lane (`fast_lane`): the user asked for a closer look.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::clean_up::{self, ended};
 use super::flow;
@@ -122,6 +122,19 @@ pub(crate) fn stale(item: &Item) -> bool {
 #[must_use]
 pub(crate) fn runs(item: &Item) -> bool {
     running(item).is_some()
+}
+
+/// The review items and heads whose deep review the run may still pay a call for: each running
+/// at its head on an item that has not ended. The executor reads it before each paid call, so a
+/// press whose item ended, or whose deep review already failed, calls no model.
+#[must_use]
+pub(crate) fn wanted(state: &HudState) -> BTreeSet<(ItemId, String)> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| !ended(item))
+        .filter_map(|(id, item)| running(item).map(|deep| (id.clone(), deep.head.clone())))
+        .collect()
 }
 
 /// Whether `item`'s deep review of `head` runs now.

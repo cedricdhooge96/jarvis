@@ -37,6 +37,15 @@
 //! only when it is wanted as it arrives (`ExecutorStart::change_reads`); one taken back sends
 //! nothing.
 //!
+//! A review item's deep review (`work::deep_review`, Task 17b) runs one per item at a time
+//! (`deep_runs`; a second order for one that runs is dropped, as the rules never send one). Its
+//! machine is the rules' own pick over the machines and clones the actor tells at each snapshot
+//! (`ExecutorStart::machines`, `Places::tied_clone`), picked again while the pick's helper is
+//! down, all within [`MACHINE_WAIT`]: past it the deep review fails, so it is never left running.
+//! It runs only while the state still wants it (`ExecutorStart::deep_reviews`), checked after
+//! the pick and after each place, and every end, a panic too, sends its outcome. A PR ref's
+//! delete waits for a deep review of its item as for a quick read: both fetch the ref.
+//!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
 //! `Settled`: each reader settles its own source. The actor starts it with the first task and
@@ -45,6 +54,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use tokio::task::{self, JoinSet};
@@ -109,6 +119,10 @@ pub struct ExecutorStart {
     /// The machines and clones the rules last read, as the actor last told: a deep review's
     /// machine is picked over them.
     pub machines: watch::Receiver<MachineFacts>,
+    /// The review items and heads whose deep review the state still wants
+    /// (`deep_review::wanted`), told as the quick reads are: a run checks it before each paid
+    /// call.
+    pub deep_reviews: watch::Receiver<BTreeSet<(ItemId, String)>>,
 }
 
 /// The machines in the user's order with their live facts, and each machine's clones, as the
@@ -144,20 +158,119 @@ impl MachineFacts {
     }
 }
 
+/// How long a deep review waits for a machine of its Tie that is up and holds the clone, as
+/// the checks wait for their host (`checks::HOST_WAIT`): the rules send a deep review once, so a
+/// wait with no end would leave it running, and its row out of the fast lane, for as long as the
+/// engine lives.
+const MACHINE_WAIT: Duration = checks::HOST_WAIT;
+
+/// What the wait for a deep review's machine came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Picked {
+    /// The machine it runs on.
+    Host(HostName),
+    /// None came up before the deadline: why, the deep review's failure.
+    Late(String),
+    /// The actor that tells the machines is gone: the engine is ending.
+    Gone,
+}
+
+/// The reason of a deep review no machine of whose Tie came up in time.
+fn no_machine_line() -> String {
+    format!(
+        "no machine of the Tie came up in {} min",
+        MACHINE_WAIT.as_secs() / 60
+    )
+}
+
 /// The machine of `tie` that holds `repo`'s clone, once one is up: the quick read's rule, which
-/// waits while none is, with no time limit. None once the actor that tells `facts` is gone.
+/// waits while none is, here until `until`.
 async fn tied_machine(
-    mut facts: watch::Receiver<MachineFacts>,
+    facts: &mut watch::Receiver<MachineFacts>,
     repo: &RepoName,
     tie: &MachineTie,
-) -> Option<HostName> {
+    until: tokio::time::Instant,
+) -> Picked {
     loop {
         if let Some(host) = facts.borrow_and_update().tied_clone(repo, tie) {
-            return Some(host);
+            return Picked::Host(host);
         }
         tracing::info!(%repo, "the deep review waits for a machine of the Tie that holds the clone");
-        facts.changed().await.ok()?;
+        match tokio::time::timeout_at(until, facts.changed()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Picked::Gone,
+            Err(_) => return Picked::Late(no_machine_line()),
+        }
     }
+}
+
+/// [`tied_machine`], again while its pick's helper is down (the actor's facts can lag the
+/// helper's), until another machine of the Tie is up or the pick's helper is back, by `until`.
+async fn pick_machine(
+    mut facts: watch::Receiver<MachineFacts>,
+    mut hosts: HostTokens,
+    (repo, tie): (&RepoName, &MachineTie),
+    until: tokio::time::Instant,
+) -> Picked {
+    loop {
+        let host = match tied_machine(&mut facts, repo, tie, until).await {
+            Picked::Host(host) => host,
+            other => return other,
+        };
+        if !matches!(
+            hosts.rating_host_on(repo, Some(&host)),
+            crate::host::RatingHost::Down { .. }
+        ) {
+            return Picked::Host(host);
+        }
+        tracing::info!(%repo, %host, "the deep review's machine is down: it picks again");
+        tokio::select! {
+            told = facts.changed() => if told.is_err() { return Picked::Gone },
+            up = hosts.changed() => if !up { return Picked::Gone },
+            () = tokio::time::sleep_until(until) => return Picked::Late(no_machine_line()),
+        }
+    }
+}
+
+/// The machine of `picked`, or the outcome of review item `item`'s deep review of `head` that
+/// had none: failed when none came up in time, stopped when the engine is ending.
+fn picked_or_outcome(
+    picked: Picked,
+    item: &ItemId,
+    head: &str,
+) -> Result<HostName, Box<WorkOutcome>> {
+    match picked {
+        Picked::Host(host) => Ok(host),
+        Picked::Late(reason) => Err(Box::new(WorkOutcome::DeepReviewed {
+            item: item.clone(),
+            head: head.to_owned(),
+            outcome: Err(reason),
+        })),
+        Picked::Gone => Err(Box::new(deep_review::stopped(
+            item.clone(),
+            head.to_owned(),
+        ))),
+    }
+}
+
+/// What a deep run that ended (`joined`) answers, its item taken out of `running`: its outcome
+/// and the lines before it, or the run stopped when it panicked or was cut. None for a task
+/// `running` does not hold.
+fn deep_ended(
+    joined: Result<(task::Id, (WorkOutcome, Vec<WorkOutcome>)), task::JoinError>,
+    running: &mut Fetching,
+) -> Option<(ItemId, WorkOutcome, Vec<WorkOutcome>)> {
+    let (id, ran) = match joined {
+        Ok((id, ran)) => (id, Some(ran)),
+        Err(error) => {
+            tracing::error!(%error, "a deep review ended without a result");
+            (error.id(), None)
+        }
+    };
+    let (item, head) = running.remove(&id)?;
+    let (outcome, before) =
+        ran.unwrap_or_else(|| (deep_review::stopped(item.clone(), head), Vec::new()));
+    Some((item, outcome, before))
 }
 
 /// A deep review's places: the executor's room and place gates, held for its review item.
@@ -284,6 +397,7 @@ pub(super) async fn run(
         quick_reads: quick_wanted,
         change_reads: changes_wanted,
         machines: machine_facts,
+        deep_reviews: deep_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
@@ -847,17 +961,9 @@ pub(super) async fn run(
                 }
                 Some(WorkCommand::DeepReview(order)) => {
                     if running_deep.values().any(|(item, _)| *item == order.item) {
-                        // The rules refuse a press while one runs; a second order all the same
-                        // still gets its outcome, so no deep review is left running.
-                        tracing::warn!(item = %order.item, "a deep review of this item runs already");
-                        let outcome = WorkOutcome::DeepReviewed {
-                            item: order.item.clone(),
-                            head: order.head.clone(),
-                            outcome: Err(crate::domain::deep_review::RUNS_ALREADY.to_owned()),
-                        };
-                        if !link.send(outcome).await {
-                            return;
-                        }
+                        // The rules refuse a press while one runs, so this never comes; an
+                        // answer to it would fail the run that goes on.
+                        tracing::warn!(item = %order.item, "a deep review of this item runs already: the order is dropped");
                         continue;
                     }
                     let reading = rater
@@ -868,11 +974,18 @@ pub(super) async fn run(
                     let gates = DeepGates { room: room.clone(), gate: gate.clone(), item: order.item.clone() };
                     let (hosts, fetches, facts) = (rater.hosts.clone(), fetch_locks.clone(), machine_facts.clone());
                     let key = (order.item.clone(), order.head.clone());
+                    let still = quick_read::StillWanted::new(key.0.clone(), key.1.clone(), deep_wanted.clone());
                     let task = deep_runs.spawn(async move {
-                        let Some(host) = tied_machine(facts, &order.repo, &order.tie).await else {
-                            return (deep_review::stopped(order.item, order.head), Vec::new());
+                        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+                        let picked = pick_machine(facts, hosts.clone(), (&order.repo, &order.tie), until).await;
+                        let host = match picked_or_outcome(picked, &order.item, &order.head) {
+                            Ok(host) => host,
+                            Err(outcome) => return (*outcome, Vec::new()),
                         };
-                        deep_review::run_deep_review(hosts, reading, (fetches, gates), host, *order).await
+                        if !still.now() {
+                            return (deep_review::stopped(order.item, order.head), Vec::new());
+                        }
+                        deep_review::run_deep_review(hosts, reading, (fetches, gates, still), host, *order).await
                     });
                     running_deep.insert(task.id(), key);
                 }
@@ -1428,18 +1541,10 @@ pub(super) async fn run(
                 quick_sent.sent((item, head), link.sent());
             },
             Some(joined) = deep_runs.join_next_with_id(), if !deep_runs.is_empty() => {
-                let (id, ran) = match joined {
-                    Ok((id, ran)) => (id, Some(ran)),
-                    Err(error) => {
-                        tracing::error!(%error, "a deep review ended without a result");
-                        (error.id(), None)
-                    }
-                };
-                let Some((item, head)) = running_deep.remove(&id) else { continue };
+                let Some((item, outcome, before)) = deep_ended(joined, &mut running_deep) else { continue };
                 for (repo, n) in drops_now(&mut drops_after_read, &item, (&reading_quick, &running_deep)) {
                     releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo, n));
                 }
-                let (outcome, before) = ran.unwrap_or_else(|| (deep_review::stopped(item, head), Vec::new()));
                 for line in before {
                     if !link.send(line).await {
                         return;
@@ -1820,6 +1925,7 @@ fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<I
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn item(id: &str) -> ItemId {
         ItemId::new(id).unwrap()
@@ -2019,6 +2125,7 @@ mod tests {
             quick_reads: watch::channel(wanted).1,
             change_reads: watch::channel(BTreeSet::new()).1,
             machines: watch::channel(MachineFacts::default()).1,
+            deep_reviews: watch::channel(BTreeSet::new()).1,
         };
         let (results, mut heard) = crate::stdio::HeardWaits::new();
         let (commands, received) = mpsc::unbounded_channel();
@@ -2141,5 +2248,132 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn machine(name: &str, up: bool) -> crate::domain::Machine {
+        crate::domain::Machine {
+            name: HostName::new(name).unwrap(),
+            agents_at_once: 1,
+            up,
+            ticked: true,
+            account: crate::domain::AccountFit::Same,
+            low: None,
+        }
+    }
+
+    fn clone_on(host: &str) -> crate::domain::CloneCandidate {
+        crate::domain::CloneCandidate {
+            repo: RepoName::new("acme/api").unwrap(),
+            folder: "api".to_owned(),
+            host: HostName::new(host).unwrap(),
+        }
+    }
+
+    fn api() -> RepoName {
+        RepoName::new("acme/api").unwrap()
+    }
+
+    /// Task 17b: a deep review's machine is the rules' own pick, the first machine of the Tie
+    /// that is up and holds the clone: a first machine that is down is passed over.
+    #[test]
+    fn a_deep_review_picks_the_tied_machine_that_is_up() {
+        let facts = MachineFacts::new(
+            vec![machine("desk", false), machine("box", true)],
+            vec![clone_on("desk"), clone_on("box")],
+        );
+
+        assert_eq!(
+            facts.tied_clone(&api(), &MachineTie::All),
+            Some(HostName::new("box").unwrap())
+        );
+    }
+
+    /// Task 17b: with no machine of the Tie up, the deep review waits for one and takes it once
+    /// the actor tells it.
+    #[tokio::test(start_paused = true)]
+    async fn a_deep_review_waits_for_a_machine_the_actor_tells_later() {
+        let (tell, mut facts) = watch::channel(MachineFacts::default());
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+        let told = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            tell.send_replace(MachineFacts::new(
+                vec![machine("box", true)],
+                vec![clone_on("box")],
+            ));
+            tell
+        });
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        assert_eq!(picked, Picked::Host(HostName::new("box").unwrap()));
+        drop(told.await.unwrap());
+    }
+
+    /// Task 17b fix round 1: a wait for a machine ends at its deadline with a reason, so the deep
+    /// review fails and is never left running.
+    #[tokio::test(start_paused = true)]
+    async fn a_deep_review_stops_waiting_for_a_machine_at_its_deadline() {
+        let (_tell, mut facts) = watch::channel(MachineFacts::default());
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        let Picked::Late(reason) = picked else {
+            panic!("{picked:?}");
+        };
+        assert!(
+            reason.starts_with("no machine of the Tie came up in"),
+            "{reason}"
+        );
+        let outcome = picked_or_outcome(Picked::Late(reason.clone()), &item("acme-api-482"), "h");
+        assert_eq!(
+            outcome,
+            Err(Box::new(WorkOutcome::DeepReviewed {
+                item: item("acme-api-482"),
+                head: "h".to_owned(),
+                outcome: Err(reason),
+            }))
+        );
+    }
+
+    /// Task 17b fix round 1: the actor gone (its machines' sender dropped) ends the wait with
+    /// the run stopped.
+    #[tokio::test]
+    async fn a_dropped_machines_sender_stops_the_deep_review() {
+        let (tell, mut facts) = watch::channel(MachineFacts::default());
+        drop(tell);
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        assert_eq!(picked, Picked::Gone);
+        assert_eq!(
+            picked_or_outcome(picked, &item("acme-api-482"), "h"),
+            Err(Box::new(deep_review::stopped(
+                item("acme-api-482"),
+                "h".to_owned()
+            )))
+        );
+    }
+
+    /// Task 17b fix round 1: a deep run that panics still answers, with the run stopped, so the
+    /// deep review is never left running.
+    #[tokio::test]
+    async fn a_deep_run_that_panics_is_stopped() {
+        let mut runs: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+        let id = runs.spawn(async { panic!("a deep run broke") }).id();
+        let mut running: Fetching = HashMap::from([(id, (item("acme-api-482"), "h".to_owned()))]);
+
+        let joined = runs.join_next_with_id().await.unwrap();
+
+        assert_eq!(
+            deep_ended(joined, &mut running),
+            Some((
+                item("acme-api-482"),
+                deep_review::stopped(item("acme-api-482"), "h".to_owned()),
+                Vec::new()
+            ))
+        );
+        assert!(running.is_empty());
     }
 }

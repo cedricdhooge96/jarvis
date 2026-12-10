@@ -1,6 +1,7 @@
 //! The Review step's I/O ([`Work::RunReview`], user-flow spec §6.2 step 9, P2 Task 7): on the
 //! host of the repository's clone, in the Worker's worktree (`<clone>/.claude/worktrees/<name>`),
-//! the diff of the agent's commit against its merge base with `origin/HEAD` (fixed `git` reads:
+//! the diff of the agent's commit against its merge base with `origin/HEAD` (with an order's PR
+//! base, a deep review's, `refs/remotes/origin/<base>` only, and no fallback; fixed `git` reads:
 //! the merge base, the diff without the lock files of `review::LEFT_OUT_GLOBS`, and a
 //! `--numstat` of those files, which the prompt names with their counts), then each reviewer
 //! of the Setup's `review` row but the PR bots, one after another,
@@ -628,6 +629,8 @@ fn prompt_of(order: &ReviewOrder, change: &Change) -> Result<String, String> {
         rulings: &change.rulings,
         step: &order.step,
         fence: &fence,
+        // Only a PR's review has a base of its own: a Worker's change merges into the default branch.
+        pull_request: order.base.is_some(),
     })
     .map_err(|error| format!("the reviewer prompt did not fill: {error}"))
 }
