@@ -10,7 +10,7 @@
 //! next Start, never on a head the user did not list. It then fetches the PR's head and base into
 //! the clone on the order's machine (`pr_ref::fetch_argv`, every git call hardened: no hook, no
 //! file monitor, no transport program a clone setting names), checks the fetched head is still
-//! that commit, reads the diff at that oid and cuts it at `QUICK_READ_DIFF_CAP`, and makes one
+//! that commit ([`fetch_at_head`], which the deep review shares), reads the diff at that oid and cuts it at `QUICK_READ_DIFF_CAP`, and makes one
 //! read-only `claude -p` in the clone. It writes nothing others see, so it runs under
 //! `--write-guard` as without it.
 //!
@@ -297,10 +297,10 @@ async fn read_input(github: &GithubClient, order: &QuickReadOrder) -> Result<PrI
 }
 
 /// The clone's host as a try finds it.
-struct Ready {
-    client: HostClient,
-    clone: PathBuf,
-    tools: HostTools,
+pub(super) struct Ready {
+    pub(super) client: HostClient,
+    pub(super) clone: PathBuf,
+    pub(super) tools: HostTools,
 }
 
 /// How a step on the host ended early.
@@ -440,8 +440,18 @@ fn read_of_result(
 
 /// The order's machine, once it is up and holds the clone.
 async fn ready(hosts: &mut HostTokens, order: &QuickReadOrder) -> Result<Ready, String> {
+    ready_on(hosts, &order.repo, &order.host).await
+}
+
+/// Machine `host`, once it is up and holds `repo`'s clone: while it is down this waits with no
+/// time limit, as the rules wait for a machine of the Tie that is up.
+pub(super) async fn ready_on(
+    hosts: &mut HostTokens,
+    repo: &RepoName,
+    host: &HostName,
+) -> Result<Ready, String> {
     loop {
-        match hosts.rating_host_on(&order.repo, Some(&order.host)) {
+        match hosts.rating_host_on(repo, Some(host)) {
             RatingHost::Ready {
                 client,
                 clone,
@@ -469,7 +479,7 @@ async fn ready(hosts: &mut HostTokens, order: &QuickReadOrder) -> Result<Ready, 
 /// cut: the fetch, the check that the fetched head is the order's, then the diff.
 async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
     let order = on.order;
-    let (Some(fetch), Some(diff)) = (
+    let (Some(_), Some(diff)) = (
         fetch_argv(order.n, &order.base),
         diff_argv(&order.base, &order.head),
     ) else {
@@ -478,44 +488,20 @@ async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
             order.base, order.head
         ));
     };
-    let hooks = crate::domain::path_on(&ready.tools.home, NO_HOOKS);
-    let url = match git(
+    match fetch_at_head(
         ready,
-        owned(&["git", "remote", "get-url", "origin"]),
-        &hooks,
+        on.fetches,
+        &order.host,
+        (order.n, &order.base, &order.head),
     )
     .await
     {
-        Step::Done(out) => out,
-        Step::Lost => return Step::Lost,
-        Step::Failed(reason) => return Step::Failed(format!("origin did not read: {reason}")),
-    };
-    let mut argv = hardened_git(ready.tools.gh.as_deref().filter(|_| is_https(&url)), &hooks);
-    argv.extend(fetch);
-    let fetching = on.fetches.lock(&order.host, &ready.clone).await;
-    let fetched = run(ready, argv, FETCH_TIMEOUT, SMALL_OUTPUT).await;
-    drop(fetching);
-    match fetched {
-        Step::Done(_) => {}
-        Step::Lost => return Step::Lost,
-        Step::Failed(reason) => {
-            return Step::Failed(format!("the PR did not fetch: {reason}"));
-        }
+        Fetched::AtHead => {}
+        Fetched::Moved => return Step::Failed(HEAD_MOVED.to_owned()),
+        Fetched::Lost => return Step::Lost,
+        Fetched::Failed(reason) => return Step::Failed(reason),
     }
-    let verify = owned(&[
-        "git",
-        "rev-parse",
-        "--verify",
-        &format!("{}^{{commit}}", pr_head_ref(order.n)),
-    ]);
-    match git(ready, verify, &hooks).await {
-        Step::Done(fetched) if fetched.trim() == order.head => {}
-        Step::Done(_) => return Step::Failed(HEAD_MOVED.to_owned()),
-        Step::Lost => return Step::Lost,
-        Step::Failed(reason) => {
-            return Step::Failed(format!("the PR's head did not read: {reason}"));
-        }
-    }
+    let hooks = crate::domain::path_on(&ready.tools.home, NO_HOOKS);
     let mut argv = vec!["git".to_owned()];
     argv.extend(diff);
     let argv = hardened(argv, &hooks);
@@ -532,6 +518,69 @@ async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
     };
     let (kept, cut) = cut_diff(&text);
     Step::Done((kept.to_owned(), cut || early.is_some()))
+}
+
+/// What a fetch of a PR's head and base came to.
+pub(super) enum Fetched {
+    /// The fetched head is the commit asked for.
+    AtHead,
+    /// The PR was pushed since: its fetched head is another commit.
+    Moved,
+    /// The host went.
+    Lost,
+    /// Why the fetch or the head's read failed.
+    Failed(String),
+}
+
+/// Fetches PR #`n`'s head and its base `base` into `ready`'s clone on `host` (`pr_ref::fetch_argv`,
+/// hardened, the host user's `gh` as the credential helper over HTTPS only), holding the clone's
+/// lock in `locks`, then reads whether the fetched head is `head`. The quick read and the deep
+/// review share it: both must read the commit the user listed, never one pushed after.
+pub(super) async fn fetch_at_head(
+    ready: &Ready,
+    locks: &FetchLocks,
+    host: &HostName,
+    (n, base, head): (u32, &str, &str),
+) -> Fetched {
+    let Some(fetch) = fetch_argv(n, base) else {
+        return Fetched::Failed(format!("the PR's base {base:?} is no name git takes"));
+    };
+    let hooks = crate::domain::path_on(&ready.tools.home, NO_HOOKS);
+    let url = match git(
+        ready,
+        owned(&["git", "remote", "get-url", "origin"]),
+        &hooks,
+    )
+    .await
+    {
+        Step::Done(out) => out,
+        Step::Lost => return Fetched::Lost,
+        Step::Failed(reason) => return Fetched::Failed(format!("origin did not read: {reason}")),
+    };
+    let mut argv = hardened_git(ready.tools.gh.as_deref().filter(|_| is_https(&url)), &hooks);
+    argv.extend(fetch);
+    let locked = locks.lock(host, &ready.clone).await;
+    let ran = run(ready, argv, FETCH_TIMEOUT, SMALL_OUTPUT).await;
+    drop(locked);
+    match ran {
+        Step::Done(_) => {}
+        Step::Lost => return Fetched::Lost,
+        Step::Failed(reason) => {
+            return Fetched::Failed(format!("the PR did not fetch: {reason}"));
+        }
+    }
+    let verify = owned(&[
+        "git",
+        "rev-parse",
+        "--verify",
+        &format!("{}^{{commit}}", pr_head_ref(n)),
+    ]);
+    match git(ready, verify, &hooks).await {
+        Step::Done(oid) if oid.trim() == head => Fetched::AtHead,
+        Step::Done(_) => Fetched::Moved,
+        Step::Lost => Fetched::Lost,
+        Step::Failed(reason) => Fetched::Failed(format!("the PR's head did not read: {reason}")),
+    }
 }
 
 /// One hardened local git read `argv` in `ready`'s clone: its trimmed stdout.

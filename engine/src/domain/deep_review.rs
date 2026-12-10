@@ -225,7 +225,7 @@ pub(crate) fn running_worktree(item: &Item) -> Option<WorkerName> {
 /// by itself; on a head that runs no code (`runs_code` false) only the Claude reviewer, as a
 /// command reviewer runs a program in the worktree.
 #[must_use]
-pub(crate) fn reviewers(setup: &ReviewSetup, runs_code: bool) -> Vec<ReviewerSpec> {
+pub fn reviewers(setup: &ReviewSetup, runs_code: bool) -> Vec<ReviewerSpec> {
     setup
         .reviewers
         .iter()

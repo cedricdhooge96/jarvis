@@ -162,10 +162,12 @@ use crate::serve::ServeError;
 use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
-    BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc, RaterBook, RaterSetup,
-    RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
+    BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, MachineFacts,
+    PlanReviewOrder, PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc,
+    RaterBook, RaterSetup, RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder,
+    WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
+    deep_review::DeepReviewOrder,
     publish::{FetchOrder, PushOrder},
     quick_read::{ChangesOrder, QuickReadOrder},
     reads_the_source,
@@ -255,6 +257,9 @@ struct LiveExecutor {
     /// The review items and heads whose change facts the state still wants read
     /// (`quick_read::changes_wanted`): told as the starts are.
     change_reads: watch::Sender<BTreeSet<(ItemId, String)>>,
+    /// The machines and clones the rules read (`Actor::machines`, `Actor::clones`): told at
+    /// each snapshot, so a deep review waits for a machine of its Tie as the rules see it.
+    machines: watch::Sender<MachineFacts>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -369,6 +374,8 @@ impl Batches {
         ));
         let (wanting_changes, change_reads) =
             watch::channel(crate::domain::quick_read::changes_wanted(store.state()));
+        // The actor tells the machines at its next snapshot: a deep review waits for them.
+        let (telling_machines, machines) = watch::channel(MachineFacts::default());
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -383,6 +390,7 @@ impl Batches {
                 starts,
                 quick_reads,
                 change_reads,
+                machines,
             },
             results.clone(),
             received,
@@ -404,6 +412,7 @@ impl Batches {
             starts: wanting,
             quick_reads: wanting_reads,
             change_reads: wanting_changes,
+            machines: telling_machines,
         });
     }
 
@@ -1156,10 +1165,8 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
             }
             order.map(|order| WorkCommand::PlanReview(Box::new(order)))
         }
-        Work::QuickRead { item, head, host } => quick_read_order(store, &item, head, host)
-            .map(|order| WorkCommand::QuickRead(Box::new(order))),
-        Work::ReadChanges { item, head } => {
-            changes_order(store, &item, head).map(|order| WorkCommand::ReadChanges(Box::new(order)))
+        desk @ (Work::QuickRead { .. } | Work::ReadChanges { .. } | Work::DeepReview { .. }) => {
+            review_desk_order(store, desk)
         }
         other => {
             tracing::warn!(?other, "no Worker's work: not handed to the Worker side");
@@ -1170,6 +1177,22 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         tracing::warn!("a Worker's work names no Item or Worker the store holds: dropped");
     }
     order
+}
+
+/// The command of the Review desk's work `work` (a quick read, a change facts read, a deep
+/// review) with what `store` holds of its review item; none for other work or an item gone.
+fn review_desk_order(store: &Store, work: Work) -> Option<WorkCommand> {
+    match work {
+        Work::QuickRead { item, head, host } => quick_read_order(store, &item, head, host)
+            .map(|order| WorkCommand::QuickRead(Box::new(order))),
+        Work::ReadChanges { item, head } => {
+            changes_order(store, &item, head).map(|order| WorkCommand::ReadChanges(Box::new(order)))
+        }
+        deep @ Work::DeepReview { .. } => {
+            deep_review_order(store, deep).map(|order| WorkCommand::DeepReview(Box::new(order)))
+        }
+        _ => None,
+    }
 }
 
 /// Tells `executor` the Review desk's reads `store` still wants: a read sent before its commit
@@ -1211,6 +1234,47 @@ fn quick_read_order(
         step,
         &bounds_of(inbox, &it.repo),
     ))
+}
+
+/// The [`DeepReviewOrder`] of a [`Work::DeepReview`]: its PR, base and title, the repository's
+/// Tie (the executor picks the machine of it that holds the clone), the Feature flow's step 9
+/// (the Review request flow has none), the repository's bounds and Setup; the reviewers and
+/// `runs_code` as the domain decided them. None for other work or an item gone.
+fn deep_review_order(store: &Store, work: Work) -> Option<DeepReviewOrder> {
+    let Work::DeepReview {
+        item,
+        head,
+        worker,
+        reviewers,
+        runs_code,
+    } = work
+    else {
+        return None;
+    };
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(&item)?;
+    let review = it.requested_review.as_ref()?;
+    let repo = it.repo_name()?;
+    let setup = setup_of(state, inbox, repo.as_str());
+    let step = flow::flow_of(state, inbox, &it.repo, &FlowId::feature())
+        .settings(BuiltInStep::Review)
+        .cloned()
+        .unwrap_or_else(|| prompt::shipped(PromptStep::Review));
+    Some(DeepReviewOrder {
+        n: it.n.int()?,
+        base: review.base.clone(),
+        title: it.title.clone(),
+        tie: setup.machines.value.clone(),
+        bounds: bounds_of(inbox, &it.repo),
+        setup,
+        step,
+        item,
+        repo,
+        head,
+        worker,
+        reviewers,
+        runs_code,
+    })
 }
 
 /// The [`ChangesOrder`] of review item `item`'s change facts read at `head`.
@@ -1279,6 +1343,7 @@ fn checks_order(store: &Store, item: &ItemId, sha: String) -> Option<ChecksOrder
         setup: setup_of(state, inbox, repo.as_str()),
         repo,
         sha,
+        base: None,
     })
 }
 
@@ -1417,6 +1482,7 @@ fn review_order(
         waivers: it.disputes.waivers.clone(),
         decisions: review_decisions::of_item(state, inbox, item),
         repo,
+        base: None,
     })
 }
 
@@ -4979,6 +5045,12 @@ impl Actor {
 
     /// Hands the current snapshot to the writer, replacing any it has not written yet.
     fn publish(&mut self) -> Arc<SnapshotFrame> {
+        if let Some(executor) = &self.batches.executor {
+            tell_if_changed(
+                &executor.machines,
+                MachineFacts::new(self.machines(), self.clones()),
+            );
+        }
         let frame = Arc::new(to_wire(self.store.snapshot(), &self.live));
         self.snapshots.send_replace(Some(Arc::clone(&frame)));
         self.greeted = true;
@@ -5331,6 +5403,60 @@ mod tests {
             panic!("no change facts order");
         };
         assert_eq!((order.repo.as_str(), order.n), ("acme/api", 482));
+    }
+
+    /// Task 17b: a press's deep review reaches the executor as its order, never logged and
+    /// dropped: the PR, its base and title, the reviewers and `runs_code` as the domain decided,
+    /// and the repository's Tie, which the executor picks the machine of.
+    #[test]
+    fn a_deep_review_is_handed_as_its_order() {
+        use super::{WorkCommand, worker_order};
+        use crate::domain::repo_setup::MachineTie;
+        use crate::domain::review::ReviewerSpec;
+        use crate::domain::worker::WorkerName;
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let head = item["requestedReview"]["head"].as_str().unwrap().to_owned();
+        let reviewers = vec![ReviewerSpec::Claude {
+            class: None,
+            effort: None,
+        }];
+        let deep = Work::DeepReview {
+            item: ItemId::new("acme-api-482").unwrap(),
+            head: head.clone(),
+            worker: WorkerName::new("gh-482-deep").unwrap(),
+            reviewers: reviewers.clone(),
+            runs_code: false,
+        };
+
+        let (kept, handed) = worker_side(vec![deep.clone()], false);
+        assert_eq!((kept, handed), (Vec::new(), vec![deep.clone()]));
+
+        let Some(WorkCommand::DeepReview(order)) = worker_order(&store, deep, false) else {
+            panic!("no deep review order");
+        };
+        assert_eq!(
+            (
+                order.repo.as_str(),
+                order.n,
+                order.head.as_str(),
+                order.base.as_str(),
+                order.worker.as_str()
+            ),
+            ("acme/api", 482, head.as_str(), "main", "gh-482-deep")
+        );
+        assert_eq!(order.reviewers, reviewers);
+        assert!(!order.runs_code);
+        assert_eq!(order.tie, MachineTie::All);
     }
 
     /// P3 Task 7 (the carry from Task 4a): an Item started on the second machine has every later

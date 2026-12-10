@@ -1,0 +1,295 @@
+//! The deep review's run ([`Work::DeepReview`], the Review desk, Task 17b; its rules are
+//! `domain::deep_review`'s): a review item's PR at the head the user pressed on, in a worktree
+//! of its own, read by the reviewers the domain named, and, only on a head that may run code,
+//! the install and the Checks there. It sends one [`WorkOutcome::DeepReviewed`] for every end.
+//!
+//! 1. The fetch of the PR's head and its base into the clone on the order's machine, under the
+//!    clone's fetch lock, and the check that the fetched head is the order's: a push since the
+//!    press stops the run with [`HEAD_MOVED`] (the quick read's fetch, `quick_read`).
+//! 2. The worktree `gh-<n>-deep` at that oid, its branch `worktree-gh-<n>-deep`: made, or, for
+//!    "Deep review again", moved there with what an earlier run left untracked removed
+//!    (`plan_base::clean_at_commit`). A deep review never writes in it, so nothing of the
+//!    user's is dropped.
+//! 3. The reviewers, one model place for them all, through the Review step's run with the PR's
+//!    base (`review::run_review`, every call under the session lock). A reviewer that did not
+//!    run fails the deep review: a draft without its findings would read as a review it never
+//!    made.
+//! 4. Only when the order `runs_code`: the install and the Checks (`checks::run_checks`, under the
+//!    session lock) in a build place, the Parts read against the PR's base. A fork's head, or one
+//!    whose fork state was not read, runs none of them; the domain's order names only the Claude
+//!    reviewer there, whose `-p` call loads no settings file, no MCP server and no hook of the
+//!    worktree and has read-only tools (`CliAgent::argv`, `ToolPolicy::read_only`).
+//!
+//! The machine is the executor's choice, made with the rules' own rule before the run
+//! (`Places::tied_clone`); this module runs on the one it is given.
+//!
+//! [`Work::DeepReview`]: crate::domain::Work::DeepReview
+
+use std::future::Future;
+
+use super::checks::{self, ChecksOrder};
+use super::plan_base;
+use super::quick_read::{self, FetchLocks, Fetched};
+use super::review::{self, ReviewOrder};
+use crate::domain::checks::ChecksResult;
+use crate::domain::deep_review::{DeepChecks, DeepRun};
+use crate::domain::flow::StepSettings;
+use crate::domain::repo_setup::{MachineTie, ResolvedSetup};
+use crate::domain::review::{ReviewerRun, ReviewerSpec, merge};
+use crate::domain::routing::{Bounds, UsageReading};
+use crate::domain::worker::WorkerName;
+use crate::domain::{HostName, ItemId, RepoName, WorkOutcome};
+use crate::host::HostTokens;
+
+/// The reason of a run whose PR was pushed between the press and the fetch.
+pub const HEAD_MOVED: &str = "head moved: the PR was pushed after the press, nothing was reviewed";
+
+/// How often the host may go during the fetch before the run fails.
+const HOST_LOSSES: usize = 3;
+
+/// One deep review, as the actor builds it from [`Work::DeepReview`] and the store.
+///
+/// [`Work::DeepReview`]: crate::domain::Work::DeepReview
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeepReviewOrder {
+    /// The review item.
+    pub item: ItemId,
+    /// Its repository.
+    pub repo: RepoName,
+    /// Its PR's number.
+    pub n: u32,
+    /// The full oid of the head the user pressed on.
+    pub head: String,
+    /// The branch the PR merges into.
+    pub base: String,
+    /// The worktree's name, `gh-<n>-deep`.
+    pub worker: WorkerName,
+    /// The repository's Tie: the executor picks the machine of it that holds the clone.
+    pub tie: MachineTie,
+    /// The reviewers the domain named, in order: run exactly these.
+    pub reviewers: Vec<ReviewerSpec>,
+    /// Whether the head may run code: the install and the Checks.
+    pub runs_code: bool,
+    /// The PR's title.
+    pub title: String,
+    /// The Feature flow's step 9: its full prompt and "Your instructions".
+    pub step: StepSettings,
+    /// The repository's floor and ceiling.
+    pub bounds: Bounds,
+    /// The repository's Setup: its install, Checks and Parts.
+    pub setup: ResolvedSetup,
+}
+
+/// Where a run takes its places on its machine: the executor's gates (its room first, for a
+/// build), a test's own.
+pub trait DeepPlaces: Send + Sync {
+    /// What holds a place until it drops.
+    type Place: Send;
+
+    /// A model place on `host`: the reviewers' calls run in it.
+    fn model(&self, host: &HostName) -> impl Future<Output = Self::Place> + Send;
+
+    /// A build place on `host`: the install and the Checks run in it.
+    fn build(&self, host: &HostName) -> impl Future<Output = Self::Place> + Send;
+}
+
+/// Runs the deep review of `order` on `host` (see the module's doc): one
+/// [`WorkOutcome::DeepReviewed`], and before it the routing line of each Claude call lowered by
+/// the usage `reading` and the `workspace.usage` the last Claude call's stream carried.
+pub async fn run_deep_review<P: DeepPlaces>(
+    hosts: HostTokens,
+    reading: Option<UsageReading>,
+    (fetches, places): (FetchLocks, P),
+    host: HostName,
+    order: DeepReviewOrder,
+) -> (WorkOutcome, Vec<WorkOutcome>) {
+    let mut before = Vec::new();
+    let on = On {
+        fetches: &fetches,
+        places: &places,
+        host: &host,
+    };
+    let outcome = run(hosts, reading, on, &order, &mut before).await;
+    match &outcome {
+        Ok(run) => {
+            tracing::info!(item = %order.item, head = order.head, findings = run.findings.len(), checks = ?run.checks, "the deep review ran");
+        }
+        Err(reason) => {
+            tracing::info!(item = %order.item, head = order.head, reason, "the deep review failed");
+        }
+    }
+    let outcome = WorkOutcome::DeepReviewed {
+        item: order.item,
+        head: order.head,
+        outcome,
+    };
+    (outcome, before)
+}
+
+/// The outcome of a run that ended without one (it panicked, or the executor cut it).
+#[must_use]
+pub fn stopped(item: ItemId, head: String) -> WorkOutcome {
+    WorkOutcome::DeepReviewed {
+        item,
+        head,
+        outcome: Err("the deep review stopped".to_owned()),
+    }
+}
+
+/// What a run runs on: the clones' fetch locks, its places and its machine.
+struct On<'a, P> {
+    fetches: &'a FetchLocks,
+    places: &'a P,
+    host: &'a HostName,
+}
+
+async fn run<P: DeepPlaces>(
+    hosts: HostTokens,
+    reading: Option<UsageReading>,
+    on: On<'_, P>,
+    order: &DeepReviewOrder,
+    before: &mut Vec<WorkOutcome>,
+) -> Result<DeepRun, String> {
+    fetch(&hosts, on.fetches, on.host, order).await?;
+    let mut waiting = hosts.clone();
+    let ready = checks::ready(&mut waiting, &order.repo, Some(on.host)).await?;
+    plan_base::clean_at_commit(&ready, &order.worker, &order.head)
+        .await
+        .map_err(|reason| format!("the worktree was not made at the head: {reason}"))?;
+    let findings = {
+        let _place = on.places.model(on.host).await;
+        reviewed(hosts.clone(), reading, on.host, order, before).await?
+    };
+    let checks = if order.runs_code {
+        let _place = on.places.build(on.host).await;
+        checked(hosts, on.host, order).await
+    } else {
+        DeepChecks::HeadInFork
+    };
+    Ok(DeepRun { findings, checks })
+}
+
+/// The fetch of the order's PR at its head on `host`, again after each loss of the host.
+async fn fetch(
+    hosts: &HostTokens,
+    fetches: &FetchLocks,
+    host: &HostName,
+    order: &DeepReviewOrder,
+) -> Result<(), String> {
+    let mut hosts = hosts.clone();
+    for _ in 0..HOST_LOSSES {
+        let ready = quick_read::ready_on(&mut hosts, &order.repo, host).await?;
+        let at = (order.n, order.base.as_str(), order.head.as_str());
+        match quick_read::fetch_at_head(&ready, fetches, host, at).await {
+            Fetched::AtHead => return Ok(()),
+            Fetched::Moved => return Err(HEAD_MOVED.to_owned()),
+            Fetched::Failed(reason) => return Err(reason),
+            Fetched::Lost => {
+                tracing::info!(item = %order.item, "the host went during the deep review's fetch");
+            }
+        }
+    }
+    Err(format!(
+        "the host was lost {HOST_LOSSES} times during the deep review's fetch"
+    ))
+}
+
+/// The findings of the order's reviewers at its head, merged; why not when one did not run.
+async fn reviewed(
+    hosts: HostTokens,
+    reading: Option<UsageReading>,
+    host: &HostName,
+    order: &DeepReviewOrder,
+    before: &mut Vec<WorkOutcome>,
+) -> Result<Vec<crate::domain::review::Finding>, String> {
+    let review = ReviewOrder {
+        item: order.item.clone(),
+        repo: order.repo.clone(),
+        name: order.worker.clone(),
+        sha: order.head.clone(),
+        reviewers: order.reviewers.clone(),
+        bounds: order.bounds.clone(),
+        n: order.n.to_string(),
+        title: order.title.clone(),
+        done_when: None,
+        plan: None,
+        step: order.step.clone(),
+        known: None,
+        waivers: Vec::new(),
+        decisions: Vec::new(),
+        host: Some(host.clone()),
+        base: Some(order.base.clone()),
+    };
+    let (outcome, lines) = review::run_review(hosts, reading, review).await;
+    before.extend(lines);
+    let WorkOutcome::Reviewed { result, .. } = outcome else {
+        return Err("the reviewers sent no result".to_owned());
+    };
+    let mut found = Vec::new();
+    for run in result.reviewers {
+        match run {
+            ReviewerRun::Ran { name, findings } => {
+                found.extend(findings.into_iter().map(|finding| (name.clone(), finding)));
+            }
+            ReviewerRun::NotRun(not_run) => {
+                return Err(format!(
+                    "reviewer {} did not run: {}",
+                    not_run.name, not_run.reason
+                ));
+            }
+        }
+    }
+    Ok(merge(found))
+}
+
+/// The install and the Checks at the order's head on `host`, in its worktree.
+async fn checked(hosts: HostTokens, host: &HostName, order: &DeepReviewOrder) -> DeepChecks {
+    let checks = ChecksOrder {
+        item: order.item.clone(),
+        repo: order.repo.clone(),
+        name: order.worker.clone(),
+        sha: order.head.clone(),
+        setup: order.setup.clone(),
+        host: Some(host.clone()),
+        base: Some(order.base.clone()),
+    };
+    let WorkOutcome::ChecksRan { result, .. } = checks::run_checks(hosts, checks).await else {
+        return DeepChecks::Failed("the checks sent no result".to_owned());
+    };
+    deep_checks(result)
+}
+
+/// What the Checks' `result` says on the draft.
+fn deep_checks(result: ChecksResult) -> DeepChecks {
+    match result {
+        ChecksResult::Passed => DeepChecks::Passed,
+        ChecksResult::Failed { command, code, .. } => DeepChecks::Failed(match code {
+            Some(code) => format!("`{command}` exited {code}"),
+            None => format!("`{command}` ended on a signal"),
+        }),
+        ChecksResult::Uncommitted { head, .. } => DeepChecks::Failed(format!(
+            "the worktree was not at the PR's head (it was at {head})"
+        )),
+        ChecksResult::NotRun(reason) => DeepChecks::Failed(format!("they did not run: {reason}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deep_checks;
+    use crate::domain::checks::ChecksResult;
+    use crate::domain::deep_review::DeepChecks;
+
+    #[test]
+    fn a_failed_check_names_its_command_and_exit() {
+        let failed = ChecksResult::Failed {
+            command: "npm test".to_owned(),
+            code: Some(1),
+            tail: "1 failing".to_owned(),
+        };
+        assert_eq!(
+            deep_checks(failed),
+            DeepChecks::Failed("`npm test` exited 1".to_owned())
+        );
+    }
+}

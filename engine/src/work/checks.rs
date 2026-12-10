@@ -76,6 +76,9 @@ pub struct ChecksOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The branch a PR merges into (a review item's deep review): the Parts touched are read
+    /// against its fetched `origin/<base>`. None: `origin/HEAD`, the default branch.
+    pub base: Option<String>,
 }
 
 /// Runs the checks of `order` (see the module's doc): one [`WorkOutcome::ChecksRan`].
@@ -295,13 +298,11 @@ async fn commit_and_commands(
         return Ok((ChecksResult::Uncommitted { head, dirty }, None));
     }
     // `-z`: a path with a sign git quotes comes as it is.
-    let diff = [
-        "diff",
-        "-z",
-        "--name-only",
-        "--no-renames",
-        "origin/HEAD...HEAD",
-    ];
+    let range = match &order.base {
+        Some(base) => format!("refs/remotes/origin/{base}...HEAD"),
+        None => "origin/HEAD...HEAD".to_owned(),
+    };
+    let diff = ["diff", "-z", "--name-only", "--no-renames", range.as_str()];
     let commands = match read(ready, worktree, &diff).await? {
         Ok(paths) => {
             let changed: Vec<String> = paths

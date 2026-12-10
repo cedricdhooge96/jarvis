@@ -23,7 +23,8 @@ use super::publish::fetch_once;
 use super::rate::{Git, git, said};
 use crate::domain::clean_up::{PRUNE_ARGV, hardened};
 use crate::domain::plan_base::{
-    HEAD_ARGV, PlanBase, add_argv, branch_list_argv, commit_argv, move_argv, worktree_on_argv,
+    CLEAN_ARGV, HEAD_ARGV, PlanBase, add_argv, branch_list_argv, commit_argv, move_argv,
+    worktree_on_argv,
 };
 use crate::domain::publish::NO_HOOKS;
 use crate::domain::worker::{WorkerName, worktree_of};
@@ -156,20 +157,53 @@ async fn pin_on(ready: &Ready, branch: &str, name: &WorkerName) -> Result<Pinned
     let read = run(ready, &ready.clone, argv).await?;
     let base = PlanBase::of(branch, &read)
         .ok_or_else(|| format!("origin/{branch} names no commit: {read}"))?;
-    let worktree = worktree_of(&ready.clone, name);
-    if is_there(&ready.client, &worktree).await? {
-        run(ready, &worktree, move_argv(name, &base.commit)).await?;
-    } else {
-        // A worktree removed by hand stays registered: prune it before the add.
-        run(ready, &ready.clone, PRUNE_ARGV.map(str::to_owned).to_vec()).await?;
-        run(ready, &ready.clone, add_argv(&worktree, name, &base.commit)).await?;
-    }
+    let worktree = at_commit(ready, name, &base.commit).await?;
     tracing::info!(%name, branch, commit = base.commit, "the planner's worktree is pinned");
     Ok(Pinned {
         base,
         worktree,
         host: ready.host.clone(),
     })
+}
+
+/// The worktree of `name` on `ready`'s clone, made at `commit`, or moved there with its branch
+/// `worktree-<name>` when it is there: a planner's pin, and a deep review run again on its
+/// worktree ("Deep review again"). Neither writes in it, so the move drops nothing of the
+/// user's.
+///
+/// # Errors
+///
+/// Why not: the worktree did not read, or a `git` call failed.
+pub(super) async fn at_commit(
+    ready: &Ready,
+    name: &WorkerName,
+    commit: &str,
+) -> Result<PathBuf, String> {
+    let worktree = worktree_of(&ready.clone, name);
+    if is_there(&ready.client, &worktree).await? {
+        run(ready, &worktree, move_argv(name, commit)).await?;
+    } else {
+        // A worktree removed by hand stays registered: prune it before the add.
+        run(ready, &ready.clone, PRUNE_ARGV.map(str::to_owned).to_vec()).await?;
+        run(ready, &ready.clone, add_argv(&worktree, name, commit)).await?;
+    }
+    Ok(worktree)
+}
+
+/// [`at_commit`], with the untracked files an earlier run left in the worktree removed
+/// (`plan_base::CLEAN_ARGV`).
+///
+/// # Errors
+///
+/// As [`at_commit`].
+pub(super) async fn clean_at_commit(
+    ready: &Ready,
+    name: &WorkerName,
+    commit: &str,
+) -> Result<PathBuf, String> {
+    let worktree = at_commit(ready, name, commit).await?;
+    run(ready, &worktree, CLEAN_ARGV.map(str::to_owned).to_vec()).await?;
+    Ok(worktree)
 }
 
 /// Whether `worktree` holds its `.git`.

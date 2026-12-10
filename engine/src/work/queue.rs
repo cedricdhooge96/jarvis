@@ -175,6 +175,7 @@ impl RatingQueue {
             | WorkCommand::PushShots(_)
             | WorkCommand::QuickRead(_)
             | WorkCommand::ReadChanges(_)
+            | WorkCommand::DeepReview(_)
             | WorkCommand::DesignCheck(_)
             | WorkCommand::PlanReview(_)
             | WorkCommand::Follow(_)

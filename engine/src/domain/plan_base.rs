@@ -96,6 +96,11 @@ pub(crate) fn move_argv(name: &WorkerName, commit: &str) -> Vec<String> {
         .collect()
 }
 
+/// `git clean --quiet --force -d`, run in a worktree [`move_argv`] moved: the untracked files an
+/// earlier run left (a check's output) go, so a run at the new commit starts from its tree.
+/// Ignored files stay: an install's output is used again.
+pub(crate) const CLEAN_ARGV: [&str; 5] = ["git", "clean", "--quiet", "--force", "-d"];
+
 /// `git branch --list <branch>`, run in the clone: the branch's line when the clone has it,
 /// nothing when not. `branch` is a branch name (`branch_name::fill`), so no glob and no flag.
 #[must_use]

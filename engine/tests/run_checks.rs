@@ -157,6 +157,7 @@ impl Site {
             name: WorkerName::new("gh-1").unwrap(),
             sha: sha.to_owned(),
             setup,
+            base: None,
         };
         let outcome = tokio::time::timeout(WAIT, run_checks(hosts.tokens(), order))
             .await

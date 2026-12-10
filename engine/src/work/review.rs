@@ -116,6 +116,9 @@ pub struct ReviewOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The branch a PR merges into (a review item's deep review): the diff starts at the merge
+    /// base with its fetched `origin/<base>` only. None: the first of [`BASES`] that reads.
+    pub base: Option<String>,
 }
 
 /// Runs the review of `order` (see the module's doc): one [`WorkOutcome::Reviewed`], and before
@@ -226,7 +229,7 @@ async fn run(
             Err(reason) => return (none_ran(order, &reason), None),
         };
         let worktree = worktree_of(&ready.clone, &order.name);
-        let read = match diff_of(&ready, &worktree, &order.sha).await {
+        let read = match diff_of(&ready, &worktree, &order.sha, order.base.as_deref()).await {
             Ok(Ok(change)) => match waivers_at(&ready, &worktree, order).await {
                 Ok(waivers) => Ok((change, waivers)),
                 Err(Lost) => Err(Lost),
@@ -376,20 +379,27 @@ struct Change {
 
 /// The merge base of `sha` with the first of [`BASES`] that reads, and the diff from it
 /// (`git diff <base>...<sha>`) in `worktree`; with no merge base (no remote branch, a first commit), `sha`'s
-/// own change (`git show`), its base named `<sha>^`. Both leave out `review::LEFT_OUT_GLOBS`
+/// own change (`git show`), its base named `<sha>^`. With a PR's `pr_base`, its fetched
+/// `refs/remotes/origin/<pr_base>` only, and no `git show` after: a PR's change is its whole
+/// diff from its base, never its last commit alone. Both leave out `review::LEFT_OUT_GLOBS`
 /// (`review::diff_pathspec`) and a second `--numstat` read of the same range, those files only, gives
 /// the note of what changed there. Or why they did not read; [`Lost`] when the host went.
 async fn diff_of(
     ready: &Ready,
     worktree: &Path,
     sha: &str,
+    pr_base: Option<&str>,
 ) -> Result<Result<Change, String>, Lost> {
     let mut failed = String::new();
-    for branch in BASES {
+    let branches: Vec<String> = match pr_base {
+        Some(base) => vec![format!("refs/remotes/origin/{base}")],
+        None => BASES.map(str::to_owned).to_vec(),
+    };
+    for branch in &branches {
         let base = match read(
             ready,
             worktree,
-            &["merge-base", branch, sha],
+            &["merge-base", branch.as_str(), sha],
             MAX_BASE_BYTES,
         )
         .await?
@@ -411,6 +421,11 @@ async fn diff_of(
             "",
         )
         .await;
+    }
+    if pr_base.is_some() {
+        return Ok(Err(format!(
+            "the diff did not read: no merge base with the PR's base: {failed}"
+        )));
     }
     tracing::info!(
         sha,

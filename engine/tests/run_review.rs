@@ -211,6 +211,7 @@ impl Site {
             known: None,
             waivers,
             decisions,
+            base: None,
         };
         let (outcome, _) = tokio::time::timeout(WAIT, run_review(hosts.tokens(), None, order))
             .await

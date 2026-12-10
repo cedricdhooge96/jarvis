@@ -23,7 +23,7 @@
 //!   trust writes; the issue draft's call and its issue's create (`draft`, D12); a merge and the
 //!   other GitHub writes of no board; the agents poll and the QA tunnels; each machine's room
 //!   read, `room`, which holds new work while a floor is crossed; a review item's change facts
-//!   read, quick read and PR head ref's delete, `quick_read`).
+//!   read, quick read and PR head ref's delete, `quick_read`; its deep review, `deep_review`).
 //!
 //! Beside the tasks, a [`Runner`] reads what the user waits for in the HUD ([`Lookup`], D13:
 //! Pick issues and a source's preview), which the actor answers as a reply, with no commit. An
@@ -45,6 +45,7 @@
 
 pub mod checks;
 pub mod clone;
+pub mod deep_review;
 mod design_check;
 mod draft;
 mod executor;
@@ -102,7 +103,7 @@ use crate::host::{HostTokens, RatingHost};
 use crate::domain::{BoardRead, WorkOutcome, WorkResult};
 pub use crate::stdio::BatchResults;
 pub(crate) use design_check::DesignCheckOrder;
-pub use executor::ExecutorStart;
+pub use executor::{ExecutorStart, MachineFacts};
 pub(crate) use plan_review::PlanReviewOrder;
 pub(crate) use qa::QaOrder;
 pub(crate) use qa_ready::QaReadyOrder;
@@ -486,6 +487,8 @@ pub enum WorkCommand {
     QuickRead(Box<quick_read::QuickReadOrder>),
     /// A review item's change facts read ([`Work::ReadChanges`]), with its repository and PR.
     ReadChanges(Box<quick_read::ChangesOrder>),
+    /// A review item's deep review ([`Work::DeepReview`]), with what the store holds of it.
+    DeepReview(Box<deep_review::DeepReviewOrder>),
     /// The ratings' setup now, sent after a commit that changed step 2 of a repository's flows or took a
     /// `repoSettings` doc: the next rating of a repository reads it (a rating under way keeps
     /// the one it began with).
