@@ -412,6 +412,46 @@ fn an_items_qa_waits_while_a_deep_qa_holds_the_port() {
     );
 }
 
+/// Task 17e: a deep review's QA that took a free Worker port (its Setup had no fixed port
+/// then) neither waits for the fixed port nor holds it: an Item whose checks pass serves at once.
+#[test]
+fn a_free_port_deep_qa_does_not_wait_for_or_hold_the_fixed_port() {
+    let (state, inbox) = both_running(true);
+    let mut state = with_review(state);
+    let deep = state
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap()
+        .deep
+        .as_mut()
+        .unwrap();
+    deep.qa = Some(crate::domain::review_items::DeepQa {
+        verdicts: Vec::new(),
+        error: None,
+        state: crate::domain::review_items::DeepQaState::Serving,
+        url: None,
+        tests: Vec::new(),
+        login: None,
+        port: Some(4113),
+    });
+
+    let patch = through_the_checks(&state, &inbox);
+
+    assert_eq!(
+        serves(&patch).first().map(|serve| serve.1),
+        Some(3000),
+        "{:?}",
+        patch.work
+    );
+    assert_eq!(
+        turn_of(&patch.state.unwrap(), &inbox, (REVIEW, QaKind::Deep)),
+        None
+    );
+}
+
 /// `state` (acme-demo-15 waits behind acme-demo-16 since NOW) with the deep review's QA
 /// waiting too, its place in the line taken at `since`.
 fn both_kinds_wait(since: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
@@ -433,6 +473,7 @@ fn both_kinds_wait(since: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         url: None,
         tests: Vec::new(),
         login: None,
+        port: None,
     });
     item.add_line(
         &at(since),

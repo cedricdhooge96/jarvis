@@ -3814,9 +3814,10 @@ mod tests {
         // Task 17a: `CommandType`'s `deepReview`, and `ReviewItemView.draftStale`'s doc.
         // Task 17d: `CommandType`'s `deepReviewQa`, `DeepQa`'s `state`, `url` and `tests`,
         // and `DeepQaState`; fix round 1: `DeepQaState`'s doc.
+        // Task 17e: `DeepQa.port`, the Worker port of a QA with no fixed QA port.
         (
             50,
-            "a686951094f8ee54cbac27e132f13338dd9437ae0295ba0af3840d8d38df7577",
+            "b47fa2a0cc3c6b53c7eabb9564c874cd760d38806e5958411dfd6c44bcb66107",
         ),
     ];
 

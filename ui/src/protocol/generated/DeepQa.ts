@@ -26,4 +26,10 @@ url?: string,
 /**
  * The QA author's tests, each with what the automated run found (`QaTest.automated`).
  */
-tests?: Array<QaTest>, };
+tests?: Array<QaTest>, 
+/**
+ * The Worker port it serves on when its Setup has no fixed QA port (Task 17e): it holds
+ * that port itself, so it waits in no line and no Worker starts on it while it is in
+ * flight. None: it serves on the fixed QA port.
+ */
+port?: number, };

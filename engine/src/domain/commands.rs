@@ -1204,7 +1204,13 @@ fn take_a_command(
             }
         }
         CommandType::DeepReviewQa => {
-            match super::deep_review::qa::take((state, inbox), item_id, &mut next, now, guarded) {
+            match super::deep_review::qa::take(
+                (state, inbox),
+                item_id,
+                &mut next,
+                (now, guarded),
+                (ctx.workspace.unwrap_or(state), &ctx.ports.listening),
+            ) {
                 Ok(work) => work,
                 Err(note) => return only(note),
             }

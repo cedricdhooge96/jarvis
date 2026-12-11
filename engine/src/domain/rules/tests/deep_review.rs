@@ -1335,7 +1335,7 @@ mod qa {
 
     use crate::domain::deep_review::QA_RUNS;
     use crate::domain::deep_review::qa::{
-        ENDED_FIRST, FORK, HEAD_MOVED, NO_DEV_SERVER, NO_DRAFT, NO_FIXED_PORT, NO_MACHINE,
+        ENDED_FIRST, FORK, HEAD_MOVED, NO_DEV_SERVER, NO_DRAFT, NO_FREE_PORT, NO_MACHINE,
         NO_PORT_WORD, NO_TEST_RAN, RUNS_ALREADY,
     };
     use crate::domain::qa::{QaOutcome, QaPlan};
@@ -1550,18 +1550,117 @@ mod qa {
         assert!(!qa_servers_wanted(&next).contains(&(item_id(REVIEW), QaKind::Item)));
     }
 
-    /// With no fixed QA port a deep review has no port to serve on: the QA fails with why, and
-    /// nothing is served.
+    /// The user's Run QA press on review item `id` while the Worker ports `listening` are taken
+    /// by something else on the machine.
+    fn press_with(
+        state: &HudState,
+        inbox: &BTreeMap<InboxId, InboxDoc>,
+        id: &str,
+        listening: std::collections::BTreeSet<u16>,
+    ) -> Patch {
+        let (doc_id, doc) = command("deepReviewQa", Some(id));
+        let mut inbox = inbox.clone();
+        inbox.insert(doc_id.clone(), doc.clone());
+        let ports = crate::domain::dispatch::PortFacts {
+            listening,
+            ..Default::default()
+        };
+        let taking = in_context_full(&now(), &[], false, &ports, |ctx| {
+            take(state, &inbox, &doc_id, &doc, ctx, BoardCommit::Landed)
+        });
+        match taking {
+            Some(Taking::Taken(patch)) => patch,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Task 17e: with no fixed QA port the QA takes the first free Worker port and serves on it
+    /// at once: it holds its own port, so it waits in no line.
     #[test]
-    fn run_qa_with_no_fixed_port_fails_with_why() {
+    fn a_deep_qa_with_no_fixed_port_serves_on_a_free_worker_port() {
         let (state, inbox) = ready(rows(false));
 
         let patch = press(&state, &inbox, REVIEW);
 
+        assert_eq!(
+            serves(&patch.work),
+            [(
+                REVIEW.to_owned(),
+                PathBuf::from(".claude/worktrees/gh-482-deep"),
+                4111,
+                deep()
+            )]
+        );
+        let next = patch.state.unwrap();
+        let qa = qa_of(&next, REVIEW);
+        assert_eq!((qa.state, qa.port), (DeepQaState::Serving, Some(4111)));
+        assert!(
+            !next.items[&item_id(REVIEW)]
+                .history
+                .iter()
+                .any(|(_, line)| line.contains("waits at")),
+            "a free-port QA writes no wait line"
+        );
+        assert!(qa_servers_wanted(&next).contains(&(item_id(REVIEW), QaKind::Deep)));
+    }
+
+    /// A Worker that starts while a free-port deep QA is in flight takes the next port, and
+    /// the QA's end gives its port back.
+    #[test]
+    fn a_worker_does_not_take_the_port_a_deep_qa_holds() {
+        let (state, inbox) = ready(rows(false));
+        let serving = press(&state, &inbox, REVIEW).state.unwrap();
+        let item = serving.items[&item_id(REVIEW)].clone();
+        let none = crate::domain::dispatch::PortFacts::default();
+
+        assert_eq!(
+            crate::domain::dispatch::start_port(&serving, &inbox, &item, &none),
+            Ok(Some(4112))
+        );
+        let (_, done) = through_the_run(&state, &inbox);
+        assert_eq!(
+            crate::domain::dispatch::start_port(&done, &inbox, &item, &none),
+            Ok(Some(4111))
+        );
+    }
+
+    /// Two deep reviews' QAs in flight at once each take a Worker port of their own.
+    #[test]
+    fn two_deep_qas_take_two_ports() {
+        let (mut state, inbox) = ready(rows(false));
+        let mut other = state.items[&item_id(REVIEW)].clone();
+        other.n = crate::domain::ItemNumber::Int(483);
+        state.items.insert(item_id(OTHER), other);
+        draft_ready(&mut state, OTHER);
+        let first = press(&state, &inbox, OTHER);
+
+        let second = press(first.state.as_ref().unwrap(), &inbox, REVIEW);
+
+        assert_eq!(serves(&first.work)[0].2, 4111);
+        assert_eq!(serves(&second.work)[0].2, 4112);
+        let next = second.state.unwrap();
+        assert_eq!(qa_of(&next, OTHER).port, Some(4111));
+        assert_eq!(qa_of(&next, REVIEW).port, Some(4112));
+    }
+
+    /// With every Worker port taken the QA fails with why, and nothing is served.
+    #[test]
+    fn no_free_port_fails_the_deep_qa_with_why() {
+        let (state, inbox) = ready(rows(false));
+
+        let patch = press_with(&state, &inbox, REVIEW, (4111..4127).collect());
+
         assert_eq!(serves(&patch.work), []);
-        let qa = qa_of(&patch.state.unwrap(), REVIEW);
+        let next = patch.state.unwrap();
+        let qa = qa_of(&next, REVIEW);
         assert_eq!(qa.state, DeepQaState::Failed);
-        assert_eq!(qa.error.as_deref(), Some(NO_FIXED_PORT));
+        assert_eq!(qa.error.as_deref(), Some(NO_FREE_PORT));
+        assert!(
+            next.items[&item_id(REVIEW)]
+                .history
+                .iter()
+                .any(|(_, line)| *line == format!("deep review QA failed: {NO_FREE_PORT}"))
+        );
     }
 
     /// The server's address asks the QA author in the deep worktree, its tests the automated

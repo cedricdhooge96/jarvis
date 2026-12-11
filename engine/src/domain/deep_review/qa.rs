@@ -1,6 +1,6 @@
 //! QA on a deep review's worktree (the Review desk, Task 17d): the user's `deepReviewQa` on a
 //! deep review whose draft is ready at the PR's head serves the head in `gh-<n>-deep` on the
-//! fixed QA port, asks the QA author for its tests, and has the automated QA run drive them. The
+//! fixed QA port, or on a free Worker port with none (Task 17e), asks the QA author for its tests, and has the automated QA run drive them. The
 //! verdicts land in the draft's QA (`DeepReview.qa`, [`DeepQa`]); no `qa` Question is asked, no
 //! Worker is told and the item's `next` stays as it is.
 //!
@@ -9,14 +9,17 @@
 //! each outcome of it comes here, never to the Item's QA rules.
 //!
 //! - [`take`] is the command. A head that runs no code is refused before it is stored
-//!   ([`super::qa_refusal`]). A Setup with no dev server, one whose command names no port, or no
-//!   fixed QA port fails the QA at once with why: a deep review has no Worker port and no
-//!   session that could serve it otherwise, so no port is guessed. Else the QA waits for the QA
-//!   port: the line [`wait_line`] is its place in the one queue `qa_port::turns` keeps for
-//!   Items and deep reviews alike, and the same commit serves it when the port is free
-//!   ([`serve`]).
-//! - From its serve to its run's end it holds the QA port ([`holds_the_port`]); the QA server
-//!   runs while it does (`qa_port::qa_servers_wanted`). It holds only while the PR's head is the
+//!   ([`super::qa_refusal`]). A Setup with no dev server, or one whose command names no port,
+//!   fails the QA at once with why: there is no session that could serve it otherwise. With a
+//!   fixed QA port the QA waits for it: the line [`wait_line`] is its place in the one queue
+//!   `qa_port::turns` keeps for Items and deep reviews alike, and the same commit serves it
+//!   when the port is free ([`serve`]). With none (Task 17e, the maintainer's decision of
+//!   2026-12-11) it takes the first free Worker port (`dispatch::free_port`, `DeepQa.port`) and
+//!   serves at once: it holds that port itself, so it waits in no line; no free port fails it
+//!   ([`NO_FREE_PORT`]). While it is in flight `dispatch::held_ports` counts the port
+//!   ([`held_port`]), so no Worker starts on it.
+//! - From its serve to its run's end it holds the fixed QA port ([`holds_the_port`]), or its
+//!   own; the QA server runs while it does (`qa_port::qa_servers_wanted`). It holds only while the PR's head is the
 //!   deep review's and the item has not ended, so a push or an end frees the port and stops the
 //!   server with no rule of its own.
 //! - Each outcome ([`served`], [`authored`], [`ran`]) is taken only while the QA is in the state
@@ -27,9 +30,10 @@
 //!   ([`lost`]): an outcome that will never come would hold the port for good. Under the write
 //!   guard the command is the line [`WOULD_RUN`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::clean_up::ended;
+use super::super::dispatch::{free_port, held_ports};
 use super::super::qa::QaOutcome;
 use super::super::qa_port::{self, QaFor};
 use super::super::qa_run::{RanTest, tests_to_run};
@@ -63,9 +67,8 @@ pub(crate) const NO_DEV_SERVER: &str = "the Setup has no dev server";
 pub(crate) const NO_PORT_WORD: &str =
     "the dev server's command names no port, so the engine cannot serve the deep review's head";
 
-/// Why the QA fails with no fixed QA port.
-pub(crate) const NO_FIXED_PORT: &str =
-    "the Setup has no fixed QA port: a deep review has no Worker port to serve on";
+/// Why the QA fails when its Setup has no fixed QA port and every Worker port is taken.
+pub(crate) const NO_FREE_PORT: &str = "no Worker port is free: run QA again when one is";
 
 /// Why the QA fails when the machine the deep review ran on is not known: its worktree is
 /// there, and on another machine there is none.
@@ -102,11 +105,27 @@ fn current(item: &Item) -> Option<(&DeepReview, &DeepQa)> {
     (deep.head == review.head && !ended(item)).then_some((deep, qa))
 }
 
-/// Whether `item`'s deep review's QA holds the QA port: from its serve to its run's end, while
-/// it is current (a push or an end frees it).
+/// Whether `item`'s deep review's QA serves: from its serve to its run's end, while it is
+/// current (a push or an end stops it), on the fixed QA port or on its own Worker port.
+fn serves(item: &Item) -> bool {
+    current(item).is_some_and(|(_, qa)| qa.state.holds_the_port())
+}
+
+/// Whether `item`'s deep review's QA holds the fixed QA port: it serves ([`serves`]) and took
+/// no Worker port of its own (Task 17e), so the line `qa_port::turns` keeps counts it.
 #[must_use]
 pub(crate) fn holds_the_port(item: &Item) -> bool {
-    current(item).is_some_and(|(_, qa)| qa.state.holds_the_port())
+    serves(item) && current(item).is_some_and(|(_, qa)| qa.port.is_none())
+}
+
+/// The Worker port `item`'s deep review's QA holds (Task 17e): the one it took with no fixed
+/// QA port, while it is current and in flight. Derived from its state, so its end, a push or
+/// the item's end gives the port back with no release of its own.
+#[must_use]
+pub(crate) fn held_port(item: &Item) -> Option<u16> {
+    current(item)
+        .filter(|(_, qa)| qa.state == DeepQaState::Waiting || qa.state.holds_the_port())
+        .and_then(|(_, qa)| qa.port)
 }
 
 /// Whether `item`'s deep review's QA is in flight: it waits for the port at the PR's head, or
@@ -142,7 +161,8 @@ pub(crate) fn waiting_at(item: &Item) -> Option<(u64, u16, String)> {
 }
 
 /// What the `deepReviewQa` command on review item `id` does in `next` at `now` (see the module
-/// head); `guarded` is the write guard. The note when it does nothing.
+/// head); `guarded` is the write guard. With no fixed QA port it takes a Worker port free over
+/// the whole `workspace` and not among the ports `listening`. The note when it does nothing.
 ///
 /// # Errors
 /// The note the command is taken with when nothing changes.
@@ -150,8 +170,8 @@ pub(crate) fn take(
     (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     id: &ItemId,
     next: &mut HudState,
-    now: &Timestamp,
-    guarded: bool,
+    (now, guarded): (&Timestamp, bool),
+    (workspace, listening): (&HudState, &BTreeSet<u16>),
 ) -> Result<Vec<Work>, &'static str> {
     let item = state.items.get(id).ok_or(NOT_ON_THE_DESK)?;
     if item.requested_review.is_none() || ended(item) {
@@ -186,26 +206,46 @@ pub(crate) fn take(
         Some(at) if !qa_port::names_its_port(&at.server) => Some(NO_PORT_WORD),
         Some(_) => None,
     };
-    let port = qa_port::fixed_port(&setup);
+    let fixed = qa_port::fixed_port(&setup);
     let item = next.items.get_mut(id).ok_or(NOT_ON_THE_DESK)?;
     if guarded {
         item.add_line(now, WOULD_RUN.to_owned());
         return Ok(Vec::new());
     }
-    let (qa, line) = if let Some(port) = port.filter(|_| failure.is_none()) {
-        (empty_qa(), wait_line(port, &head))
-    } else {
-        let why = failure.unwrap_or(NO_FIXED_PORT);
-        (failed_qa(why), format!("{FAILED}{why}"))
+    let own_port = || free_port(&setup, &held_ports(workspace), listening);
+    let (qa, line) = match (failure, fixed) {
+        (Some(why), _) => (failed_qa(why), format!("{FAILED}{why}")),
+        (None, Some(port)) => (empty_qa(), wait_line(port, &head)),
+        (None, None) => {
+            let Some(port) = own_port() else {
+                set_qa(item, failed_qa(NO_FREE_PORT));
+                item.add_line(now, format!("{FAILED}{NO_FREE_PORT}"));
+                return Ok(Vec::new());
+            };
+            set_qa(
+                item,
+                DeepQa {
+                    port: Some(port),
+                    ..empty_qa()
+                },
+            );
+            return Ok(serve(id, item, port, &setup.server_env.value, now)
+                .into_iter()
+                .collect());
+        }
     };
-    if let Some(deep) = deep_mut(item) {
-        deep.qa = Some(qa);
-    }
+    set_qa(item, qa);
     item.add_line(now, line);
     Ok(Vec::new())
 }
 
-/// A deep review's QA with nothing in it yet: it waits for the QA port.
+fn set_qa(item: &mut Item, qa: DeepQa) {
+    if let Some(deep) = deep_mut(item) {
+        deep.qa = Some(qa);
+    }
+}
+
+/// A deep review's QA with nothing in it yet: it waits for the fixed QA port.
 fn empty_qa() -> DeepQa {
     DeepQa {
         verdicts: Vec::new(),
@@ -214,6 +254,7 @@ fn empty_qa() -> DeepQa {
         url: None,
         tests: Vec::new(),
         login: None,
+        port: None,
     }
 }
 
@@ -537,12 +578,12 @@ pub(crate) fn lost(item: &mut Item, now: &Timestamp) -> bool {
     in_flight
 }
 
-/// The QA server `state` wants for deep reviews: each item whose deep review's QA holds the
-/// QA port.
+/// The QA server `state` wants for deep reviews: each item whose deep review's QA serves, on
+/// the fixed QA port or on its own.
 pub(crate) fn servers_wanted(state: &HudState) -> impl Iterator<Item = &ItemId> {
     state
         .items
         .iter()
-        .filter(|(_, item)| holds_the_port(item))
+        .filter(|(_, item)| serves(item))
         .map(|(id, _)| id)
 }

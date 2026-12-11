@@ -8451,13 +8451,29 @@ fn reviews_with(site: &Site, fake: &testkit::github::FakeGithub, rows: &Value) -
 
 #[test]
 fn a_deep_review_qa_runs_end_to_end_with_no_qa_card() {
+    deep_review_qa_end_to_end(true);
+}
+
+/// Task 17e: with no fixed QA port the deep review's QA serves on the first free Worker port.
+#[test]
+fn a_deep_review_qa_with_no_fixed_port_runs_on_a_worker_port() {
+    deep_review_qa_end_to_end(false);
+}
+
+/// A deep review's QA from the press to its run's end, on the fixed QA port when `fixed`, else
+/// on a Worker port: no QA card, the verdicts in the draft's QA, the server stopped.
+fn deep_review_qa_end_to_end(fixed: bool) {
     let site = Site::new();
     let dev = DevServer::new(&site);
     let fake = fake();
-    // `free_ports(17)` claimed the server's port and the 16 after it.
-    let qa_port = dev.port + 16;
     let mut rows = dev.setup("server.mjs");
-    rows["qaPort"] = json!(qa_port);
+    // `free_ports(17)` claimed the server's port and the 16 after it.
+    let qa_port = if fixed {
+        rows["qaPort"] = json!(dev.port + 16);
+        dev.port + 16
+    } else {
+        dev.worker_ports
+    };
     let (mut engine, listed) = reviews_with(&site, &fake, &rows);
     let head = item(&listed, DEEP_REVIEW)["requestedReview"]["head"]
         .as_str()

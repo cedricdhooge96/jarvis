@@ -1358,7 +1358,11 @@ pub(crate) fn restart_place(
 /// repository's server's 16, then each Part's, issue #7) that no live Worker holds (`held`)
 /// and nothing listens on; `None` when none is free, and when the Setup has no dev server.
 #[must_use]
-fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> Option<u16> {
+pub(crate) fn free_port(
+    setup: &ResolvedSetup,
+    held: &[u16],
+    listening: &BTreeSet<u16>,
+) -> Option<u16> {
     setup
         .worker_ports()
         .into_iter()
@@ -1675,17 +1679,25 @@ fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, 
 }
 
 /// The Worker ports `state` holds: a Worker's port is held while it lives and while its PR is
-/// open (`in-review`), until a read reports the merge; a `blocked` Item lets it go.
+/// open (`in-review`), until a read reports the merge; a `blocked` Item lets it go. A deep
+/// review's QA that serves on a Worker port holds it while it is in flight (Task 17e).
 pub(super) fn held_ports(state: &HudState) -> Vec<u16> {
     held_ports_among(state.items.values())
 }
 
-/// The Worker ports `items` hold, as [`held_ports`] reads them.
+/// The Worker ports `items` hold, as [`held_ports`] reads them: each live Worker's, and each
+/// deep review's QA in flight that took one (Task 17e), which serves there in place of a Worker.
 pub(crate) fn held_ports_among<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<u16> {
     items
         .into_iter()
-        .filter(|item| has_live_worker(item) || item.class.follows_a_pr())
-        .filter_map(|item| item.worker.as_ref()?.port)
+        .flat_map(|item| {
+            let worker = (has_live_worker(item) || item.class.follows_a_pr())
+                .then(|| item.worker.as_ref()?.port)
+                .flatten();
+            worker
+                .into_iter()
+                .chain(super::deep_review::qa::held_port(item))
+        })
         .collect()
 }
 

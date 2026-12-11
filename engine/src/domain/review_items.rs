@@ -356,6 +356,12 @@ pub struct DeepQa {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub login: Option<String>,
+    /// The Worker port it serves on when its Setup has no fixed QA port (Task 17e): it holds
+    /// that port itself, so it waits in no line and no Worker starts on it while it is in
+    /// flight. None: it serves on the fixed QA port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
 }
 
 /// Where a deep review's QA stands (Task 17d, `deep_review::qa::take`): it waits for the QA

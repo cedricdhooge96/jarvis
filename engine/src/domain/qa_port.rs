@@ -27,7 +27,8 @@
 //!
 //! A deep review's QA (the Review desk, Task 17d, `deep_review::qa`) takes the same port in the
 //! same line: it holds it from its serve to its run's end and waits for it before, each derived
-//! from its `DeepQa` state ([`QaFor`], [`QaKind`]). Its server runs in `gh-<n>-deep`, keyed by the
+//! from its `DeepQa` state ([`QaFor`], [`QaKind`]). One that took a Worker port of its own, its
+//! Setup having no fixed port (Task 17e, `DeepQa.port`), is in no line and holds no fixed port. Its server runs in `gh-<n>-deep`, keyed by the
 //! item and [`QaKind::Deep`], so it never replaces or stops the Item's own.
 
 use std::collections::{BTreeMap, BTreeSet};
