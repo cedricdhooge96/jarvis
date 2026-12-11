@@ -1389,9 +1389,12 @@ fn todays_reason(
     use BuiltInStep as S;
     let skipped = |why: SkipWhy| Some(Judged::Skipped(why));
     let no_issue = facts.item.is_some_and(|item| item.issue_key().is_none());
+    // A taken-over PR has no issue key, yet its Issue step drafts an issue from the PR (Task
+    // 18c): only its creation option skips it.
+    let issue_from_a_pr = facts.item.is_some_and(taken_over);
     match step {
         S::Issue
-            if no_issue
+            if (no_issue && !issue_from_a_pr)
                 || matches!(
                     settings.options,
                     StepOptions::Issue {

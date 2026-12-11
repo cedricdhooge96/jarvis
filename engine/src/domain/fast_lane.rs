@@ -651,6 +651,7 @@ mod tests {
             head: HEAD.to_owned(),
             pushed: false,
             before_push: None,
+            issue_step: crate::domain::review_items::IssueStep::NotRun,
             issue: None,
             worker_waits: false,
         });

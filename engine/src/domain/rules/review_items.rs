@@ -141,12 +141,14 @@ pub(super) fn read(
                 }
                 PrRead::Merged { .. } | PrRead::Closed => None,
             };
+            let mut asked: Vec<QuestionId> = asked.into_iter().collect();
             if let PrRead::Open(facts) = read {
-                let (started, work) = super::take_over::at_read(next, inbox, id, facts, ctx);
+                let (started, work, draft) = super::take_over::at_read(next, inbox, id, facts, ctx);
                 next = started;
                 sends.extend(work);
+                asked.extend(draft);
             }
-            return kept(next, sends, asked.into_iter().collect());
+            return kept(next, sends, asked);
         }
         // A taken-over PR is Jarvis's work on the bot's branch: its merge's follow-up is the
         // follow's (Task 18), on the state that cleared its pending send.

@@ -206,6 +206,14 @@ impl QuestionId {
         Self(format!("{request}-draft"))
     }
 
+    /// `take-over-<item>-draft`: the one issue draft card of taken-over review item `item`
+    /// (the Review desk, Task 18c), the draft of [`InboxId::of_take_over`], so the HUD's
+    /// `issueDraft` doc, which names the card's `request`, finds it as a request's. Never empty.
+    #[must_use]
+    pub(crate) fn of_take_over_draft(item: &ItemId) -> Self {
+        Self::of_draft(&InboxId::of_take_over(item))
+    }
+
     /// The id of Item `item`'s REPORT card (P4 Task 7): `<item>-report`, asked again under the
     /// same id after each write's result (Ruling R23; its `askedAt` tells the askings apart).
     #[must_use]
@@ -253,6 +261,14 @@ impl InboxId {
     #[must_use]
     pub(crate) fn of_create(request: &InboxId) -> Self {
         Self(format!("{request}-create"))
+    }
+
+    /// `take-over-<item>`: the `request` a taken-over review item's issue draft card names
+    /// (Task 18c). No doc has it: a doc's id starts with its time's digits, so it never meets
+    /// one. Never empty.
+    #[must_use]
+    pub(crate) fn of_take_over(item: &ItemId) -> Self {
+        Self(format!("take-over-{item}"))
     }
 }
 id_newtype!(

@@ -1028,6 +1028,21 @@ pub enum Work {
         /// The issue's body (`issue_draft::issue_body`).
         body: String,
     },
+    /// Create the issue of a taken-over review item's Issue step (the Review desk, Task 18c,
+    /// `issue_draft::take_over_step`): the user's Create on its draft card, or its flow's
+    /// create at once. Sent once, as [`Work::CreateIssue`], and answered by
+    /// [`WorkOutcome::TakeOverIssueCreated`]; it makes no Item. The pause holds it: a
+    /// code-host write.
+    CreateTakeOverIssue {
+        /// The review item taken over.
+        item: ItemId,
+        /// The repository.
+        repo: RepoName,
+        /// The issue's title.
+        title: String,
+        /// The issue's body (`issue_draft::issue_body`).
+        body: String,
+    },
     /// Read a connected repository's Setup (user-flow spec §5.3; `work::setup`): on the first
     /// host that holds its clone (waited for while it is down), its tracked paths, the files
     /// `setup_detect::files_to_read` names, `setup_detect::detect`, then one read-only
@@ -1497,7 +1512,8 @@ impl Work {
             | Self::ReadChanges { item, .. }
             | Self::QuickRead { item, .. }
             | Self::DeepReview { item, .. }
-            | Self::DropPrRef { item, .. } => Some(item),
+            | Self::DropPrRef { item, .. }
+            | Self::CreateTakeOverIssue { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
             Self::Split(order) => Some(&order.item),
             Self::ReadRequest { .. }
@@ -1616,6 +1632,7 @@ impl Work {
             | Self::DraftIssue { .. }
             // GitHub's: a write the client's guard holds.
             | Self::CreateIssue { .. }
+            | Self::CreateTakeOverIssue { .. }
             // The Review desk: a local git call in each clone, which needs nothing of the store.
             | Self::DropPrRef { .. } => false,
         }
@@ -1712,6 +1729,7 @@ impl Work {
             | Self::ReadFlowFile { .. }
             // Its write goes through the client's guard: "would create the issue".
             | Self::CreateIssue { .. }
+            | Self::CreateTakeOverIssue { .. }
             // Reads: the quick read writes nothing, so it runs under the guard as without it.
             | Self::ReadChanges { .. }
             | Self::QuickRead { .. }
@@ -1870,6 +1888,18 @@ pub enum WorkOutcome {
         title: String,
         /// The issue's body.
         body: String,
+        /// What came of it.
+        outcome: Result<Opened, String>,
+    },
+    /// The create of a taken-over review item's issue ended (Task 18c): the issue, the write
+    /// guard's hold, or GitHub's words.
+    TakeOverIssueCreated {
+        /// The review item taken over.
+        item: ItemId,
+        /// The repository.
+        repo: RepoName,
+        /// The issue's title.
+        title: String,
         /// What came of it.
         outcome: Result<Opened, String>,
     },
@@ -3461,6 +3491,12 @@ pub(crate) fn apply_in_view(
             outcome,
             ctx,
         ),
+        WorkOutcome::TakeOverIssueCreated {
+            item,
+            repo,
+            title,
+            outcome,
+        } => issue_draft::take_over_created(state, (item, repo, title), outcome, now),
         WorkOutcome::RepoRead(facts) => repo_read(state, inbox, facts, ctx),
         WorkOutcome::Reconciled {
             host,
@@ -5242,6 +5278,16 @@ fn followed(
             taken_over: review.taken_over.is_some(),
             trusted_bot: crate::domain::review_items::is_trusted_bot(review, &facts.head_oid),
         });
+    // A take over whose Worker has not started (Task 18c: its issue draft card is open) has no
+    // commit of Jarvis's on the branch yet to fix or merge.
+    if item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.taken_over.as_ref())
+        .is_some_and(|taken| taken.worker_waits)
+    {
+        return Some((next, Vec::new(), Vec::new()));
+    }
     let began_at = next.workspace.began_at();
     // Past the first Yes a gate decides each Item (Ruling 3B-P4): a read of one a gate
     // holds, or left out, writes why and takes no step (its gates were written).
@@ -11009,7 +11055,8 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::ReadSetup { .. }
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
-        | Work::CreateIssue { .. } => false,
+        | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. } => false,
     };
     fits.then(|| Patch {
         work: vec![then.clone()],
@@ -14617,7 +14664,8 @@ fn changed(
             | Work::ReadSetup { .. }
             | Work::ReadFlowFile { .. }
             | Work::DraftIssue { .. }
-            | Work::CreateIssue { .. } => true,
+            | Work::CreateIssue { .. }
+            | Work::CreateTakeOverIssue { .. } => true,
         })
         .chain(stops)
         .chain(umbrellas)

@@ -280,7 +280,8 @@ impl RatingQueue {
                 | Work::DropPrRef { .. }
                 | Work::ReadFlowFile { .. }
                 | Work::DraftIssue { .. }
-                | Work::CreateIssue { .. } => {}
+                | Work::CreateIssue { .. }
+                | Work::CreateTakeOverIssue { .. } => {}
             }
         }
     }

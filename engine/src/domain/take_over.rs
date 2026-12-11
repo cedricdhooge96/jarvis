@@ -15,6 +15,10 @@
 //! [`pinned_head`]. Jarvis's own push moves that head with it ([`pushed`]), so its later starts
 //! and pushes go on from its own commit; a push the lease refused ([`lease_refused`]) drops the
 //! take over as a moved head does.
+//!
+//! Before its Worker starts, the take over's Issue step runs once by its creation option (Task
+//! 18c, `issue_draft::take_over_step`): its issue's number lands in [`TakeOver`]'s `issue`, and
+//! no Item is made.
 
 use super::Item;
 use super::deep_review::runs_code;
@@ -22,7 +26,7 @@ use super::flow::{ModelChoice, taken_over};
 use super::flow_step::BuiltInStep;
 use super::follow::{LOG_LINES, with_data};
 use super::pr_facts::PrFacts;
-use super::review_items::{TakeOver, is_trusted_bot};
+use super::review_items::{IssueStep, TakeOver, is_trusted_bot};
 use super::routing::{Bounds, Tier};
 use super::rules::Work;
 use super::worker::StartKind;
@@ -113,6 +117,7 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
         head: review.head.clone(),
         pushed: false,
         before_push: None,
+        issue_step: IssueStep::NotRun,
         issue: None,
         worker_waits: true,
     });

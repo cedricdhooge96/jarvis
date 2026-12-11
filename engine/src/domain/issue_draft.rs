@@ -34,6 +34,18 @@
 //! (`draftsFor`, engine-only), so a restart drafts again a request whose doc names none. While
 //! its call waits, the request's note says why: a machine that is down ([`machine_waits`]), the
 //! pause or the usage hold ([`held_words`], from `rules::pause::held_out`).
+//!
+//! A taken-over PR's Issue step (the Review desk, Task 18c, [`take_over_step`]) is a second
+//! path beside the request's, keyed by the review item, never making an Item: at the read that
+//! starts its Worker, once per take over (`TakeOver.issueStep`, engine-only), its creation
+//! option decides. No issue: nothing. Create at once: [`Work::CreateTakeOverIssue`] goes out
+//! beside the start. Draft and confirm: the card [`QuestionId::of_take_over_draft`], whose
+//! `request` is `take-over-<item>`, so the HUD's `issueDraft` doc reaches [`take`] as a
+//! request's does; the Worker waits for its answer, which reads the PR again to start it at the
+//! head taken over. The draft is the engine's own text ([`take_over_text`]), no call. Its
+//! outcome ([`take_over_created`]) stores the number in `TakeOver.issue`; a refusal is a line
+//! and asks nothing, as the Worker already runs; a create a restart cut off is never sent
+//! again ([`TAKE_OVER_LOST_CREATE`], from [`lost`]).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -46,10 +58,13 @@ use super::flow::{self, IssueCreation, RaterSettings, StepOptions};
 use super::flow_step::BuiltInStep;
 use super::github::Opened;
 use super::host::HostName;
-use super::ids::{FlowId, InboxId, QuestionId, RepoName, Timestamp};
+use super::ids::{FlowId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::InboxDoc;
+use super::item::Item;
+use super::pr_facts::PrFacts;
 use super::question::Question;
 use super::request::{issue_item, request_item};
+use super::review_items::IssueStep;
 use super::routing::{DATA_SENTENCE, FenceId, fenced};
 use super::rules::{Patch, Work, WorkContext};
 use super::template::{TemplateError, fill};
@@ -393,6 +408,10 @@ pub(crate) fn take(
         return Patch::default();
     };
     let qid = QuestionId::of_draft(request);
+    if let Some(item) = take_over_of(state, request) {
+        let item = item.clone();
+        return take_over_answer(state, (id, doc), (&item, &qid), taken_at, ctx.wake.now);
+    }
     let open = state
         .questions
         .get(&qid)
@@ -702,7 +721,9 @@ pub(crate) fn lost(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     ctx: &WorkContext<'_>,
 ) -> Patch {
-    super::rules::held_out(state, inbox, ctx.wake.now, lost_each(state, inbox, ctx))
+    let take_overs = take_overs_lost(state, ctx.wake.now);
+    let each = lost_each(&with(state, &take_overs), inbox, ctx);
+    super::rules::held_out(state, inbox, ctx.wake.now, joined(take_overs, each))
 }
 
 /// [`lost`] before the pause's router.
@@ -808,6 +829,323 @@ fn joined(mut first: Patch, then: Patch) -> Patch {
     first.work.extend(then.work);
     first.asked.extend(then.asked);
     first
+}
+
+/// The line of a take over's create that a restart cut off: never sent again, as a request's
+/// is not ([`LOST_CREATE`]); its Worker goes on.
+pub(crate) const TAKE_OVER_LOST_CREATE: &str =
+    "the issue create was lost: check GitHub before you create it again";
+
+/// What a taken-over item waits for while its draft card is open.
+pub(crate) const ASKS_THE_ISSUE: &str = "waits for your issue draft before its Worker starts";
+
+/// The line of a draft card the user answered with no issue.
+const NO_ISSUE_TAKEN: &str = "no issue: you went on without one";
+
+/// The line of a take over's create GitHub refused: `no issue created: <why>`.
+fn not_created_line(reason: &str) -> String {
+    format!("no issue created: {reason}")
+}
+
+/// The issue a take over of PR #`number` titled `title` drafts, from the read `facts`: the
+/// engine's own text, no `claude -p` call, as the task is always the same. It names no bot: the
+/// PR's title is the bot's, and the user edits the card.
+#[must_use]
+pub(crate) fn take_over_text(number: u32, title: &str, facts: &PrFacts) -> DraftText {
+    let mut what = format!("Make the checks of PR #{number} pass.");
+    let failing: Vec<&str> = facts
+        .failing_checks
+        .iter()
+        .map(|check| check.name.as_str())
+        .collect();
+    if !failing.is_empty() {
+        what = format!("{what}\n\nFailing checks: {}.", failing.join(", "));
+    }
+    DraftText {
+        title: title.to_owned(),
+        what,
+        done_when: vec![format!("The checks of PR #{number} pass.")],
+    }
+}
+
+/// How the Issue step of taken-over review item `id` makes its issue: its creation option,
+/// or none when its verdict skips it (switched off, or a flow without it).
+fn take_over_creation(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    item: &Item,
+) -> IssueCreation {
+    if flow::step_verdict(state, inbox, (Some(id), item), BuiltInStep::Issue, None)
+        .skipped()
+        .is_some()
+    {
+        return IssueCreation::NoIssue;
+    }
+    match flow::of_item(state, inbox, item)
+        .settings(BuiltInStep::Issue)
+        .map(|settings| &settings.options)
+    {
+        Some(StepOptions::Issue { creation }) => *creation,
+        _ => IssueCreation::NoIssue,
+    }
+}
+
+/// What the take over's Issue step lets its Worker do at a read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TakeOverStep {
+    /// The Worker starts, beside this create (create at once).
+    Starts(Option<Work>),
+    /// The Worker waits for the draft card's answer; the card, when this read asked it.
+    Waits(Option<QuestionId>),
+}
+
+/// The Issue step of taken-over review item `id` in `state`, at the read `facts` that would
+/// start its Worker at `now` (Task 18c): by its creation option, once per take over, never an
+/// Item. No issue: nothing. Create at once: the create goes out with the start, which does not
+/// wait for it. Draft and confirm: the card [`QuestionId::of_take_over_draft`] is asked and
+/// the Worker waits for its answer ([`take`]); a read while it is open starts nothing.
+pub(crate) fn take_over_step(
+    state: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    facts: &PrFacts,
+    now: &Timestamp,
+) -> TakeOverStep {
+    let card = QuestionId::of_take_over_draft(id);
+    let Some(item) = state.items.get(id) else {
+        return TakeOverStep::Starts(None);
+    };
+    let Some(step) = issue_step_of(item) else {
+        return TakeOverStep::Starts(None);
+    };
+    match step {
+        IssueStep::Asked if state.questions.contains_key(&card) => {
+            return TakeOverStep::Waits(None);
+        }
+        IssueStep::NotRun => {}
+        IssueStep::Asked | IssueStep::Creating | IssueStep::Ran => {
+            return TakeOverStep::Starts(None);
+        }
+    }
+    let creation = take_over_creation(state, inbox, id, item);
+    let Some(number) = item.pr_key(id).map(|key| key.number) else {
+        return TakeOverStep::Starts(None);
+    };
+    let Ok(repo) = RepoName::new(&item.repo) else {
+        return TakeOverStep::Starts(None);
+    };
+    let text = take_over_text(number, &item.title, facts);
+    let Some(item) = state.items.get_mut(id) else {
+        return TakeOverStep::Starts(None);
+    };
+    match creation {
+        IssueCreation::NoIssue => {
+            set_issue_step(item, IssueStep::Ran);
+            TakeOverStep::Starts(None)
+        }
+        IssueCreation::CreateAtOnce => {
+            set_issue_step(item, IssueStep::Creating);
+            TakeOverStep::Starts(Some(Work::CreateTakeOverIssue {
+                item: id.clone(),
+                body: issue_body(&text.what, &text.done_when),
+                repo,
+                title: text.title,
+            }))
+        }
+        IssueCreation::DraftAndConfirm => {
+            set_issue_step(item, IssueStep::Asked);
+            item.next = Some(ASKS_THE_ISSUE.to_owned());
+            let question = Question::Draft {
+                item: Some(id.clone()),
+                request: InboxId::of_take_over(id),
+                repo: repo.to_string(),
+                title: text.title,
+                body: text.what,
+                done_when: text.done_when,
+                asked_at: now.clone(),
+            };
+            state.questions.insert(card.clone(), question);
+            TakeOverStep::Waits(Some(card))
+        }
+    }
+}
+
+/// Where taken-over `item`'s Issue step stands; none when it is not taken over.
+fn issue_step_of(item: &Item) -> Option<IssueStep> {
+    Some(
+        item.requested_review
+            .as_ref()?
+            .taken_over
+            .as_ref()?
+            .issue_step,
+    )
+}
+
+fn set_issue_step(item: &mut Item, step: IssueStep) {
+    if let Some(taken) = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
+    {
+        taken.issue_step = step;
+    }
+}
+
+/// The taken-over review item whose open draft card `request` names, when it does.
+fn take_over_of<'a>(state: &'a HudState, request: &InboxId) -> Option<&'a ItemId> {
+    match state.questions.get(&QuestionId::of_draft(request))? {
+        Question::Draft {
+            item: Some(item), ..
+        } => Some(item),
+        _ => None,
+    }
+}
+
+/// Whether the `issueDraft` doc `doc` answers a taken-over review item's open draft card: it
+/// is decided where that item is, not on the loose group's view.
+#[must_use]
+pub(crate) fn answers_a_take_over(state: &HudState, doc: &InboxDoc) -> Option<QuestionId> {
+    let InboxDoc::IssueDraft { request, .. } = doc else {
+        return None;
+    };
+    take_over_of(state, request).map(|_| QuestionId::of_draft(request))
+}
+
+/// The user's answer `doc` (`id`, taken at `taken_at`) on taken-over review item `item`'s draft
+/// card (`card`): the card closes, Create sends [`Work::CreateTakeOverIssue`], and either way
+/// the PR is read again, whose read starts the Worker at the head taken over, checked again
+/// (`take_over::at_read`). A Create with no title asks the card again, as on a request's.
+fn take_over_answer(
+    state: &HudState,
+    (id, doc): (&InboxId, &InboxDoc),
+    (item_id, card): (&ItemId, &QuestionId),
+    taken_at: &Timestamp,
+    now: &Timestamp,
+) -> Patch {
+    let taken = |note: Option<&str>| {
+        let mut doc = doc.clone();
+        doc.take(taken_at, note.map(str::to_owned));
+        BTreeMap::from([(id.clone(), doc)])
+    };
+    let (Some(edits), InboxDoc::IssueDraft { create, .. }) = (edits_of(doc), doc) else {
+        return Patch::default();
+    };
+    let mut next = state.clone();
+    let Some(Question::Draft { repo, .. }) = next.questions.get(card) else {
+        return Patch::default();
+    };
+    let Ok(repo) = RepoName::new(repo) else {
+        return Patch::default();
+    };
+    if *create && edits.title.is_empty() {
+        if let Some(Question::Draft {
+            title,
+            body,
+            done_when,
+            asked_at,
+            ..
+        }) = next.questions.get_mut(card)
+        {
+            title.clone_from(&edits.title);
+            body.clone_from(&edits.what);
+            done_when.clone_from(&edits.done_when);
+            *asked_at = later_than(taken_at, now);
+        }
+        return Patch {
+            state: Some(next),
+            inbox: taken(Some(NO_TITLE)),
+            asked: vec![card.clone()],
+            ..Patch::default()
+        };
+    }
+    next.questions.remove(card);
+    let Some(item) = next.items.get_mut(item_id) else {
+        return Patch::default();
+    };
+    let mut work = Vec::new();
+    if *create {
+        set_issue_step(item, IssueStep::Creating);
+        work.push(Work::CreateTakeOverIssue {
+            item: item_id.clone(),
+            repo,
+            body: issue_body(&edits.what, &edits.done_when),
+            title: edits.title,
+        });
+    } else {
+        set_issue_step(item, IssueStep::Ran);
+        item.add_line(now, NO_ISSUE_TAKEN.to_owned());
+    }
+    work.extend(super::take_over::again(item_id, item).unwrap_or_default());
+    Patch {
+        state: Some(next),
+        inbox: taken(None),
+        work,
+        ..Patch::default()
+    }
+}
+
+/// What the create of taken-over review item `item`'s issue `title` in `repo` committed
+/// (`WorkOutcome::TakeOverIssueCreated`): the number in `TakeOver.issue` with the line "created
+/// the issue <repo>#<n>"; under the write guard "would create the issue" and no number; a
+/// refusal its line. Its Worker went on beside it, so nothing is asked again, and no Item is
+/// made in any case. None when the item is no longer taken over.
+#[must_use]
+pub(crate) fn take_over_created(
+    state: &HudState,
+    (item_id, repo, title): (&ItemId, &RepoName, &str),
+    outcome: &Result<Opened, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let mut next = state.clone();
+    let item = next.items.get_mut(item_id)?;
+    let taken = item.requested_review.as_mut()?.taken_over.as_mut()?;
+    taken.issue_step = IssueStep::Ran;
+    let line = match outcome {
+        Ok(Opened::Sent { number, .. }) => {
+            taken.issue = Some(*number);
+            created_line(repo, *number)
+        }
+        Ok(Opened::Guarded) => would_create(title),
+        Err(reason) => not_created_line(reason),
+    };
+    item.add_line(now, line);
+    Some(Patch {
+        state: Some(next),
+        ..Patch::default()
+    })
+}
+
+/// What a restart commits for the take overs whose create it cut off: each is never sent again
+/// (a real issue may exist), its line says so, and its Worker goes on. A create the pause or the
+/// usage hold still holds has not left: it is not lost.
+fn take_overs_lost(state: &HudState, now: &Timestamp) -> Patch {
+    let mut next = state.clone();
+    for (id, item) in &mut next.items {
+        if issue_step_of(item) != Some(IssueStep::Creating) || create_held(state, id) {
+            continue;
+        }
+        set_issue_step(item, IssueStep::Ran);
+        item.add_line(now, TAKE_OVER_LOST_CREATE.to_owned());
+    }
+    Patch {
+        state: (next != *state).then_some(next),
+        ..Patch::default()
+    }
+}
+
+/// Whether the pause or the usage hold holds the create of review item `id`'s issue.
+fn create_held(state: &HudState, id: &ItemId) -> bool {
+    let paused = state
+        .workspace
+        .paused
+        .as_ref()
+        .map(|paused| paused.held.as_slice())
+        .unwrap_or_default();
+    paused
+        .iter()
+        .chain(&state.workspace.usage_held.held)
+        .any(|work| matches!(work, Work::CreateTakeOverIssue { item, .. } if item == id))
 }
 
 #[cfg(test)]

@@ -118,6 +118,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::HoldCard { .. }
         | Work::DeleteBranch { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }

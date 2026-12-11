@@ -330,7 +330,8 @@ fn scrub_item(item: &mut crate::domain::Item) {
     // sequencing: none is the HUD's, nor a paired device's. The lane's checks reach the HUD as
     // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
     // the send; its machine and its QA's login only route its QA's calls. A take over's wait for its
-    // Worker and whether its head is Jarvis's own push are the rules' own sequencing too.
+    // Worker, whether its head is Jarvis's own push and where its Issue step stands are the rules'
+    // own sequencing too.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
@@ -345,6 +346,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
             taken.worker_waits = false;
             taken.before_push = None;
             taken.pushed = false;
+            taken.issue_step = crate::domain::review_items::IssueStep::NotRun;
         }
         if let Some(deep) = review.deep.as_mut() {
             deep.diff_lines = None;
@@ -3817,9 +3819,10 @@ mod tests {
         // Task 17d: `CommandType`'s `deepReviewQa`, `DeepQa`'s `state`, `url` and `tests`,
         // and `DeepQaState`; fix round 1: `DeepQaState`'s doc.
         // Task 17e: `DeepQa.port`, the Worker port of a QA with no fixed QA port.
+        // Task 18c: the `draft` Question's `item` and `request` docs, a taken-over PR's draft.
         (
             50,
-            "b47fa2a0cc3c6b53c7eabb9564c874cd760d38806e5958411dfd6c44bcb66107",
+            "0a6b1eda02c4f504b57a2602d742748dd0dae7e9752d397bc3c3c43938a523a7",
         ),
     ];
 

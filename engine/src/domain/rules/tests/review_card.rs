@@ -273,6 +273,7 @@ fn writes_on_github(work: &Work) -> bool {
             | Work::Reply { .. }
             | Work::DeleteBranch { .. }
             | Work::CreateIssue { .. }
+            | Work::CreateTakeOverIssue { .. }
     )
 }
 

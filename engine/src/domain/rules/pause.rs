@@ -40,6 +40,7 @@ use super::super::item::{Class, Item, has_live_worker};
 use super::super::plan_review::REVISE_LEAD;
 use super::super::planner::PLAN_SHORTEN;
 use super::super::question::{QaRun, Question};
+use super::super::review_items::IssueStep;
 use super::super::review_write::SendPhase;
 use super::super::worker_tools::TOOLS_LEAD;
 use super::super::workspace::Paused;
@@ -113,6 +114,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::HoldCard { .. }
         | Work::DeleteBranch { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
         | Work::Trust { .. }
         | Work::CleanUp { .. }
         | Work::FetchBase { .. }
@@ -685,6 +687,17 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
     if matches!(work, Work::Push { .. } | Work::RunChecks { .. })
         && super::super::review_items::is_review_item(item)
         && !super::super::flow::taken_over(item)
+    {
+        return false;
+    }
+    // A take over's issue goes only while that take over still waits for it (Task 18c): a
+    // dropped one is a plain review item again, which makes no issue.
+    if matches!(work, Work::CreateTakeOverIssue { .. })
+        && !item
+            .requested_review
+            .as_ref()
+            .and_then(|review| review.taken_over.as_ref())
+            .is_some_and(|taken| taken.issue_step == IssueStep::Creating)
     {
         return false;
     }

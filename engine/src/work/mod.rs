@@ -256,6 +256,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
         // The Review desk's reads and its ref's delete: the executor's.
         | Work::ReadChanges { .. }
         | Work::QuickRead { .. }

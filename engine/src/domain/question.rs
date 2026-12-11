@@ -687,12 +687,15 @@ pub enum Question {
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },
-    /// The issue Jarvis drafted from a request's words (board 4.2): Create and continue, or
-    /// Continue without an issue (an `issueDraft` doc).
+    /// The issue Jarvis drafted from a request's words (board 4.2), or for a taken-over PR
+    /// (the Review desk, Task 18c): Create and continue, or Continue without an issue (an
+    /// `issueDraft` doc, which names its `request`).
     Draft {
-        /// Always `null`: a draft is of a request, not of an Item.
+        /// The taken-over review item it is of; `null` for a request's draft, which has no
+        /// Item yet.
         item: Option<ItemId>,
-        /// The `request` doc it drafts from.
+        /// The `request` doc it drafts from; for a taken-over review item `take-over-<item>`,
+        /// which no doc has, named so the `issueDraft` doc that answers it finds it.
         request: InboxId,
         /// The repository the issue would be in.
         repo: String,

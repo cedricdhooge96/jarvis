@@ -352,11 +352,13 @@ note: string | null,
  */
 askedAt: Timestamp, } | { "kind": "draft", 
 /**
- * Always `null`: a draft is of a request, not of an Item.
+ * The taken-over review item it is of; `null` for a request's draft, which has no
+ * Item yet.
  */
 item: ItemId | null, 
 /**
- * The `request` doc it drafts from.
+ * The `request` doc it drafts from; for a taken-over review item `take-over-<item>`,
+ * which no doc has, named so the `issueDraft` doc that answers it finds it.
  */
 request: InboxId, 
 /**

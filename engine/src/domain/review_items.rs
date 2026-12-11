@@ -423,6 +423,37 @@ pub struct TakeOver {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub before_push: Option<String>,
+    /// Engine-only: where the take over's Issue step stands (Task 18c). It runs once per take
+    /// over: a retry or an escalation reads the PR again, and must not create a second issue or
+    /// ask the draft card again.
+    #[serde(default, skip_serializing_if = "IssueStep::not_run")]
+    #[ts(skip)]
+    pub issue_step: IssueStep,
+}
+
+/// Where a take over's Issue step stands (Task 18c, `issue_draft::take_over_step`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IssueStep {
+    /// Not run yet: the first read that starts the Worker runs it.
+    #[default]
+    NotRun,
+    /// The draft card is open, and the Worker waits for its answer.
+    Asked,
+    /// The create went out with no outcome yet: a restart never sends it again.
+    Creating,
+    /// It ran: an issue, none, or a line that says why none.
+    Ran,
+}
+
+impl IssueStep {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes the field by reference"
+    )]
+    fn not_run(step: &Self) -> bool {
+        *step == Self::NotRun
+    }
 }
 
 #[expect(

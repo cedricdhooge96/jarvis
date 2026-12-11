@@ -1577,3 +1577,393 @@ fn a_held_push_of_a_dropped_take_over_is_not_sent_at_resume() {
 
     assert!(pushes(&resumed.work).is_empty(), "{:?}", resumed.work);
 }
+
+// Task 18c: the Issue step of a taken-over PR, by its creation option. Its draft is the
+// engine's own text, its card is keyed by the item, and no branch makes an Item.
+
+/// The id of the take over's issue draft card.
+fn draft_card() -> QuestionId {
+    QuestionId::of_take_over_draft(&item_id(REVIEW))
+}
+
+/// [`bot_desk`] with the Review request flow's Issue step set to `creation`, taken over: the
+/// press's state and the inbox.
+fn taken_with(creation: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, mut inbox) = bot_desk();
+    review_flow(
+        &mut inbox,
+        &json!({"issue": {"options": {"kind": "issue", "creation": creation}}}),
+    );
+    let (state, inbox) = carded_from((state, inbox));
+    let (pressed, inbox) = take_over(&state, &inbox);
+    (pressed.state.unwrap(), inbox)
+}
+
+/// [`taken_with`] and the press's read at [`HEAD`] applied: the read's patch and the inbox.
+fn read_with(creation: &str) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = taken_with(creation);
+    (read_pr(&state, &inbox, read_at(HEAD)), inbox)
+}
+
+fn creates(work: &[Work]) -> Vec<(&str, &str, &str)> {
+    work.iter()
+        .filter_map(|work| match work {
+            Work::CreateTakeOverIssue {
+                item, title, body, ..
+            } => Some((item.as_str(), title.as_str(), body.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The user's answer on the take over's draft card: Create (`create`) or not, its title as
+/// drafted. The answer's patch and the inbox with it.
+fn answered(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    create: bool,
+) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+    let Question::Draft {
+        request,
+        title,
+        body,
+        done_when,
+        ..
+    } = &state.questions[&draft_card()]
+    else {
+        panic!("not a draft card");
+    };
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "issueDraft", "request": request.as_str(), "title": title, "body": body,
+        "doneWhen": done_when, "create": create, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    let doc_id = id("1793534400400-issueDraft-t");
+    let patch = taken_patch(state, inbox, &doc_id, &doc);
+    let mut after = inbox.clone();
+    after.insert(doc_id, doc);
+    after.extend(patch.inbox.clone());
+    (patch, after)
+}
+
+fn created_with(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    outcome: Result<crate::domain::github::Opened, String>,
+) -> Patch {
+    let outcome = WorkOutcome::TakeOverIssueCreated {
+        item: item_id(REVIEW),
+        repo: RepoName::new("acme/api").unwrap(),
+        title: "Bump serde".to_owned(),
+        outcome,
+    };
+    apply_at(state, inbox, &result(START, outcome)).unwrap()
+}
+
+fn issue_of(state: &HudState) -> Option<u32> {
+    item_of(state)
+        .requested_review
+        .as_ref()
+        .unwrap()
+        .taken_over
+        .as_ref()
+        .unwrap()
+        .issue
+}
+
+#[test]
+fn no_issue_creation_starts_with_no_card() {
+    let (read, _) = read_with("noIssue");
+
+    assert_eq!(branch_starts(&read.work).len(), 1, "{:?}", read.work);
+    assert!(creates(&read.work).is_empty(), "{:?}", read.work);
+    assert!(read.asked.is_empty(), "{:?}", read.asked);
+    assert!(!read.state.unwrap().questions.contains_key(&draft_card()));
+}
+
+#[test]
+fn draft_and_confirm_asks_the_draft_card_first() {
+    let (read, inbox) = read_with("draftAndConfirm");
+
+    assert!(branch_starts(&read.work).is_empty(), "{:?}", read.work);
+    assert_eq!(read.asked, [draft_card()]);
+    let state = read.state.unwrap();
+    let Question::Draft {
+        item,
+        title,
+        body,
+        done_when,
+        repo,
+        ..
+    } = &state.questions[&draft_card()]
+    else {
+        panic!("not a draft card");
+    };
+    assert_eq!(item.as_ref(), Some(&item_id(REVIEW)));
+    assert_eq!(repo, "acme/api");
+    assert_eq!(title, &item_of(&state).title);
+    assert!(
+        body.starts_with("Make the checks of PR #482 pass.") && body.contains("test (ubuntu)"),
+        "{body}"
+    );
+    assert_eq!(done_when, &["The checks of PR #482 pass."]);
+    assert!(
+        !format!("{title}{body}")
+            .to_lowercase()
+            .contains("dependabot"),
+        "no bot named"
+    );
+
+    let again = read_pr(&state, &inbox, read_at(HEAD));
+    assert!(
+        branch_starts(&again.work).is_empty(),
+        "the Worker waits for the answer"
+    );
+
+    let (answer, inbox) = answered(&state, &inbox, true);
+    assert_eq!(creates(&answer.work).len(), 1, "{:?}", answer.work);
+    assert!(reads_the_pr(&answer.work), "{:?}", answer.work);
+    let after = answer.state.unwrap();
+    assert!(!after.questions.contains_key(&draft_card()));
+
+    let start = read_pr(&after, &inbox, read_at(HEAD));
+    assert!(
+        matches!(branch_starts(&start.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == HEAD),
+        "{:?}",
+        start.work
+    );
+    assert!(creates(&start.work).is_empty(), "{:?}", start.work);
+}
+
+#[test]
+fn not_creating_the_issue_starts_the_worker_with_none() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let (answer, inbox) = answered(&read.state.unwrap(), &inbox, false);
+
+    assert!(creates(&answer.work).is_empty(), "{:?}", answer.work);
+    let after = answer.state.unwrap();
+    assert!(!after.questions.contains_key(&draft_card()));
+    let start = read_pr(&after, &inbox, read_at(HEAD));
+    assert_eq!(branch_starts(&start.work).len(), 1, "{:?}", start.work);
+    assert_eq!(issue_of(&start.state.unwrap()), None);
+}
+
+#[test]
+fn create_at_once_makes_the_issue_with_no_card() {
+    let (read, _) = read_with("createAtOnce");
+
+    assert_eq!(branch_starts(&read.work).len(), 1, "{:?}", read.work);
+    assert!(read.asked.is_empty(), "{:?}", read.asked);
+    let state = read.state.unwrap();
+    assert!(!state.questions.contains_key(&draft_card()));
+    let title = item_of(&state).title.clone();
+    assert!(
+        matches!(creates(&read.work).as_slice(), [(REVIEW, made, body)]
+            if *made == title && body.contains("## Done when\n- The checks of PR #482 pass.")),
+        "{:?}",
+        read.work
+    );
+}
+
+#[test]
+fn the_issue_step_runs_once_per_take_over() {
+    let (read, inbox) = read_with("createAtOnce");
+    let mut state = read.state.unwrap();
+    // A retry or an escalation makes the Worker wait for a read again (`take_over::again`).
+    review_mut(&mut state)
+        .taken_over
+        .as_mut()
+        .unwrap()
+        .worker_waits = true;
+
+    let again = read_pr(&state, &inbox, read_at(HEAD));
+
+    assert!(creates(&again.work).is_empty(), "{:?}", again.work);
+    assert_eq!(branch_starts(&again.work).len(), 1, "{:?}", again.work);
+}
+
+#[test]
+fn the_drafted_issue_makes_no_new_item() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let (answer, inbox) = answered(&read.state.unwrap(), &inbox, true);
+    let after = answer.state.unwrap();
+    let items = after.items.keys().cloned().collect::<Vec<_>>();
+
+    let created = created_with(
+        &after,
+        &inbox,
+        Ok(crate::domain::github::Opened::Sent {
+            id: "I_1".to_owned(),
+            number: 91,
+        }),
+    );
+
+    let state = created.state.unwrap();
+    assert_eq!(state.items.keys().cloned().collect::<Vec<_>>(), items);
+    assert_eq!(items, [item_id(REVIEW)]);
+}
+
+#[test]
+fn the_issue_number_lands_in_taken_over_issue() {
+    let (read, inbox) = read_with("createAtOnce");
+
+    let created = created_with(
+        &read.state.unwrap(),
+        &inbox,
+        Ok(crate::domain::github::Opened::Sent {
+            id: "I_1".to_owned(),
+            number: 91,
+        }),
+    );
+
+    let state = created.state.unwrap();
+    assert_eq!(issue_of(&state), Some(91));
+    assert!(
+        item_of(&state)
+            .history
+            .values()
+            .any(|line| line == "created the issue acme/api#91"),
+        "{:?}",
+        item_of(&state).history
+    );
+    assert_eq!(state.items.len(), 1);
+}
+
+#[test]
+fn a_create_the_write_guard_held_stores_no_number() {
+    let (read, inbox) = read_with("createAtOnce");
+
+    let created = created_with(
+        &read.state.unwrap(),
+        &inbox,
+        Ok(crate::domain::github::Opened::Guarded),
+    );
+
+    let state = created.state.unwrap();
+    assert_eq!(issue_of(&state), None);
+    assert!(
+        item_of(&state)
+            .history
+            .values()
+            .any(|line| line == "would create the issue \"Bump serde\""),
+        "{:?}",
+        item_of(&state).history
+    );
+}
+
+#[test]
+fn a_refused_create_writes_why_and_the_worker_goes_on() {
+    let (read, inbox) = read_with("createAtOnce");
+
+    let created = created_with(
+        &read.state.unwrap(),
+        &inbox,
+        Err("issues are off in acme/api".to_owned()),
+    );
+
+    let state = created.state.unwrap();
+    assert_eq!(issue_of(&state), None);
+    assert!(
+        item_of(&state)
+            .history
+            .values()
+            .any(|line| line == "no issue created: issues are off in acme/api"),
+        "{:?}",
+        item_of(&state).history
+    );
+    assert!(created.asked.is_empty(), "{:?}", created.asked);
+}
+
+#[test]
+fn a_lost_take_over_create_is_never_sent_again() {
+    let (read, inbox) = read_with("createAtOnce");
+    let state = read.state.unwrap();
+
+    let lost = in_context(&now(), &[], |ctx| {
+        crate::domain::issue_draft::lost(&state, &inbox, ctx)
+    });
+
+    assert!(creates(&lost.work).is_empty(), "{:?}", lost.work);
+    let after = lost.state.unwrap();
+    assert!(
+        item_of(&after)
+            .history
+            .values()
+            .any(|line| line == crate::domain::issue_draft::TAKE_OVER_LOST_CREATE),
+        "{:?}",
+        item_of(&after).history
+    );
+    let twice = in_context(&now(), &[], |ctx| {
+        crate::domain::issue_draft::lost(&after, &inbox, ctx)
+    });
+    assert_eq!(twice, Patch::default(), "the line is written once");
+}
+
+#[test]
+fn a_dropped_take_over_ends_its_draft_card() {
+    let (read, inbox) = read_with("draftAndConfirm");
+
+    let moved = read_pr(&read.state.unwrap(), &inbox, read_at(NEWER));
+
+    let state = moved.state.unwrap();
+    assert!(
+        item_of(&state)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_none()
+    );
+    assert!(!state.questions.contains_key(&draft_card()));
+}
+
+#[test]
+fn the_draft_cards_answer_is_decided_where_the_review_item_is() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let state = read.state.unwrap();
+    let (answer, _) = answered(&state, &inbox, true);
+
+    assert!(
+        answer
+            .inbox
+            .values()
+            .all(|doc| serde_json::to_value(doc).unwrap()["note"].is_null()),
+        "the answer is taken, not noted: {:?}",
+        answer.inbox
+    );
+}
+
+#[test]
+fn a_held_create_of_a_dropped_take_over_is_not_sent_at_resume() {
+    let (state, inbox) = taken_with("createAtOnce");
+    let (pause_id, pause) = command("pause", None);
+    let paused = taken_patch(&state, &inbox, &pause_id, &pause)
+        .state
+        .unwrap();
+    let read = read_pr(&paused, &inbox, read_at(HEAD));
+    assert!(
+        creates(&read.work).is_empty(),
+        "the pause holds it: {:?}",
+        read.work
+    );
+    let held = read.state.unwrap();
+    let lost = in_context(&now(), &[], |ctx| {
+        crate::domain::issue_draft::lost(&held, &inbox, ctx)
+    });
+    assert_eq!(lost, Patch::default(), "a held create has not left");
+    let moved = read_pr(&held, &inbox, read_at(NEWER));
+    let dropped = moved.state.unwrap();
+    assert!(
+        item_of(&dropped)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_none()
+    );
+
+    let (resume_id, resume) = command("resume", None);
+    let resumed = taken_patch(&dropped, &inbox, &resume_id, &resume);
+
+    assert!(creates(&resumed.work).is_empty(), "{:?}", resumed.work);
+}

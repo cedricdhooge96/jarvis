@@ -499,6 +499,7 @@ fn kind(work: &Work) -> &'static str {
         Work::HoldCard { .. } => "holdCard",
         Work::DraftIssue { .. } => "draftIssue",
         Work::CreateIssue { .. } => "createIssue",
+        Work::CreateTakeOverIssue { .. } => "createTakeOverIssue",
         Work::RunOwnCommand { .. } => "runOwnCommand",
         Work::AskFreshAgent { .. } => "askFreshAgent",
         Work::RunOwnReview { .. } => "runOwnReview",

@@ -1162,6 +1162,7 @@ fn a_taken_over_items_merge_clean_up_drops_its_pr_ref() {
         head: HEAD.to_owned(),
         pushed: false,
         before_push: None,
+        issue_step: crate::domain::review_items::IssueStep::NotRun,
         issue: None,
         worker_waits: false,
     });

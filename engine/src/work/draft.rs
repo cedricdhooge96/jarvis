@@ -1,6 +1,8 @@
 //! The issue draft's I/O (D12, board 4.2): the draft call ([`Work::DraftIssue`]) and the
-//! issue's create ([`Work::CreateIssue`]). The rules are `domain::issue_draft`'s; this module
-//! makes the calls and sends one [`WorkOutcome::Drafted`] or [`WorkOutcome::IssueCreated`].
+//! issue's create ([`Work::CreateIssue`], and a taken-over review item's,
+//! [`Work::CreateTakeOverIssue`], Task 18c). The rules are `domain::issue_draft`'s; this module
+//! makes the calls and sends one [`WorkOutcome::Drafted`], [`WorkOutcome::IssueCreated`] or
+//! [`WorkOutcome::TakeOverIssueCreated`].
 //!
 //! The draft call runs on the host of the repository's clone (waited for while it is down, and
 //! said: the host is awaited and the request's note names it, P4 Task 6), in
@@ -14,6 +16,7 @@
 //!
 //! [`Work::DraftIssue`]: crate::domain::Work::DraftIssue
 //! [`Work::CreateIssue`]: crate::domain::Work::CreateIssue
+//! [`Work::CreateTakeOverIssue`]: crate::domain::Work::CreateTakeOverIssue
 
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
 use super::setup::ready;
@@ -23,7 +26,7 @@ use crate::domain::hold::NewIssue;
 use crate::domain::issue_draft::{DRAFT_TIMEOUT, DraftText, draft_call, draft_of, draft_prompt};
 use crate::domain::repo_setup::MachineTie;
 use crate::domain::routing::{self, UsageReading};
-use crate::domain::{AgentResult, HostName, InboxId, RepoName, WorkOutcome, rating_object};
+use crate::domain::{AgentResult, HostName, InboxId, ItemId, RepoName, WorkOutcome, rating_object};
 use crate::domain::{CallKind, Opened};
 use crate::github::{CreateRefusal, GithubClient, ReadError, create_issue_once, repo_check};
 use crate::host::HostTokens;
@@ -48,13 +51,25 @@ pub(super) struct DraftOrder {
     pub(super) tie: MachineTie,
 }
 
+/// Whose issue a create opens: its outcome goes back to that one's rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CreateFor {
+    /// A request's draft.
+    Request {
+        /// The `request` doc.
+        request: InboxId,
+        /// The `issueDraft` doc that asked it.
+        draft: InboxId,
+    },
+    /// A taken-over review item's Issue step.
+    TakeOver(ItemId),
+}
+
 /// One create, as the rules asked it.
 #[derive(Debug, Clone)]
 pub(super) struct CreateOrder {
-    /// The `request` doc.
-    pub(super) request: InboxId,
-    /// The `issueDraft` doc that asked it.
-    pub(super) draft: InboxId,
+    /// Whose issue it is.
+    pub(super) target: CreateFor,
     /// The issue to open.
     pub(super) issue: NewIssue,
 }
@@ -182,32 +197,42 @@ async fn open_once(github: &GithubClient, issue: &NewIssue) -> Result<Opened, St
     }
 }
 
-/// Creates the issue of `order` (see the module's doc): one [`WorkOutcome::IssueCreated`].
+/// Creates the issue of `order` (see the module's doc): one [`WorkOutcome::IssueCreated`], or
+/// [`WorkOutcome::TakeOverIssueCreated`] for a take over's.
 pub(super) async fn create(github: GithubClient, order: CreateOrder) -> WorkOutcome {
     let outcome = open_once(&github, &order.issue).await;
     if let Err(reason) = &outcome {
-        tracing::info!(request = %order.request, reason, "the draft's issue was not created");
+        tracing::info!(target = ?order.target, reason, "the draft's issue was not created");
     }
-    WorkOutcome::IssueCreated {
-        request: order.request,
-        draft: order.draft,
-        repo: order.issue.repo,
-        title: order.issue.title,
-        body: order.issue.body,
-        outcome,
-    }
+    outcome_of(order, outcome)
 }
 
 /// What a create that stopped before it answered (a panic) came to: GitHub may have opened the
-/// issue, so the draft is asked again with [`LOST_CREATE`](crate::domain::issue_draft::LOST_CREATE)'s
-/// words (fix round 1, M2).
+/// issue, so it is never sent again, and [`LOST_CREATE`](crate::domain::issue_draft::LOST_CREATE)'s
+/// words say to look on GitHub first (fix round 1, M2).
 pub(super) fn lost_create(order: CreateOrder) -> WorkOutcome {
-    WorkOutcome::IssueCreated {
-        request: order.request,
-        draft: order.draft,
-        repo: order.issue.repo,
-        title: order.issue.title,
-        body: order.issue.body,
-        outcome: Err(crate::domain::issue_draft::LOST_CREATE.to_owned()),
+    outcome_of(
+        order,
+        Err(crate::domain::issue_draft::LOST_CREATE.to_owned()),
+    )
+}
+
+fn outcome_of(order: CreateOrder, outcome: Result<Opened, String>) -> WorkOutcome {
+    let NewIssue { repo, title, body } = order.issue;
+    match order.target {
+        CreateFor::Request { request, draft } => WorkOutcome::IssueCreated {
+            request,
+            draft,
+            repo,
+            title,
+            body,
+            outcome,
+        },
+        CreateFor::TakeOver(item) => WorkOutcome::TakeOverIssueCreated {
+            item,
+            repo,
+            title,
+            outcome,
+        },
     }
 }

@@ -111,7 +111,10 @@ const CLEARED: &[(&str, &[&str])] = &[
     ),
     ("deep", &["diffLines", "machine"]),
     ("deepQa", &["login"]),
-    ("takenOver", &["workerWaits", "pushed", "beforePush"]),
+    (
+        "takenOver",
+        &["workerWaits", "pushed", "beforePush", "issueStep"],
+    ),
 ];
 
 /// The engine-only keys the snapshot keeps (Rulings P5-R51, P5-R52), by the same objects.
@@ -276,7 +279,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         "deep": {"head": "abc", "state": "ready", "worktree": "gh-101-deep",
             "diffLines": {"src/a.rs": [[1, 9]]}, "machine": "Laptop",
             "qa": {"verdicts": [], "state": "running", "login": "admin@acme.test"}},
-        "takenOver": {"at": at, "head": "abc", "workerWaits": true, "pushed": true, "beforePush": "abd"}}))?);
+        "takenOver": {"at": at, "head": "abc", "workerWaits": true, "pushed": true, "beforePush": "abd",
+            "issueStep": "creating"}}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

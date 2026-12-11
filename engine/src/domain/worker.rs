@@ -3498,6 +3498,7 @@ mod tests {
                 head: head.clone(),
                 pushed: false,
                 before_push: None,
+                issue_step: crate::domain::review_items::IssueStep::NotRun,
                 issue: None,
                 worker_waits: false,
             });
@@ -3563,6 +3564,7 @@ mod tests {
                 worker_waits: false,
                 pushed: false,
                 before_push: None,
+                issue_step: crate::domain::review_items::IssueStep::NotRun,
             });
         let setup = setup();
         let place = FillPlace {

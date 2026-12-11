@@ -85,6 +85,7 @@ use super::super::hold::HoldOutcome;
 use super::super::ids::RepoName;
 use super::super::ids::{BatchId, InboxId, ItemId, QuestionId, Timestamp};
 use super::super::inbox::{CommandType, InboxDoc};
+use super::super::issue_draft;
 use super::super::item::{Class, has_live_worker};
 use super::super::probe::BoardChange;
 use super::super::repo_asks::{is_reviewer, is_trust};
@@ -134,6 +135,12 @@ fn target(state: &HudState, doc: &InboxDoc) -> Target {
     match doc {
         InboxDoc::NewBatch { .. } | InboxDoc::AddWork { .. } | InboxDoc::BatchSettings { .. } => {
             Target::Whole
+        }
+        // A taken-over review item's draft card is its batch's (Task 18c): the item is there.
+        InboxDoc::IssueDraft { .. }
+            if let Some(card) = issue_draft::answers_a_take_over(state, doc) =>
+        {
+            focus_of_question(state, &card).map_or(Target::Shared, Target::Focus)
         }
         // A request and its issue draft are the loose group's (D12): the Item is loose.
         InboxDoc::Request { .. } | InboxDoc::IssueDraft { .. } => Target::Focus(Focus::Loose),
@@ -646,6 +653,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::FreshAgentAnswered { item, .. }
         | WorkOutcome::OwnReviewed { item, .. }
         | WorkOutcome::Pushed { item, .. }
+        | WorkOutcome::TakeOverIssueCreated { item, .. }
         | WorkOutcome::PrOpened { item, .. }
         | WorkOutcome::PrEdited { item, .. }
         | WorkOutcome::CiStarted { item, .. }
