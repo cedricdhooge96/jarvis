@@ -1290,6 +1290,7 @@ fn with_deep(state: &mut HudState, item: &str, ready: bool) {
         qa: None,
         worktree: "gh-482-deep".to_owned(),
         diff_lines: None,
+        machine: None,
     });
 }
 

@@ -8470,13 +8470,15 @@ fn a_deep_review_qa_runs_end_to_end_with_no_qa_card() {
         DEEP_REVIEW,
         &json!({"tests": {"QA2": {"verdict": "failed", "evidence": "The list was empty."}}}),
     );
-    // A deep review whose draft is ready at the head Start opened.
+    // A deep review whose draft is ready at the head Start opened, on the one machine.
+    let machine = listed["hosts"][0]["name"].clone();
     engine.send(
         &json!({"type": "dev.apply", "req": "deep", "patch": {"items": {DEEP_REVIEW: {
         "requestedReview": {"headInFork": false,
             "started": {"head": head, "request": 0, "card": "b1-1",
                 "at": "2026-11-01T12:00:00.000Z", "automatic": false, "answered": false},
             "deep": {"head": head, "state": "ready", "worktree": "gh-482-deep",
+                "machine": machine,
                 "draft": {"summary": "No findings.", "threads": [], "proposed": "approve"}}}}}}}),
     );
     engine.until(|frame| item(frame, DEEP_REVIEW)["requestedReview"]["deep"]["state"] == "ready");

@@ -163,6 +163,7 @@ fn run_of(findings: Vec<Finding>) -> DeepRun {
         findings,
         checks: DeepChecks::Passed,
         lines: Some(every_finding_in_the_diff()),
+        machine: None,
     }
 }
 
@@ -899,6 +900,7 @@ fn a_fork_heads_summary_says_no_checks_ran() {
             findings: Vec::new(),
             checks: DeepChecks::HeadInFork,
             lines: None,
+            machine: None,
         }),
     );
 
@@ -1304,7 +1306,11 @@ fn a_thread_on_a_context_line_moves_into_the_summary() {
 mod qa {
     use super::*;
 
-    use crate::domain::deep_review::qa::{FORK, NO_FIXED_PORT};
+    use crate::domain::deep_review::QA_RUNS;
+    use crate::domain::deep_review::qa::{
+        ENDED_FIRST, FORK, HEAD_MOVED, NO_DEV_SERVER, NO_DRAFT, NO_FIXED_PORT, NO_MACHINE,
+        NO_PORT_WORD, NO_TEST_RAN, RUNS_ALREADY,
+    };
     use crate::domain::qa::{QaOutcome, QaPlan};
     use crate::domain::qa_port::{QaFor, QaKind, qa_servers_wanted};
     use crate::domain::qa_run::RanTest;
@@ -1344,7 +1350,13 @@ mod qa {
             qa: None,
             worktree: format!("gh-{}-deep", &id[8..]),
             diff_lines: None,
+            machine: Some(box_machine()),
         });
+    }
+
+    /// The machine the deep review ran on: not the item's first machine with a clone.
+    fn box_machine() -> crate::domain::HostName {
+        crate::domain::HostName::new("box").unwrap()
     }
 
     /// #482 with its draft ready at [`HEAD`], its repository set up with `rows`.
@@ -1709,7 +1721,11 @@ mod qa {
         assert_eq!(runs(&resume(&held, &inbox).work), 1);
         let mut moved = held.clone();
         review_mut(&mut moved).head = NEWER.to_owned();
-        assert_eq!(runs(&resume(&moved, &inbox).work), 0, "no longer wanted");
+        let dropped = resume(&moved, &inbox);
+        assert_eq!(runs(&dropped.work), 0, "no longer wanted");
+        let qa = qa_of(dropped.state.as_ref().unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed, "it holds the port no more");
+        assert_eq!(qa.error.as_deref(), Some(HEAD_MOVED));
 
         let reading = with_reading(served, Some(97), None, NOW);
         let held = outcome(&reading, &inbox, authored(REVIEW));
@@ -1731,5 +1747,180 @@ mod qa {
         assert!(dropped.iter().all(|work| !matches!(work, Work::Qa { .. })));
         assert_eq!(ended.workspace.paused.as_ref().unwrap().held, []);
         assert_eq!(qa_of(&ended, REVIEW).state, DeepQaState::Failed);
+    }
+
+    /// The note `patch` takes the press `kind` with.
+    fn note<'a>(patch: &'a Patch, kind: &str) -> Option<&'a str> {
+        let (doc_id, _) = command(kind, Some(REVIEW));
+        note_of_any(&patch.inbox[&doc_id])
+    }
+
+    /// Deep review again while its QA waits or runs is refused: a new run would reset the
+    /// worktree under the QA server and drop the QA.
+    #[test]
+    fn deep_review_again_waits_for_its_qa() {
+        let (state, inbox) = ready(rows(true));
+        let serving = press(&state, &inbox, REVIEW).state.unwrap();
+        let mut pushed = serving.clone();
+        review_mut(&mut pushed).head = NEWER.to_owned();
+
+        for state in [&serving, &pushed] {
+            let patch = ask(state, &inbox);
+
+            assert_eq!(note(&patch, "deepReview"), Some(QA_RUNS));
+            assert_eq!(deep_reviews(&patch.work), []);
+        }
+        let mut done = serving.clone();
+        review_mut(&mut done)
+            .deep
+            .as_mut()
+            .unwrap()
+            .qa
+            .as_mut()
+            .unwrap()
+            .state = DeepQaState::Done;
+        review_mut(&mut done).head = NEWER.to_owned();
+        assert_eq!(
+            deep_reviews(&ask(&done, &inbox).work).len(),
+            1,
+            "a QA that ended"
+        );
+    }
+
+    /// The QA's server, author and run go to the machine the deep review ran on, where its
+    /// worktree is, whatever machine the item's other work would take.
+    #[test]
+    fn the_qa_runs_on_the_deep_reviews_machine() {
+        let (state, inbox) = ready(rows(true));
+
+        let (patches, _) = through_the_run(&state, &inbox);
+
+        let serve = patches[0].work.iter().find_map(|work| match work {
+            Work::ServeQa { host, .. } => Some(host.clone()),
+            _ => None,
+        });
+        assert_eq!(serve, Some(Some(box_machine())));
+    }
+
+    /// A deep review's outcome records the machine it ran on.
+    #[test]
+    fn a_deep_review_records_its_machine() {
+        let (state, inbox) = asked(&[claude()]);
+        let mut run = run_of(Vec::new());
+        run.machine = Some(box_machine());
+
+        let patch = landed(&state, &inbox, HEAD, Ok(run));
+
+        let deep = review_of(patch.state.as_ref().unwrap())
+            .deep
+            .clone()
+            .unwrap();
+        assert_eq!(deep.machine, Some(box_machine()));
+    }
+
+    /// With no machine recorded (a store of before Task 17d) no QA runs: on another machine
+    /// there is no worktree.
+    #[test]
+    fn run_qa_with_no_machine_recorded_fails_with_why() {
+        let (mut state, inbox) = ready(rows(true));
+        review_mut(&mut state).deep.as_mut().unwrap().machine = None;
+
+        let patch = press(&state, &inbox, REVIEW);
+
+        assert_eq!(serves(&patch.work), []);
+        let qa = qa_of(&patch.state.unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert_eq!(qa.error.as_deref(), Some(NO_MACHINE));
+    }
+
+    /// A run that could do none of its tests (a dead server, say) fails: no verdict is no
+    /// pass.
+    #[test]
+    fn a_run_where_no_test_could_run_fails() {
+        let (state, inbox) = ready(rows(true));
+        let (patches, _) = through_the_run(&state, &inbox);
+        let running = patches[2].state.clone().unwrap();
+        let blocked = |test: &str| RanTest {
+            id: test.to_owned(),
+            verdict: QaRunVerdict::Blocked,
+            evidence: "The address did not answer.".to_owned(),
+            shot: None,
+        };
+
+        let patch = outcome(
+            &running,
+            &inbox,
+            WorkOutcome::DeepQaRan {
+                item: item_id(REVIEW),
+                head: HEAD.to_owned(),
+                at: now(),
+                outcome: Ok(vec![blocked("QA1"), blocked("QA2"), blocked("QA3")]),
+            },
+        );
+
+        let qa = qa_of(patch.state.as_ref().unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert_eq!(qa.error.as_deref(), Some(NO_TEST_RAN));
+        assert_eq!(deep_stops(&patch.work), 1);
+    }
+
+    /// Each press that does nothing says why.
+    #[test]
+    fn a_press_that_does_nothing_says_why() {
+        let (state, inbox) = ready(rows(true));
+        let mut no_draft = state.clone();
+        review_mut(&mut no_draft).deep.as_mut().unwrap().state = DeepState::Running;
+        let serving = press(&state, &inbox, REVIEW).state.unwrap();
+        let mut ended = state.clone();
+        ended.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Done;
+
+        assert_eq!(
+            note(&press(&no_draft, &inbox, REVIEW), "deepReviewQa"),
+            Some(NO_DRAFT)
+        );
+        assert_eq!(
+            note(&press(&serving, &inbox, REVIEW), "deepReviewQa"),
+            Some(RUNS_ALREADY)
+        );
+        assert_eq!(
+            note(&press(&ended, &inbox, REVIEW), "deepReviewQa"),
+            Some(crate::domain::deep_review::NOT_ON_THE_DESK)
+        );
+    }
+
+    /// A Setup whose QA server the engine cannot run fails the QA with why.
+    #[test]
+    fn a_setup_with_no_server_to_run_fails_with_why() {
+        let mut no_port_word = rows(true);
+        no_port_word["devServer"]["command"] = json!("npm run dev");
+        let none = json!({"qaPort": 3000});
+
+        for (rows, why) in [(none, NO_DEV_SERVER), (no_port_word, NO_PORT_WORD)] {
+            let (state, inbox) = ready(rows);
+
+            let patch = press(&state, &inbox, REVIEW);
+
+            assert_eq!(serves(&patch.work), []);
+            assert_eq!(
+                qa_of(&patch.state.unwrap(), REVIEW).error.as_deref(),
+                Some(why)
+            );
+        }
+    }
+
+    /// The PR ends while its QA server starts: the late address fails the QA and stops the
+    /// server.
+    #[test]
+    fn an_end_while_serving_fails_the_qa() {
+        let (state, inbox) = ready(rows(true));
+        let mut ended = press(&state, &inbox, REVIEW).state.unwrap();
+        ended.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Done;
+
+        let late = outcome(&ended, &inbox, served(REVIEW));
+
+        let qa = qa_of(late.state.as_ref().unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert_eq!(qa.error.as_deref(), Some(ENDED_FIRST));
+        assert_eq!(deep_stops(&late.work), 1);
     }
 }

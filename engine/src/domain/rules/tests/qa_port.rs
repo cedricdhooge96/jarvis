@@ -82,7 +82,6 @@ fn serves(patch: &Patch) -> Vec<(String, u16, String, Vec<String>)> {
         .iter()
         .filter_map(|work| match work {
             Work::ServeQa {
-                target: crate::domain::qa_port::QaFor::Item,
                 item,
                 port,
                 sha,
@@ -313,5 +312,168 @@ fn a_fixed_port_on_the_dev_servers_port_says_why_it_is_not_used() {
             "QA port :4100 is the dev server's own port: the QA serves on the Worker's port"
         ),
         1
+    );
+}
+
+// Review desk Task 17d: a deep review's QA waits for the same fixed port, in one line with the
+// Items' QA.
+
+/// acme/demo's review item #482, its deep review's draft ready at its head on the machine
+/// `box`.
+const REVIEW: &str = "acme-demo-482";
+
+fn with_review(mut state: HudState) -> HudState {
+    use crate::domain::review_items::{DeepReview, DeepState, ReviewDraft, ReviewStart};
+    let mut item: crate::domain::Item = serde_json::from_str(include_str!(
+        "../../../../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    item.repo = "acme/demo".to_owned();
+    item.batch = state.items[&item_id(ITEM)].batch.clone();
+    let review = item.requested_review.as_mut().unwrap();
+    let head = review.head.clone();
+    review.started = Some(ReviewStart {
+        head: head.clone(),
+        request: 0,
+        card: QuestionId::new("b1-1").unwrap(),
+        at: now(),
+        automatic: false,
+        answered: false,
+    });
+    review.deep = Some(DeepReview {
+        head,
+        state: DeepState::Ready,
+        draft: Some(ReviewDraft {
+            summary: "No findings.".to_owned(),
+            threads: Vec::new(),
+            proposed: crate::domain::review_write::ReviewEvent::Approve,
+        }),
+        qa: None,
+        worktree: "gh-482-deep".to_owned(),
+        diff_lines: None,
+        machine: Some(HostName::new("box").unwrap()),
+    });
+    state.items.insert(item_id(REVIEW), item);
+    state
+}
+
+fn press_deep_qa(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+    let (doc_id, doc) = command("deepReviewQa", Some(REVIEW));
+    taken_patch(state, inbox, &doc_id, &doc)
+}
+
+/// What `qa_port::turns` gives the QA of `kind` of `id` in `state`.
+fn turn_of(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, kind): (&str, QaKind),
+) -> Option<Turn> {
+    crate::domain::qa_port::turns((state, None), inbox)
+        .into_iter()
+        .find(|(of, at, ..)| of.as_str() == id && *at == kind)
+        .map(|(.., turn)| turn)
+}
+
+use crate::domain::qa_port::{QaKind, Turn};
+
+/// An Item's own QA holds the port: the deep review's QA waits, its turn naming the holder,
+/// and nothing is served.
+#[test]
+fn a_deep_qa_waits_while_an_items_qa_holds_the_port() {
+    let (state, inbox) = both_running(true);
+    let state = with_review(other_in_qa(state));
+
+    let patch = press_deep_qa(&state, &inbox);
+
+    assert_eq!(serves(&patch), []);
+    let next = patch.state.unwrap();
+    assert_eq!(
+        turn_of(&next, &inbox, (REVIEW, QaKind::Deep)),
+        Some(Turn::Wait(
+            "waits for the QA port :3000 (#16 is in QA)".to_owned()
+        ))
+    );
+}
+
+/// A deep review's QA holds the port: an Item whose checks pass waits, its `next` naming the
+/// review item.
+#[test]
+fn an_items_qa_waits_while_a_deep_qa_holds_the_port() {
+    let (state, inbox) = both_running(true);
+    let holding = press_deep_qa(&with_review(state), &inbox);
+    assert_eq!(serves(&holding).len(), 1, "the port was free");
+
+    let patch = through_the_checks(&holding.state.unwrap(), &inbox);
+
+    assert_eq!(serves(&patch), []);
+    assert_eq!(
+        patch.state.unwrap().items[&item_id(ITEM)].next.as_deref(),
+        Some("waits for the QA port :3000 (#482 is in QA)")
+    );
+}
+
+/// `state` (acme-demo-15 waits behind acme-demo-16 since NOW) with the deep review's QA
+/// waiting too, its place in the line taken at `since`.
+fn both_kinds_wait(since: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = waiting();
+    let mut state = with_review(state);
+    let item = state.items.get_mut(&item_id(REVIEW)).unwrap();
+    let deep = item
+        .requested_review
+        .as_mut()
+        .unwrap()
+        .deep
+        .as_mut()
+        .unwrap();
+    let head = deep.head.clone();
+    deep.qa = Some(crate::domain::review_items::DeepQa {
+        verdicts: Vec::new(),
+        error: None,
+        state: crate::domain::review_items::DeepQaState::Waiting,
+        url: None,
+        tests: Vec::new(),
+        login: None,
+    });
+    item.add_line(
+        &at(since),
+        crate::domain::deep_review::qa::wait_line(3000, &head),
+    );
+    (state, inbox)
+}
+
+/// When the holder stops, the QA that waited longest gets the port, whatever its kind.
+#[test]
+fn the_oldest_waiter_of_either_kind_gets_the_port() {
+    let (doc_id, stop) = command("stopAgent", Some(OTHER));
+
+    let (earlier, inbox) = both_kinds_wait("2026-11-01T11:00:00.000Z");
+    let patch = taken_patch(&earlier, &inbox, &doc_id, &stop);
+    let served: Vec<String> = serves(&patch).into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(served, [REVIEW.to_owned()]);
+    let next = patch.state.unwrap();
+    assert!(
+        next.items[&item_id(ITEM)]
+            .next
+            .as_deref()
+            .is_some_and(|next| next.starts_with("waits for the QA port :3000")),
+        "{:?}",
+        next.items[&item_id(ITEM)].next
+    );
+    assert_eq!(
+        turn_of(&next, &inbox, (ITEM, QaKind::Item)),
+        Some(Turn::Wait(
+            "waits for the QA port :3000 (#482 is in QA)".to_owned()
+        ))
+    );
+
+    let (later, inbox) = both_kinds_wait("2026-11-01T12:30:00.000Z");
+    let patch = taken_patch(&later, &inbox, &doc_id, &stop);
+    let served: Vec<String> = serves(&patch).into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(served, [ITEM.to_owned()]);
+    assert_eq!(
+        turn_of(&patch.state.unwrap(), &inbox, (REVIEW, QaKind::Deep)),
+        Some(Turn::Wait(
+            "waits for the QA port :3000 (#15 is in QA)".to_owned()
+        ))
     );
 }

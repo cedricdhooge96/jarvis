@@ -195,6 +195,7 @@ async fn run<P: DeepPlaces>(
         findings,
         checks,
         lines,
+        machine: Some(on.host.clone()),
     }))
 }
 

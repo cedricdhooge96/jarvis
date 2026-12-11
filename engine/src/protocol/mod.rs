@@ -329,7 +329,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     // the card's listing tie the item to its cards, and the connect step is the rules' own
     // sequencing: none is the HUD's, nor a paired device's. The lane's checks reach the HUD as
     // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
-    // the send.
+    // the send; its machine and its QA's login only route its QA's calls.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
@@ -342,6 +342,10 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.lane_outcome = None;
         if let Some(deep) = review.deep.as_mut() {
             deep.diff_lines = None;
+            deep.machine = None;
+            if let Some(qa) = deep.qa.as_mut() {
+                qa.login = None;
+            }
         }
     }
     if let Some(worker) = item.worker.as_mut() {
@@ -1964,6 +1968,7 @@ mod tests {
                 qa: None,
                 worktree: format!("gh-{n}-deep"),
                 diff_lines: None,
+                machine: None,
             });
             if moved {
                 review.head = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d".to_owned();
@@ -3804,10 +3809,10 @@ mod tests {
         // `batchSettings`' `approveLane`, and the lane view's docs; fix round 1: `LaneView.sending`.
         // Task 17a: `CommandType`'s `deepReview`, and `ReviewItemView.draftStale`'s doc.
         // Task 17d: `CommandType`'s `deepReviewQa`, `DeepQa`'s `state`, `url` and `tests`,
-        // and `DeepQaState`.
+        // and `DeepQaState`; fix round 1: `DeepQaState`'s doc.
         (
             50,
-            "c9523ec902192cabfbd997d5f8c6dd0a1b5cc8ad662d07975497caefc73768cf",
+            "a686951094f8ee54cbac27e132f13338dd9437ae0295ba0af3840d8d38df7577",
         ),
     ];
 

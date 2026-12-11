@@ -488,24 +488,23 @@ pub(crate) fn serve_qa_work(
     let name = super::worker::WorkerName::of_item(item)?;
     Some(serve_qa_in(
         id,
-        item,
-        (&name, QaFor::Item),
+        (&name, QaFor::Item, item.machine().cloned()),
         (sha, port, env),
     ))
 }
 
-/// The engine's start of a QA server for `target` of item `id` in the worktree `name`, at `sha`
-/// on `port` with `env`, on the item's machine: one serve for an Item's QA and a deep review's.
+/// The engine's start of a QA server for `target` of item `id` in the worktree `name` on
+/// `machine` (none: the first that holds the clone), at `sha` on `port` with `env`: one serve
+/// for an Item's QA and a deep review's.
 #[must_use]
 pub(crate) fn serve_qa_in(
     id: &ItemId,
-    item: &Item,
-    (name, target): (&super::worker::WorkerName, QaFor),
+    (name, target, machine): (&super::worker::WorkerName, QaFor, Option<super::HostName>),
     (sha, port, env): (&str, u16, &[ServerEnvValue]),
 ) -> super::rules::Work {
     super::rules::Work::ServeQa {
         item: id.clone(),
-        host: item.machine().cloned(),
+        host: machine,
         worktree: std::path::PathBuf::from(super::worker::worktree_folder(name)),
         port,
         sha: sha12(sha).to_owned(),

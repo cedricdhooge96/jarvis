@@ -67,6 +67,14 @@ pub(crate) const NO_PORT_WORD: &str =
 pub(crate) const NO_FIXED_PORT: &str =
     "the Setup has no fixed QA port: a deep review has no Worker port to serve on";
 
+/// Why the QA fails when the machine the deep review ran on is not known: its worktree is
+/// there, and on another machine there is none.
+pub(crate) const NO_MACHINE: &str =
+    "the machine the deep review ran on is not known: run the deep review again";
+
+/// Why a run fails when it could do none of the tests it was asked.
+pub(crate) const NO_TEST_RAN: &str = "no test could run";
+
 /// Why a QA in flight fails at the engine's start: its outcome died with the engine.
 pub(crate) const RESTARTED: &str = "the engine restarted";
 
@@ -99,6 +107,18 @@ fn current(item: &Item) -> Option<(&DeepReview, &DeepQa)> {
 #[must_use]
 pub(crate) fn holds_the_port(item: &Item) -> bool {
     current(item).is_some_and(|(_, qa)| qa.state.holds_the_port())
+}
+
+/// Whether `item`'s deep review's QA is in flight: it waits for the port at the PR's head, or
+/// from its serve to its run's end at any head (an outcome is still to come, and its server may
+/// still run in the worktree). A new deep review would reset that worktree under it.
+#[must_use]
+pub(crate) fn in_flight(item: &Item) -> bool {
+    let waits = current(item).is_some_and(|(_, qa)| qa.state == DeepQaState::Waiting);
+    waits
+        || deep_of(item)
+            .and_then(|deep| deep.qa.as_ref())
+            .is_some_and(|qa| qa.state.holds_the_port())
 }
 
 /// The line that puts a deep review's QA in the queue for the fixed QA port `port` at `head`.
@@ -158,6 +178,7 @@ pub(crate) fn take(
     let head = deep.head.clone();
     let setup = setup_of(state, inbox, item.repo.as_str());
     let failure = match qa_port::qa_server_of(&setup, &[]) {
+        _ if deep.machine.is_none() => Some(NO_MACHINE),
         None => Some(NO_DEV_SERVER),
         Some(at) if !qa_port::names_its_port(&at.server) => Some(NO_PORT_WORD),
         Some(_) => None,
@@ -222,12 +243,11 @@ pub(crate) fn serve(
     now: &Timestamp,
 ) -> Option<Work> {
     let (deep, _) = current(item).filter(|(_, qa)| qa.state == DeepQaState::Waiting)?;
-    let head = deep.head.clone();
+    let (head, machine) = (deep.head.clone(), deep.machine.clone());
     let name = worktree(item)?;
     let work = qa_port::serve_qa_in(
         id,
-        item,
-        (&name, QaFor::Deep { head: head.clone() }),
+        (&name, QaFor::Deep { head: head.clone() }, machine),
         (&head, port, env),
     );
     qa_mut(item)?.state = DeepQaState::Serving;
@@ -429,6 +449,10 @@ pub(crate) fn ran(
                         })
                         .collect();
                     qa.state = DeepQaState::Done;
+                    if qa.verdicts.is_empty() {
+                        qa.state = DeepQaState::Failed;
+                        qa.error = Some(NO_TEST_RAN.to_owned());
+                    }
                 }
                 let count =
                     |verdict: QaRunVerdict| ran.iter().filter(|r| r.verdict == verdict).count();
@@ -475,7 +499,8 @@ pub(crate) fn still_wanted(item: &Item, work: &Work) -> bool {
 }
 
 /// `state` with the deep review's QA of the held `work` failed, when it still waits on it: the
-/// hold dropped it because the item ended. Any other work changes nothing.
+/// hold dropped it because the item ended or the PR's head moved, and a QA left in flight
+/// would hold the QA port for good. Any other work changes nothing.
 pub(crate) fn not_run(state: &mut HudState, work: &Work, now: &Timestamp) {
     let Some(head) = head_of(work) else {
         return;
@@ -488,7 +513,11 @@ pub(crate) fn not_run(state: &mut HudState, work: &Work, now: &Timestamp) {
             deep.head == head && deep.qa.as_ref().is_some_and(|qa| qa.state.holds_the_port())
         })
     }) {
-        fail(item, ENDED_FIRST, now);
+        let moved = item
+            .requested_review
+            .as_ref()
+            .is_some_and(|review| review.head != head);
+        fail(item, if moved { HEAD_MOVED } else { ENDED_FIRST }, now);
     }
 }
 

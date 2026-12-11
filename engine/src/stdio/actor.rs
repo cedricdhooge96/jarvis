@@ -1589,7 +1589,7 @@ fn qa_order(
 }
 
 /// The [`QaOrder`] of review item `item`'s deep review's QA (Task 17d): the author in
-/// `gh-<n>-deep` on the item's machine, a first round with no earlier one, the PR's number and
+/// `gh-<n>-deep` on the machine the deep review ran on, a first round with no earlier one, the PR's number and
 /// title as its facts (a PR has no issue to read), and the Feature flow's step 10, as the deep
 /// review reads its step 9 (the Review request flow has no QA step).
 fn deep_qa_order(
@@ -1600,6 +1600,7 @@ fn deep_qa_order(
 ) -> Option<QaOrder> {
     let (state, inbox) = (store.state(), store.inbox());
     let it = state.items.get(item)?;
+    let machine = deep_machine(it)?;
     let setup = crate::domain::repo_setup::setup_of(state, inbox, it.repo.as_str());
     let server_env = qa_port::port_of_qa(&setup, &url, None)
         .map(|port| qa_port::filled(&setup.server_env.value, port))
@@ -1609,7 +1610,7 @@ fn deep_qa_order(
         // The engine's QA server is the dev server: no production preview is served.
         preview: crate::domain::qa_preview::author_sentence(None),
         item: item.clone(),
-        host: it.machine().cloned(),
+        host: Some(machine),
         batch: it.batch.clone(),
         name: crate::domain::deep_review::worktree(it)?,
         n: it.n.to_string(),
@@ -1713,7 +1714,7 @@ fn qa_run_order(
 
 /// The [`QaRunOrder`] of the automated QA run of review item `item`'s deep review at `head`,
 /// asked at `at` (Task 17d): the QA's address, the author's tests that a run may drive and its
-/// login, in `gh-<n>-deep` on the item's machine. Its Question is the run's key only
+/// login, in `gh-<n>-deep` on the machine the deep review ran on. Its Question is the run's key only
 /// (`QuestionId::of_deep_qa`): no card is asked. None when the deep review's QA no longer runs
 /// at `head`.
 fn deep_qa_run_order(
@@ -1742,8 +1743,15 @@ fn deep_qa_run_order(
         login: qa.login.clone().unwrap_or_default(),
         tests: crate::domain::qa_run::tests_to_run(&qa.tests),
         bounds: bounds_of(store.inbox(), &it.repo),
-        host: it.machine().cloned(),
+        host: deep_machine(it),
     })
+}
+
+/// The machine review item `it`'s deep review ran on, where its worktree is: its QA's author
+/// and run go there, never to the item's first machine with a clone, which may hold no
+/// `gh-<n>-deep`. None when not recorded; `deep_review::qa::take` then started no QA.
+fn deep_machine(it: &crate::domain::Item) -> Option<HostName> {
+    it.requested_review.as_ref()?.deep.as_ref()?.machine.clone()
 }
 
 /// The [`PlanReviewOrder`] of Item `item`'s work plan of round `round` (spec §4, Task 8): its

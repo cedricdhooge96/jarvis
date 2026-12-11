@@ -155,7 +155,7 @@ pub enum CommandType {
     /// Run a deep review of a review item (the Review desk, Task 17a, `deep_review::take`):
     /// the Review card's Deep review, from any device. Its draft waits on the card.
     DeepReview,
-    /// Run QA on a deep review's worktree (the Review desk, Task 17d, `deep_review::take_qa`):
+    /// Run QA on a deep review's worktree (the Review desk, Task 17d, `deep_review::qa::take`):
     /// the QA server, the QA author and the automated QA run at the draft's head, from any
     /// device. The verdicts land in the draft's QA; no QA card is asked.
     DeepReviewQa,

@@ -54,6 +54,10 @@ pub(crate) const NOT_ON_THE_DESK: &str = super::fast_lane::NOT_ON_THE_DESK;
 /// Why a press while one runs is noted: a second run would share its worktree.
 pub(crate) const RUNS_ALREADY: &str = "a deep review of this PR runs already";
 
+/// Why a press while the deep review's QA waits or runs is noted: a new run would reset the
+/// worktree under the QA server and drop the QA.
+pub(crate) const QA_RUNS: &str = "QA runs on this deep review: wait for it to end";
+
 /// Why a press before the repository is cloned and set up is noted.
 pub(crate) const NOT_CONNECTED: &str = "its repository is not set up yet";
 
@@ -103,6 +107,8 @@ pub struct DeepRun {
     pub checks: DeepChecks,
     /// The lines of the PR's diff a thread may name; none when the diff's read failed.
     pub lines: Option<DiffLines>,
+    /// The machine it ran on, where its worktree is.
+    pub machine: Option<super::HostName>,
 }
 
 /// The lines of each file of a PR's diff that a review thread may name: the lines it adds, as
@@ -522,6 +528,9 @@ pub(crate) fn take(
     if runs(item) {
         return Err(RUNS_ALREADY);
     }
+    if qa::in_flight(item) {
+        return Err(QA_RUNS);
+    }
     let runs_code = runs_code(item);
     // The Review request flow has no step 9: the deep review reads the Feature flow's.
     let setup = flow::flow_of(state, inbox, &item.repo, &FlowId::feature()).review();
@@ -544,6 +553,7 @@ pub(crate) fn take(
             qa: None,
             worktree: worker.to_string(),
             diff_lines: None,
+            machine: None,
         });
     }
     item.add_line(now, format!("deep review of {} asked", sha12(&head)));
@@ -603,6 +613,7 @@ pub(crate) fn landed(
                 .push_str(&checks_line(&run.checks, fork.flatten()));
             deep.draft = Some(draft);
             deep.diff_lines.clone_from(&run.lines);
+            deep.machine.clone_from(&run.machine);
             deep.state = DeepState::Ready;
             feed_line(number, run.findings.len())
         }

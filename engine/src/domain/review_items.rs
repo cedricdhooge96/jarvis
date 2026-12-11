@@ -307,6 +307,12 @@ pub struct DeepReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub diff_lines: Option<super::deep_review::DiffLines>,
+    /// Engine-only: the machine the deep review ran on, where its worktree is. Its QA runs
+    /// there and nowhere else (Task 17d); none before its run came back, and in a store of
+    /// before it: then no QA runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub machine: Option<super::HostName>,
 }
 
 /// The review a deep review drafted, which waits for the user's press.
@@ -352,7 +358,7 @@ pub struct DeepQa {
     pub login: Option<String>,
 }
 
-/// Where a deep review's QA stands (Task 17d, `deep_review::take_qa`): it waits for the QA
+/// Where a deep review's QA stands (Task 17d, `deep_review::qa::take`): it waits for the QA
 /// port, its server starts, its author writes the tests, its automated run drives them, then it
 /// is done or failed. From Serving to Running it holds the QA port.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

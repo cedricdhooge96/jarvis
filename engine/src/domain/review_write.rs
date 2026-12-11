@@ -851,6 +851,7 @@ mod tests {
             draft: None,
             qa: None,
             worktree: "gh-482-deep".to_owned(),
+            machine: None,
             diff_lines: Some(diff_lines(
                 "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n\
                  @@ -1,30 +1,30 @@\n",
