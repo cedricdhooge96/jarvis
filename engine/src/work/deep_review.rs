@@ -5,7 +5,10 @@
 //!
 //! 1. The fetch of the PR's head and its base into the clone on the order's machine, under the
 //!    clone's fetch lock, and the check that the fetched head is the order's: a push since the
-//!    press stops the run with [`HEAD_MOVED`] (the quick read's fetch, `quick_read`).
+//!    press stops the run with [`HEAD_MOVED`] (the quick read's fetch, `quick_read`). From that
+//!    fetch, the lines of the PR's diff a draft's thread may name (`quick_read::diff_lines_at`,
+//!    the diff options pinned, `pr_ref::hunks_argv`); a read that fails sends no thread later,
+//!    and fails nothing now.
 //! 2. The worktree `gh-<n>-deep` at that oid, its branch `worktree-gh-<n>-deep`
 //!    (`plan_base::for_review`): for a head in the repository itself made, or, for "Deep review
 //!    again", moved there with what an earlier run left untracked removed; for a head that runs
@@ -36,7 +39,7 @@ use super::plan_base;
 use super::quick_read::{self, FetchLocks, Fetched, StillWanted};
 use super::review::{self, ReviewOrder};
 use crate::domain::checks::ChecksResult;
-use crate::domain::deep_review::{DeepChecks, DeepRun};
+use crate::domain::deep_review::{DeepChecks, DeepRun, DiffLines};
 use crate::domain::flow::StepSettings;
 use crate::domain::repo_setup::{MachineTie, ResolvedSetup};
 use crate::domain::review::{ReviewSubject, ReviewerRun, ReviewerSpec, merge};
@@ -165,9 +168,10 @@ async fn run<P: DeepPlaces>(
     order: &DeepReviewOrder,
     before: &mut Vec<WorkOutcome>,
 ) -> Option<Result<DeepRun, String>> {
-    if let Err(reason) = worktree(&hosts, &on, order).await {
-        return Some(Err(reason));
-    }
+    let lines = match worktree(&hosts, &on, order).await {
+        Ok(lines) => lines,
+        Err(reason) => return Some(Err(reason)),
+    };
     let findings = {
         let _place = on.places.model(on.host).await;
         if !on.wanted.now() {
@@ -187,38 +191,46 @@ async fn run<P: DeepPlaces>(
     } else {
         DeepChecks::HeadInFork
     };
-    Some(Ok(DeepRun { findings, checks }))
+    Some(Ok(DeepRun {
+        findings,
+        checks,
+        lines,
+    }))
 }
 
 /// The fetch of the PR at the order's head, then its worktree there: made afresh with no filter
-/// driver and no symlink for a head that runs no code (`plan_base::for_review`).
+/// driver and no symlink for a head that runs no code (`plan_base::for_review`). With it, the
+/// lines of the PR's diff a draft's thread may name, read from that fetch; none when they did
+/// not read, which sends no thread rather than fail the deep review.
 async fn worktree<P>(
     hosts: &HostTokens,
     on: &On<'_, P>,
     order: &DeepReviewOrder,
-) -> Result<(), String> {
-    fetch(hosts, on.fetches, (on.host, on.until), order).await?;
+) -> Result<Option<DiffLines>, String> {
+    let fetched = fetch(hosts, on.fetches, (on.host, on.until), order).await?;
+    let lines = quick_read::diff_lines_at(&fetched, &order.base, &order.head).await;
     let mut waiting = hosts.clone();
     let ready = checks::ready_until(&mut waiting, &order.repo, Some(on.host), on.until).await?;
     plan_base::for_review(&ready, &order.worker, &order.head, !order.runs_code)
         .await
         .map_err(|reason| format!("the worktree was not made at the head: {reason}"))?;
-    Ok(())
+    Ok(lines)
 }
 
-/// The fetch of the order's PR at its head on `host`, again after each loss of the host.
+/// The fetch of the order's PR at its head on `host`, again after each loss of the host: the
+/// machine it fetched on.
 async fn fetch(
     hosts: &HostTokens,
     fetches: &FetchLocks,
     (host, until): (&HostName, tokio::time::Instant),
     order: &DeepReviewOrder,
-) -> Result<(), String> {
+) -> Result<quick_read::Ready, String> {
     let mut hosts = hosts.clone();
     for _ in 0..HOST_LOSSES {
         let ready = quick_read::ready_on(&mut hosts, &order.repo, host, Some(until)).await?;
         let at = (order.n, order.base.as_str(), order.head.as_str());
         match quick_read::fetch_at_head(&ready, fetches, host, at).await {
-            Fetched::AtHead => return Ok(()),
+            Fetched::AtHead => return Ok(ready),
             Fetched::Moved => return Err(HEAD_MOVED.to_owned()),
             Fetched::Failed(reason) => return Err(reason),
             Fetched::Lost => {

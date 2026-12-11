@@ -328,7 +328,8 @@ fn scrub_item(item: &mut crate::domain::Item) {
     // A pending send (and an unsent one) holds the user's review text, and the Start record and
     // the card's listing tie the item to its cards, and the connect step is the rules' own
     // sequencing: none is the HUD's, nor a paired device's. The lane's checks reach the HUD as
-    // `ItemView.review.lane`, never raw.
+    // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
+    // the send.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
@@ -339,6 +340,9 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.unlisted = false;
         review.checks = None;
         review.lane_outcome = None;
+        if let Some(deep) = review.deep.as_mut() {
+            deep.diff_lines = None;
+        }
     }
     if let Some(worker) = item.worker.as_mut() {
         worker.last_result = None;
@@ -1959,6 +1963,7 @@ mod tests {
                 }),
                 qa: None,
                 worktree: format!("gh-{n}-deep"),
+                diff_lines: None,
             });
             if moved {
                 review.head = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d".to_owned();

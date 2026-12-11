@@ -301,6 +301,12 @@ pub struct DeepReview {
     pub qa: Option<DeepQa>,
     /// The worktree it reviews in.
     pub worktree: String,
+    /// Engine-only: the lines of the PR's diff at `head` a thread of its draft may name, read
+    /// by the run. None in a store of before Task 17c and when the read failed: then no thread
+    /// is sent (`deep_review::fit_threads`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub diff_lines: Option<super::deep_review::DiffLines>,
 }
 
 /// The review a deep review drafted, which waits for the user's press.

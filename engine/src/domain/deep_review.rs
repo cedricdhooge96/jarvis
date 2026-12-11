@@ -9,7 +9,13 @@
 //!   layer runs exactly what the order names. Under the write guard it is a [`WOULD_RUN`] line.
 //! - [`landed`] takes what the run came to: its findings become the draft ([`draft_of`]) with
 //!   its proposal ([`proposed`]) and the checks' line, never a fix round, a Worker or a push;
-//!   the draft waits for the user's press on the Review card.
+//!   the draft waits for the user's press on the Review card, Automatic or not.
+//! - The draft's send (Task 17c) is the Review card's, at the commit the deep review read
+//!   (`review_write::at_read`: a stale draft's Comment or Request changes still goes there, an
+//!   Approve only at the head). The run reads which lines of each file the diff holds
+//!   ([`diff_lines`], kept engine-only on `DeepReview`), and at the send [`fit_threads`] moves
+//!   each thread outside them into the summary: GitHub refuses a whole review over one such
+//!   thread (Task 2, measured). Lines not read admit no thread.
 //! - Its worktree (`gh-<n>-deep`, [`worktree`]) is in the record (`log_purge`) in the commit
 //!   that sends the work, and the item's end cleans it up (`clean_up::others_of`). While the
 //!   deep review runs, the end leaves it out: the worktree may not exist yet, and a clean up
@@ -22,6 +28,8 @@
 //!   lane (`fast_lane`): the user asked for a closer look.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
 
 use super::clean_up::{self, ended};
 use super::flow;
@@ -86,6 +94,106 @@ pub struct DeepRun {
     pub findings: Vec<Finding>,
     /// The checks' result.
     pub checks: DeepChecks,
+    /// The lines of the PR's diff a thread may name; none when the diff's read failed.
+    pub lines: Option<DiffLines>,
+}
+
+/// The lines of each file of a PR's diff that a review thread may name: the new side of each
+/// hunk, its added lines and its context lines, as inclusive ranges by path. GitHub refuses a
+/// whole review when one thread names any other line (Task 2, measured), so only a line in
+/// one of these ranges is sent as a thread ([`fit_threads`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DiffLines(BTreeMap<String, Vec<(u32, u32)>>);
+
+impl DiffLines {
+    /// Whether a thread at `line` of `path` lies in the diff.
+    #[must_use]
+    pub fn holds(&self, path: &str, line: u32) -> bool {
+        self.0.get(path).is_some_and(|ranges| {
+            ranges
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&line))
+        })
+    }
+}
+
+/// The [`DiffLines`] of `diff`, a `git diff` with `a/` and `b/` prefixes. Each hunk's body is
+/// counted off its header, so an added line that reads like a file header (`+++ b/x`) is never
+/// taken for one. A path git quotes (a tab, a quote, a newline in it) is left out, and a cut
+/// header names nothing: either leaves its threads to the summary, never a wrong range.
+#[must_use]
+pub fn diff_lines(diff: &str) -> DiffLines {
+    let mut lines: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut path: Option<String> = None;
+    let (mut old_left, mut new_left) = (0_u32, 0_u32);
+    for line in diff.lines() {
+        if old_left > 0 || new_left > 0 {
+            match line.as_bytes().first() {
+                Some(b'+') => new_left = new_left.saturating_sub(1),
+                Some(b'-') => old_left = old_left.saturating_sub(1),
+                Some(b'\\') => {}
+                _ => {
+                    old_left = old_left.saturating_sub(1);
+                    new_left = new_left.saturating_sub(1);
+                }
+            }
+            continue;
+        }
+        if line.starts_with("diff --git ") {
+            path = None;
+        } else if let Some(new) = line.strip_prefix("+++ ") {
+            path = new.strip_prefix("b/").map(str::to_owned);
+        } else if let Some((old, new)) = hunk_counts(line) {
+            (old_left, new_left) = (old.1, new.1);
+            if let (Some(path), true) = (&path, new.1 > 0) {
+                let to = new.0.saturating_add(new.1 - 1);
+                lines.entry(path.clone()).or_default().push((new.0, to));
+            }
+        }
+    }
+    DiffLines(lines)
+}
+
+/// The old and new `(start, count)` of the hunk header `line` (`@@ -a,b +c,d @@`, a count
+/// left out being 1); none for any other line or a header cut before its closing `@@`.
+fn hunk_counts(line: &str) -> Option<((u32, u32), (u32, u32))> {
+    let (ranges, _) = line.strip_prefix("@@ -")?.split_once(" @@")?;
+    let (old, new) = ranges.split_once(" +")?;
+    let range = |text: &str| -> Option<(u32, u32)> {
+        match text.split_once(',') {
+            Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
+            None => Some((text.parse().ok()?, 1)),
+        }
+    };
+    Some((range(old)?, range(new)?))
+}
+
+/// A review's text `body` and `threads` as GitHub takes them: each thread whose line is not in
+/// `lines` goes into the text as a line `<path>:<line>: <its text>`, after a blank line, and
+/// the others stay threads. With no `lines` read every thread goes into the text: one thread
+/// outside the diff makes GitHub refuse the whole review and post nothing.
+#[must_use]
+pub(crate) fn fit_threads(
+    body: &str,
+    threads: &[ReviewThread],
+    lines: Option<&DiffLines>,
+) -> (String, Vec<ReviewThread>) {
+    let (kept, moved): (Vec<&ReviewThread>, Vec<&ReviewThread>) = threads
+        .iter()
+        .partition(|thread| lines.is_some_and(|lines| lines.holds(&thread.path, thread.line)));
+    let mut body = body.to_owned();
+    if !moved.is_empty() {
+        let moved: Vec<String> = moved
+            .iter()
+            .map(|thread| format!("{}:{}: {}", thread.path, thread.line, thread.body))
+            .collect();
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str(&moved.join("\n"));
+    }
+    (body, kept.into_iter().cloned().collect())
 }
 
 /// The worktree of `item`'s deep review: `gh-<n>-deep`. Its branch is `worktree-gh-<n>-deep`,
@@ -370,6 +478,7 @@ pub(crate) fn take(
             draft: None,
             qa: None,
             worktree: worker.to_string(),
+            diff_lines: None,
         });
     }
     item.add_line(now, format!("deep review of {} asked", sha12(&head)));
@@ -428,6 +537,7 @@ pub(crate) fn landed(
                 .summary
                 .push_str(&checks_line(&run.checks, fork.flatten()));
             deep.draft = Some(draft);
+            deep.diff_lines.clone_from(&run.lines);
             deep.state = DeepState::Ready;
             feed_line(number, run.findings.len())
         }
@@ -523,6 +633,122 @@ mod tests {
             feed_line(Some(482), 1).as_deref(),
             Some("Deep review of PR #482: 1 finding. The draft waits on the Review card.")
         );
+    }
+
+    /// A diff of two files: a hunk with context in `src/lib.rs`, a new file, a deleted file
+    /// and an added line that looks like a file header.
+    const DIFF: &str = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 1111111..2222222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -10,6 +10,7 @@ fn main() {
+ one
+ two
+ three
+++++ b/not/a/file.rs
+ four
+ five
+ six
+@@ -40,3 +41,0 @@ fn end() {
+-gone
+-gone
+-gone
+diff --git a/docs/new.md b/docs/new.md
+new file mode 100644
+--- /dev/null
++++ b/docs/new.md
+@@ -0,0 +1 @@
++hello
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-a
+-b
+";
+
+    fn thread(path: &str, line: u32, body: &str) -> ReviewThread {
+        ReviewThread {
+            path: path.to_owned(),
+            line,
+            side: DiffSide::Right,
+            body: body.to_owned(),
+        }
+    }
+
+    /// Each hunk's new side, its added and its context lines, is a range of its file; a
+    /// deleted file and a hunk that only deletes give none, and an added line is never read as
+    /// a file's header.
+    #[test]
+    fn the_lines_a_thread_may_name_are_each_hunks_new_side() {
+        let lines = diff_lines(DIFF);
+
+        assert!(lines.holds("src/lib.rs", 10));
+        assert!(lines.holds("src/lib.rs", 16));
+        assert!(!lines.holds("src/lib.rs", 17));
+        assert!(!lines.holds("src/lib.rs", 41));
+        assert!(lines.holds("docs/new.md", 1));
+        assert!(!lines.holds("docs/new.md", 2));
+        assert!(!lines.holds("old.txt", 1));
+        assert!(!lines.holds("not/a/file.rs", 1));
+    }
+
+    /// A diff cut in a hunk's header keeps only the hunks read whole: a cut header names no
+    /// range.
+    #[test]
+    fn a_cut_hunk_header_names_no_lines() {
+        let lines = diff_lines("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,9");
+
+        assert!(!lines.holds("a.rs", 1));
+    }
+
+    /// GitHub refuses a whole review when one thread names a line outside the diff (Task 2,
+    /// measured): such a thread goes into the summary with its path and line, and the others
+    /// stay threads.
+    #[test]
+    fn a_thread_outside_the_diff_becomes_a_summary_line() {
+        let lines = diff_lines(DIFF);
+        let threads = [
+            thread("src/lib.rs", 12, "Important: The error is dropped."),
+            thread("src/lib.rs", 50, "Minor: A long line."),
+            thread("README.md", 3, "Minor: A typo."),
+        ];
+
+        let (body, kept) = fit_threads("1 finding.", &threads, Some(&lines));
+
+        assert_eq!(kept, threads[..1]);
+        assert_eq!(
+            body,
+            "1 finding.\n\nsrc/lib.rs:50: Minor: A long line.\nREADME.md:3: Minor: A typo."
+        );
+    }
+
+    /// Lines that were not read (an old store, a read that failed) admit no thread: every one
+    /// goes into the summary.
+    #[test]
+    fn with_no_lines_read_every_thread_goes_into_the_summary() {
+        let threads = [thread("src/lib.rs", 12, "Important: The error is dropped.")];
+
+        let (body, kept) = fit_threads("Look here.", &threads, None);
+
+        assert_eq!(kept, []);
+        assert_eq!(
+            body,
+            "Look here.\n\nsrc/lib.rs:12: Important: The error is dropped."
+        );
+    }
+
+    /// A send with no thread outside the diff keeps its text as it is.
+    #[test]
+    fn threads_inside_the_diff_leave_the_summary_as_it_is() {
+        let threads = [thread("docs/new.md", 1, "Minor: Say hello to whom.")];
+
+        let (body, kept) = fit_threads("1 finding.", &threads, Some(&diff_lines(DIFF)));
+
+        assert_eq!(body, "1 finding.");
+        assert_eq!(kept, threads);
     }
 
     #[test]

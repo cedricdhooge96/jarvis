@@ -43,7 +43,7 @@ use crate::domain::clean_up::hardened;
 use crate::domain::cli_agent::{AgentCall, HostTools, seen_after};
 use crate::domain::flow::{ModelChoice, StepSettings};
 use crate::domain::flow_step::BuiltInStep;
-use crate::domain::pr_ref::{diff_argv, fetch_argv, pr_head_ref};
+use crate::domain::pr_ref::{diff_argv, fetch_argv, hunks_argv, pr_head_ref};
 use crate::domain::publish::{NO_HOOKS, hardened_git, is_https};
 use crate::domain::quick_read::{
     PrInput, QUICK_READ_TIMEOUT, QuickRead, cut_diff, quick_read_call, quick_read_prompt, read_of,
@@ -526,6 +526,34 @@ async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
     };
     let (kept, cut) = cut_diff(&text);
     Step::Done((kept.to_owned(), cut || early.is_some()))
+}
+
+/// The lines of the PR's diff from `base` to `head` that a review thread may name, read in
+/// `ready`'s clone after a fetch of both; none when the read failed. A diff over the output cap
+/// keeps the hunks read whole: a subset of the diff's lines, so a thread past it goes into the
+/// summary rather than fail the review.
+pub(super) async fn diff_lines_at(
+    ready: &Ready,
+    base: &str,
+    head: &str,
+) -> Option<crate::domain::deep_review::DiffLines> {
+    let words = hunks_argv(base, head)?;
+    let hooks = crate::domain::path_on(&ready.tools.home, NO_HOOKS);
+    let mut argv = vec!["git".to_owned()];
+    argv.extend(words);
+    let exec = git_exec(hardened(argv, &hooks), &ready.clone, GIT_TIMEOUT);
+    let (out, early) = collect(&ready.client, exec, DIFF_OUTPUT).await;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let read = match early {
+        // Its last line may be cut: only lines that ended are read.
+        Some(Early::OverCap) => text.rsplit_once('\n').map_or("", |(whole, _)| whole),
+        None if !out.late && out.code == Some(0) => &text,
+        _ => {
+            tracing::info!(head, "the diff's lines did not read: no thread is sent");
+            return None;
+        }
+    };
+    Some(crate::domain::deep_review::diff_lines(read))
 }
 
 /// What a fetch of a PR's head and base came to.

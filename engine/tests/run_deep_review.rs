@@ -662,6 +662,33 @@ async fn a_same_repository_head_runs_the_install_and_the_checks() {
     assert_eq!(site.calls("reviewer.log").len(), 1);
 }
 
+/// Task 17c: the run reads which lines of the PR's diff a draft's thread may name: those the
+/// head adds, and no line of a file the PR leaves as it is.
+#[tokio::test]
+async fn the_run_reads_the_lines_a_thread_may_name() {
+    let site = Site::new();
+    let head = site.push_head("main", &[("src/export.rs", "fn retry() {}\n")]);
+    let hosts = site.hosts().await;
+    let review = ReviewSetup {
+        reviewers: vec![claude()],
+        ..ReviewSetup::default()
+    };
+
+    let run = site
+        .run(
+            &hosts,
+            TestPlaces::on(&site),
+            order(&head, "main", &review, false),
+        )
+        .await
+        .unwrap();
+
+    let lines = run.lines.expect("the diff's lines read");
+    assert!(lines.holds("src/export.rs", 1));
+    assert!(!lines.holds("src/export.rs", 2));
+    assert!(!lines.holds("README.md", 1));
+}
+
 /// "Deep review again": the second press names the same worktree while the first is there; the
 /// run resets it and its branch to the new head, and its checks run there.
 #[tokio::test]

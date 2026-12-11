@@ -109,6 +109,7 @@ const CLEARED: &[(&str, &[&str])] = &[
             "laneOutcome",
         ],
     ),
+    ("deep", &["diffLines"]),
 ];
 
 /// The engine-only keys the snapshot keeps (Rulings P5-R51, P5-R52), by the same objects.
@@ -139,6 +140,7 @@ fn objects<'a>(
         ("item", item),
         ("request", request),
         ("requestedReview", &item["requestedReview"]),
+        ("deep", &item["requestedReview"]["deep"]),
     ]))
 }
 
@@ -266,7 +268,9 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         "unlisted": true,
         "checks": {"head": "abc", "counts": {"pass": 2, "fail": 0, "pending": 0, "skipping": 0,
             "cancel": 0}},
-        "laneOutcome": {"head": "abc", "end": "failed"}}))?);
+        "laneOutcome": {"head": "abc", "end": "failed"},
+        "deep": {"head": "abc", "state": "ready", "worktree": "gh-101-deep",
+            "diffLines": {"src/a.rs": [[1, 9]]}}}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

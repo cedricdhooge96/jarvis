@@ -2,6 +2,8 @@
 //! events, a review's line thread, and the send in flight. Every review send takes one path:
 //! the answer (or Automatic) stores a [`PendingSend`] ([`ask_send`]), a PR read checks the head
 //! ([`at_read`]), and only then the review goes out, once ([`sent`] takes what came of it).
+//! At that send each thread outside the diff lines a deep review read of that commit goes into
+//! the text (`deep_review::fit_threads`): one such thread makes GitHub post nothing.
 //!
 //! `addPullRequestReview` is not safe to repeat, so a send is never tried twice: an answer lost
 //! after the request left, and an engine restart while the send was in flight ([`lost_at_restart`]),
@@ -15,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::deep_review::fit_threads;
 use super::pr_facts::{PrFacts, ReviewState};
 use super::review_items::SentVerdict;
 use super::rules::Work;
@@ -310,14 +313,22 @@ pub(crate) fn at_read(
             if at_head || drafted {
                 send.phase = SendPhase::Sending;
                 send.sending_at = Some(now.clone());
+                // A deep review's lines are of the commit it read: at any other commit they
+                // say nothing, and a thread outside the diff fails the whole review.
+                let lines = review
+                    .deep
+                    .as_ref()
+                    .filter(|deep| deep.head == send.head)
+                    .and_then(|deep| deep.diff_lines.as_ref());
+                let (body, threads) = fit_threads(&send.body, &send.threads, lines);
                 let work = Work::SubmitReview {
                     item: id.clone(),
                     key: key.clone(),
                     pr: PrNodeId::new(facts.id.clone()),
                     commit: send.head.clone(),
                     event: send.event,
-                    body: send.body.clone(),
-                    threads: send.threads.clone(),
+                    body,
+                    threads,
                     draft: send.draft,
                 };
                 let line = review_line(Tense::Sending, send.event, key.number, &send.head);
@@ -554,8 +565,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::domain::deep_review::diff_lines;
     use crate::domain::pr_facts::PrRead;
     use crate::domain::pr_facts::examples::read_of_edited_case;
+    use crate::domain::review_items::{DeepReview, DeepState};
 
     /// The head of the shared case "ready to merge", the facts below.
     const HEAD: &str = "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0";
@@ -817,6 +830,43 @@ mod tests {
         let work = at_read(&id(), &mut item, &facts(None), &now(), false);
 
         assert!(matches!(work, Some(Work::SubmitReview { commit, .. }) if commit == MOVED));
+    }
+
+    /// The diff lines a deep review read are of its own commit: a send at another head (a
+    /// stale Approve's text asked again on a newer card) sends no thread, each goes into its
+    /// text.
+    #[test]
+    fn a_send_at_another_head_than_the_deep_reviews_sends_no_thread() {
+        let mut other = send(ReviewEvent::Comment, SendPhase::Confirmed);
+        other.threads = vec![ReviewThread {
+            path: "src/lib.rs".to_owned(),
+            line: 12,
+            side: DiffSide::Right,
+            body: "Important: The error is dropped.".to_owned(),
+        }];
+        let mut item = with_send(other);
+        item.requested_review.as_mut().unwrap().deep = Some(DeepReview {
+            head: MOVED.to_owned(),
+            state: DeepState::Ready,
+            draft: None,
+            qa: None,
+            worktree: "gh-482-deep".to_owned(),
+            diff_lines: Some(diff_lines(
+                "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n\
+                 @@ -1,30 +1,30 @@\n",
+            )),
+        });
+
+        let work = at_read(&id(), &mut item, &facts(None), &now(), false);
+
+        let Some(Work::SubmitReview { body, threads, .. }) = work else {
+            panic!("a send: {work:?}")
+        };
+        assert_eq!(threads, []);
+        assert_eq!(
+            body,
+            "Looks right.\n\nsrc/lib.rs:12: Important: The error is dropped."
+        );
     }
 
     /// A send the pause holds has not left: a restart does not make it lost.

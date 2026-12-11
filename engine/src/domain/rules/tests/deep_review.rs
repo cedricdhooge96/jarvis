@@ -7,14 +7,14 @@ use super::*;
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::clean_up::Base;
 use crate::domain::deep_review::{
-    DeepChecks, DeepRun, ENDED_FIRST, FORK_LINE, NOT_RUN_ENDED, RESTARTED, UNREAD_FORK_LINE,
-    WOULD_RUN,
+    DeepChecks, DeepRun, DiffLines, ENDED_FIRST, FORK_LINE, NOT_RUN_ENDED, RESTARTED,
+    UNREAD_FORK_LINE, WOULD_RUN, diff_lines,
 };
 use crate::domain::item::Item;
 use crate::domain::pr_facts::PrRead;
 use crate::domain::review::{CommandPreset, Finding, ReviewerSpec, Severity};
 use crate::domain::review_items::{DeepState, RequestedReview, ReviewStart};
-use crate::domain::review_write::ReviewEvent;
+use crate::domain::review_write::{HEAD_MOVED, ReviewEvent, ReviewThread};
 use crate::domain::setup_card::examples::review_by;
 
 const REVIEW: &str = "acme-api-482";
@@ -162,7 +162,26 @@ fn run_of(findings: Vec<Finding>) -> DeepRun {
     DeepRun {
         findings,
         checks: DeepChecks::Passed,
+        lines: Some(every_finding_in_the_diff()),
     }
+}
+
+/// The lines of #482's diff at [`HEAD`] a thread may name: every line [`three_findings`] names.
+fn every_finding_in_the_diff() -> DiffLines {
+    diff_lines(&format!(
+        "{}{}",
+        context_hunk("src/lib.rs", 10, 36),
+        context_hunk("Cargo.toml", 1, 5)
+    ))
+}
+
+/// A diff of `path` with one hunk of `count` context lines from `from`: the lines a thread may
+/// name are `from` to `from + count - 1`.
+fn context_hunk(path: &str, from: u32, count: u32) -> String {
+    format!(
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{from},{count} +{from},{count} @@\n{}",
+        " same\n".repeat(usize::try_from(count).unwrap())
+    )
 }
 
 /// What a read of #482 that finds it in state `read` commits.
@@ -879,6 +898,7 @@ fn a_fork_heads_summary_says_no_checks_ran() {
         Ok(DeepRun {
             findings: Vec::new(),
             checks: DeepChecks::HeadInFork,
+            lines: None,
         }),
     );
 
@@ -975,4 +995,274 @@ fn a_deep_worktree_is_cleaned_up_with_no_judge_on_every_end() {
         deep_clean_up_forces(&taken_patch(&ready, &inbox, &id(SETTINGS), &close).work),
         [true]
     );
+}
+
+// Task 17c: the draft's send, with its line comments.
+
+/// The `reviewAnswer` doc `answer` to the Review card `card` of `state`, with `body` and
+/// `threads`: what the user's press on the card sends.
+fn draft_answer(
+    state: &HudState,
+    card: &QuestionId,
+    answer: &str,
+    (body, threads): (&str, &[ReviewThread]),
+) -> (InboxId, InboxDoc) {
+    let asked = &state.questions[card];
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "reviewAnswer", "question": card.as_str(), "questionAskedAt": asked.asked_at(),
+        "answer": answer, "body": body, "threads": threads, "at": NOW, "doneAt": null,
+        "note": null
+    }))
+    .unwrap();
+    (id("1793534400300-reviewAnswer-n"), doc)
+}
+
+/// The press `answer` on `card` with the draft's own text taken: its patch, and the inbox
+/// with the doc.
+fn pressed(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    card: &QuestionId,
+    answer: &str,
+) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+    let draft = review_of(state).deep.clone().unwrap().draft.unwrap();
+    let (doc_id, doc) = draft_answer(state, card, answer, (&draft.summary, &draft.threads));
+    let patch = taken_patch(state, inbox, &doc_id, &doc);
+    let mut after = inbox.clone();
+    after.insert(doc_id, doc);
+    after.extend(patch.inbox.clone());
+    (patch, after)
+}
+
+/// One review `Work::SubmitReview` sends: its commit, event, text, and each line comment's
+/// path and line.
+type Submitted = (String, ReviewEvent, String, Vec<(String, u32)>);
+
+/// The reviews `work` submits.
+fn submitted(work: &[Work]) -> Vec<Submitted> {
+    work.iter()
+        .filter_map(|work| match work {
+            Work::SubmitReview {
+                commit,
+                event,
+                body,
+                threads,
+                ..
+            } => Some((
+                commit.clone(),
+                *event,
+                body.clone(),
+                threads
+                    .iter()
+                    .map(|thread| (thread.path.clone(), thread.line))
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #482 carded at [`HEAD`], its deep review landed there with `run`.
+fn drafted(run: DeepRun) -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (state, inbox, card) = carded();
+    let running = ask(&state, &inbox).state.unwrap();
+    let ready = landed(&running, &inbox, HEAD, Ok(run)).state.unwrap();
+    (ready, inbox, card)
+}
+
+/// [`drafted`] with [`three_findings`], then a push to [`NEWER`] read: the draft keeps its
+/// card of [`HEAD`] open.
+fn pushed_after_the_draft() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (mut ready, inbox, card) = drafted(run_of(three_findings()));
+    review_mut(&mut ready).head = NEWER.to_owned();
+    let kept = read_pr(&ready, &inbox, read_at(NEWER))
+        .state
+        .unwrap_or(ready);
+    assert!(kept.questions.contains_key(&card), "the draft holds it");
+    (kept, inbox, card)
+}
+
+/// The press on the draft's card sends the draft as it is, at the commit the deep review read,
+/// after a read of the PR: its summary and one line comment per finding.
+#[test]
+fn a_draft_sends_at_the_reviewed_commit() {
+    let (state, inbox, card) = drafted(run_of(three_findings()));
+    let summary = review_of(&state)
+        .deep
+        .clone()
+        .unwrap()
+        .draft
+        .unwrap()
+        .summary;
+
+    let (press, inbox) = pressed(&state, &inbox, &card, "requestChanges");
+
+    assert!(
+        press
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ReadPr { .. }))
+    );
+    let confirmed = press.state.unwrap();
+    assert!(review_of(&confirmed).pending_send.as_ref().unwrap().draft);
+    let read = read_pr(&confirmed, &inbox, read_at(HEAD));
+    assert_eq!(
+        submitted(&read.work),
+        [(
+            HEAD.to_owned(),
+            ReviewEvent::RequestChanges,
+            summary,
+            vec![
+                ("src/lib.rs".to_owned(), 12),
+                ("src/lib.rs".to_owned(), 40),
+                ("Cargo.toml".to_owned(), 3)
+            ]
+        )]
+    );
+}
+
+/// After a push, the stale draft's Comment still goes at the commit the deep review read
+/// (design §5.7), with its line comments there.
+#[test]
+fn a_stale_comment_sends_at_the_reviewed_commit() {
+    let (state, inbox, card) = pushed_after_the_draft();
+
+    let (press, inbox) = pressed(&state, &inbox, &card, "comment");
+    let read = read_pr(&press.state.unwrap(), &inbox, read_at(NEWER));
+
+    let sent = submitted(&read.work);
+    assert_eq!(sent.len(), 1, "{:?}", read.work);
+    assert_eq!(sent[0].0, HEAD);
+    assert_eq!(sent[0].1, ReviewEvent::Comment);
+    assert_eq!(sent[0].3.len(), 3);
+}
+
+/// An approval names only the head the user read: the stale draft's card refuses an Approve,
+/// and an Approve pressed at the head before a push is not sent at the read that finds the push
+/// ("head moved after the read: not approved"). This narrows design §5.7 until the maintainer
+/// rules on a stale APPROVE (Task 2 did not measure it).
+#[test]
+fn a_stale_card_approve_is_refused() {
+    let (state, inbox, card) = pushed_after_the_draft();
+    let (doc_id, doc) = draft_answer(&state, &card, "approve", ("", &[]));
+    assert_eq!(
+        crate::domain::review_card::answer_refusal(&state, &inbox, &doc_id, &doc).as_deref(),
+        Some(crate::domain::review_card::APPROVE_AT_OLD_HEAD)
+    );
+
+    let (ready, inbox, card) = drafted(run_of(Vec::new()));
+    let (press, inbox) = pressed(&ready, &inbox, &card, "approve");
+    let mut confirmed = press.state.unwrap();
+    review_mut(&mut confirmed).head = NEWER.to_owned();
+    let read = read_pr(&confirmed, &inbox, read_at(NEWER));
+
+    assert_eq!(submitted(&read.work), []);
+    let next = read.state.unwrap();
+    assert_eq!(lines_of(&next, REVIEW, HEAD_MOVED), 1);
+    assert_eq!(HEAD_MOVED, "head moved after the read: not approved");
+    assert!(review_of(&next).pending_send.is_none());
+    assert!(review_of(&next).unsent.is_some());
+}
+
+/// A draft waits for the user's press even where the Start said Automatic and the repository's
+/// Send review step is Automatic: neither its landing nor a later read sends it.
+#[test]
+fn the_draft_always_waits_for_a_press_on_automatic() {
+    let (mut state, mut inbox) = opened(&[claude()]);
+    review_mut(&mut state).started.as_mut().unwrap().automatic = true;
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "flows", "repo": "acme/api",
+        "layer": {"flows": {"review-request": {"steps": {"sendReview": {"decides": "automatic"}}}}},
+        "at": "2026-11-01T11:30:00.000Z", "doneAt": "2026-11-01T11:30:00.000Z", "note": null
+    }))
+    .unwrap();
+    inbox.insert(id("1793532600000-flows-acmeapi"), doc);
+    let running = ask(&state, &inbox).state.unwrap();
+
+    let draft = landed(&running, &inbox, HEAD, Ok(run_of(Vec::new())));
+    let ready = draft.state.unwrap();
+    let read = read_pr(&ready, &inbox, read_at(HEAD));
+
+    assert_eq!(submitted(&draft.work), []);
+    assert_eq!(submitted(&read.work), []);
+    let next = read.state.unwrap_or(ready);
+    assert!(review_of(&next).pending_send.is_none());
+    assert_eq!(
+        review_of(&next)
+            .deep
+            .as_ref()
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .proposed,
+        ReviewEvent::Approve
+    );
+}
+
+/// GitHub refuses a whole review when one of its threads names a line outside the diff (Task
+/// 2, measured): at the send, such a thread goes into the summary as "<path>:<line>: <text>",
+/// and the threads inside the diff go as they are.
+#[test]
+fn a_thread_outside_the_diff_moves_into_the_summary() {
+    let mut run = run_of(three_findings());
+    run.lines = Some(diff_lines(&context_hunk("src/lib.rs", 10, 11)));
+    let (state, inbox, card) = drafted(run);
+    let summary = review_of(&state)
+        .deep
+        .clone()
+        .unwrap()
+        .draft
+        .unwrap()
+        .summary;
+
+    let (press, inbox) = pressed(&state, &inbox, &card, "requestChanges");
+    let read = read_pr(&press.state.unwrap(), &inbox, read_at(HEAD));
+
+    assert_eq!(
+        submitted(&read.work),
+        [(
+            HEAD.to_owned(),
+            ReviewEvent::RequestChanges,
+            format!(
+                "{summary}\n\nsrc/lib.rs:40: Minor: A long line.\n\
+                 Cargo.toml:3: Minor: An unsorted entry."
+            ),
+            vec![("src/lib.rs".to_owned(), 12)]
+        )]
+    );
+}
+
+/// A draft whose diff lines were not read (a store of before Task 17c, a read that failed)
+/// sends no thread: each goes into the summary, as one could fail the whole review.
+#[test]
+fn a_draft_with_no_lines_read_sends_every_thread_in_the_summary() {
+    let mut run = run_of(three_findings());
+    run.lines = None;
+    let (state, inbox, card) = drafted(run);
+
+    let (press, inbox) = pressed(&state, &inbox, &card, "requestChanges");
+    let read = read_pr(&press.state.unwrap(), &inbox, read_at(HEAD));
+
+    let sent = submitted(&read.work);
+    assert_eq!(sent.len(), 1, "{:?}", read.work);
+    assert_eq!(sent[0].3, []);
+    assert!(
+        sent[0]
+            .2
+            .ends_with("Cargo.toml:3: Minor: An unsorted entry."),
+        "{}",
+        sent[0].2
+    );
+}
+
+/// A store of before Task 17c holds a deep review with no diff lines: it reads, with none.
+#[test]
+fn a_deep_review_of_an_old_store_reads_with_no_lines() {
+    let deep: crate::domain::review_items::DeepReview = serde_json::from_value(json!({
+        "head": HEAD, "state": "ready", "worktree": "gh-482-deep"
+    }))
+    .unwrap();
+
+    assert_eq!(deep.diff_lines, None);
 }

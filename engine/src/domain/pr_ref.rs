@@ -70,6 +70,32 @@ pub(crate) fn diff_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
     })
 }
 
+/// [`diff_argv`] for the lines a review thread may name (`deep_review::diff_lines`): every
+/// value the host user's git config could change is pinned, so the hunks are never wider than
+/// GitHub's own: three lines of context, hunks merged only where they touch, the default
+/// algorithm, renames found (a rename read as a new file would admit every line), the `a/` and
+/// `b/` prefixes the parse reads, and paths unquoted.
+#[must_use]
+pub(crate) fn hunks_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
+    let mut argv = diff_argv(base, head_oid)?;
+    let range = argv.len() - 2;
+    argv.splice(
+        range..range,
+        [
+            "--unified=3",
+            "--inter-hunk-context=0",
+            "--diff-algorithm=myers",
+            "--find-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ]
+        .map(str::to_owned),
+    );
+    let mut words = vec!["-c".to_owned(), "core.quotepath=false".to_owned()];
+    words.append(&mut argv);
+    Some(words)
+}
+
 /// Whether `name` is a branch name git takes (`git check-ref-format --branch`'s rules): no
 /// empty, `.`-led or `.lock`-ended part, no `..`, `@{`, control character, space or any of
 /// `~^:?*[\`, no `/` or `.` at its end, not `@`, and no leading `-` (it would read as an option).
@@ -91,6 +117,26 @@ fn is_branch_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lines a thread may name are read with every config value that could widen a hunk
+    /// pinned, the range last but the pathspec's `--`.
+    #[test]
+    fn the_hunks_are_read_with_the_diff_options_pinned() {
+        let head = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
+        let argv = hunks_argv("main", head).unwrap();
+
+        assert_eq!(argv[..3], ["-c", "core.quotepath=false", "diff"]);
+        assert!(argv.contains(&"--unified=3".to_owned()));
+        assert!(argv.contains(&"--find-renames".to_owned()));
+        assert_eq!(
+            argv[argv.len() - 2..],
+            [
+                format!("refs/remotes/origin/main...{head}"),
+                "--".to_owned()
+            ]
+        );
+        assert_eq!(hunks_argv("main", "abc"), None);
+    }
 
     #[test]
     fn the_fetch_takes_the_pr_head_and_its_base() {
