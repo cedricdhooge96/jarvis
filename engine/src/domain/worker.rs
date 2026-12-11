@@ -244,7 +244,10 @@ fn starts_a_fix_round(item: &Item) -> bool {
                 worker.pending,
                 Some(PendingWork::Restart {
                     // A take over's start is its Worker's own try, not a round on its PR.
-                    start: StartKind::Branch { head: None, .. },
+                    start: StartKind::Branch {
+                        take_over: false,
+                        ..
+                    },
                     ..
                 })
             )
@@ -1147,6 +1150,13 @@ const FIX_START: &str = "The message in the answers above is this PR's 'fix:' me
 const TAKE_OVER_START: &str = "The message in the answers above is your task on this branch: \
                                commit your change, and end with 'READY: <short commit SHA>'.";
 
+/// What every pinned start (a take over's, and a fix round's new session on its PR, Review desk
+/// Task 18b) says of its commits. A bot that owns the branch keeps rebasing it while a commit
+/// on it asks the bot to skip it, and its rebase would drop the fix; a plain message makes the
+/// bot leave the branch to Jarvis. It names no bot, as the take over's task names none.
+const PLAIN_COMMITS: &str = "Write plain commit messages: never a tag in square brackets that \
+                             asks a tool or a bot to skip or ignore your commit.";
+
 /// `{resume}` of a branch start on a fork's branch (3A-U4): the branch `branch` of the fork
 /// `fork`.
 #[must_use]
@@ -1726,6 +1736,7 @@ fn resume_of(kind: &StartKind, item: &Item, flow: &ResolvedFlow) -> String {
             fork,
             doc,
             head,
+            take_over,
             ..
         } => {
             let resume = match fork {
@@ -1735,13 +1746,21 @@ fn resume_of(kind: &StartKind, item: &Item, flow: &ResolvedFlow) -> String {
             // A fix round's start (the engine's `fix:` text, no doc): its message is the round's,
             // not a later one, so its end is said here (the merge try's first round, P1). A take
             // over's has no doc either, and is no fix round.
-            if head.is_some() {
-                format!("{resume} {TAKE_OVER_START}")
+            let end = if *take_over {
+                Some(TAKE_OVER_START)
             } else if doc.is_none() {
-                format!("{resume} {FIX_START}")
+                Some(FIX_START)
             } else {
-                resume
-            }
+                None
+            };
+            // Only a taken-over PR's starts are pinned (Task 18b): its commits land on a bot's
+            // branch.
+            let commits = head.is_some().then_some(PLAIN_COMMITS);
+            [Some(resume.as_str()), end, commits]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ")
         }
         // A flow whose step 11 says `new` never resumes the issue's linked PR (§10 rule 12,
         // Ruling R21 of P4).
@@ -2050,6 +2069,12 @@ pub enum StartKind {
         /// stops the start before `--bg`. None: any head.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         head: Option<String>,
+        /// The take over's own task (Review desk Task 18a), not a fix round on its PR: its
+        /// Worker ends on `READY:` as a first Worker does, and its start counts as no round.
+        /// A fix round's new session on a taken-over PR is pinned too, so `head` alone cannot
+        /// tell the two apart.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        take_over: bool,
     },
     /// An Agent's start (Ruling 2C-P7): its role's prompt (`research::prompt`,
     /// `design::prompt`, [`agent_prompt`]) on its role's cell ([`tier_of`]), no port. The worker prompt's
@@ -3417,6 +3442,7 @@ mod tests {
         let doc = InboxId::new("1793534400500-message-m").unwrap();
         let kind = StartKind::Branch {
             head: None,
+            take_over: false,
             branch: "fix/audit-7".to_owned(),
             text: "Rebase it on main.".to_owned(),
             doc: Some(doc.clone()),
@@ -3470,6 +3496,7 @@ mod tests {
             Some(crate::domain::review_items::TakeOver {
                 at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
                 head: head.clone(),
+                pushed: false,
                 issue: None,
                 worker_waits: false,
             });
@@ -3480,6 +3507,7 @@ mod tests {
             doc: None,
             fork: None,
             head: Some(head),
+            take_over: true,
         };
         let mut taken = facts(review, Vec::new());
         taken.message = Some(TakenAnswer {
@@ -3515,6 +3543,67 @@ mod tests {
         );
     }
 
+    /// Review desk Task 18b: a commit of Jarvis's on a taken-over PR never asks the bot to skip
+    /// it, so the bot stops rebasing its branch and cannot overwrite the fix. Every pinned
+    /// start (the take over's own, and a fix round's new session on its PR) says to write plain
+    /// commit messages, and no text of Jarvis's holds such a marker.
+    #[test]
+    fn no_commit_message_holds_dependabot_skip() {
+        let mut review: Item = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let head = review.requested_review.as_ref().unwrap().head.clone();
+        review.requested_review.as_mut().unwrap().taken_over =
+            Some(crate::domain::review_items::TakeOver {
+                at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
+                head: head.clone(),
+                issue: None,
+                worker_waits: false,
+                pushed: false,
+            });
+        let setup = setup();
+        let place = FillPlace {
+            clone: Path::new("/src/api"),
+            setup: &setup,
+            flow: &feature(),
+            me: "acme-demo",
+            staged: &BTreeMap::new(),
+            plan: None,
+            fence: &FILL_FENCE,
+            issue: None,
+        };
+        for take_over in [true, false] {
+            let text = if take_over {
+                crate::domain::take_over::WORKER_TASK
+            } else {
+                "fix: the checks of PR #482 fail"
+            };
+            let kind = StartKind::Branch {
+                branch: "dependabot/cargo/serde-1.0.215".to_owned(),
+                text: text.to_owned(),
+                doc: None,
+                fork: None,
+                head: Some(head.clone()),
+                take_over,
+            };
+            let mut taken = facts(review.clone(), Vec::new());
+            taken.message = Some(TakenAnswer {
+                question: super::MESSAGE_LEAD.to_owned(),
+                answer: text.to_owned(),
+                doc: None,
+                attachments: Vec::new(),
+            });
+
+            let prompt = start_prompt(&taken, &place, &kind, cell("c2/medium")).unwrap();
+
+            assert!(prompt.contains(super::PLAIN_COMMITS), "{prompt}");
+            assert!(!prompt.to_lowercase().contains("skip]"), "{prompt}");
+            assert_eq!(prompt.contains(super::FIX_START), !take_over, "{prompt}");
+        }
+        assert!(!super::PLAIN_COMMITS.to_lowercase().contains("dependabot"));
+    }
+
     /// The merge try (P1): a fix round's start (no doc: the engine's `fix:` text, not a user's
     /// message) says that its message is the round's `fix:` message and that its end is
     /// `FIXED:`; a user's message start says nothing of it.
@@ -3534,6 +3623,7 @@ mod tests {
         let prompt_of = |doc: Option<InboxId>| {
             let kind = StartKind::Branch {
                 head: None,
+                take_over: false,
                 branch: "fix/audit-7".to_owned(),
                 text: "fix: PR #12 at 323232323232. Open threads:".to_owned(),
                 doc,
@@ -3617,6 +3707,7 @@ mod tests {
     fn a_branch_start_reads_its_commits_and_gets_its_pr_as_data() {
         let kind = StartKind::Branch {
             head: None,
+            take_over: false,
             branch: "fix/audit-7".to_owned(),
             text: "fix: PR #12".to_owned(),
             doc: None,
@@ -3716,6 +3807,7 @@ mod tests {
             },
             StartKind::Branch {
                 head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
@@ -3723,6 +3815,7 @@ mod tests {
             },
             StartKind::Branch {
                 head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
@@ -3762,6 +3855,7 @@ mod tests {
         let fork = crate::domain::ids::RepoName::new("reviewer-a/demo").unwrap();
         let kind = StartKind::Branch {
             head: None,
+            take_over: false,
             branch: "login-redirect".to_owned(),
             text: "fix: PR #32: the checks lint are red at 323232323232.".to_owned(),
             doc: None,
@@ -3816,6 +3910,7 @@ mod tests {
             kind,
             StartKind::Branch {
                 head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "Rebase it.".to_owned(),
                 doc: Some(InboxId::new("1793534400500-message-m").unwrap()),

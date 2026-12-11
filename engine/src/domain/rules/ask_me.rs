@@ -7,7 +7,8 @@
 //! - [`asked_out`] is the router, the last of `pause::held_out`'s: each piece of work that
 //!   begins a step ([`entry_step`]: 4 the claim, 6 and 7 a first start, 8 and 9 a run of the
 //!   Checks or the Review before the PR, 11 the push of the publish, R1 the Research session's
-//!   start) whose verdict asks first,
+//!   start; on a taken-over PR the Checks and each push also after the PR, Review desk Task
+//!   18b) whose verdict asks first,
 //!   and that the user has not said Run it to, is held on its Item (`Item.stepAsk`, engine-only
 //!   and stored, so a restart keeps it) and the card asked, once: the same piece again (a
 //!   restart's re-send) is held once, and a newer start or resume of the Worker replaces the
@@ -81,10 +82,13 @@ const ASK_LEAD: &str = "-ask-";
 
 /// The step `work` begins for `item` (the router's table, see the module head): none for work
 /// inside a step (a fix round, a relay, a read), for the Checks and the Review on a PR (step
-/// 12's rounds) and for the steps the rules ask themselves (12, 14).
+/// 12's rounds; not on a taken-over PR) and for the steps the rules ask themselves (12, 14).
 #[must_use]
 pub(crate) fn entry_step(work: &Work, item: &Item) -> Option<BuiltInStep> {
-    let before_the_pr = item.pr.is_none();
+    // A taken-over PR's branch is the bot's (Review desk Task 18b): each run of the Checks and
+    // each push onto it is a write the user may want to see first, not a fix inside step 12 on
+    // a PR Jarvis opened.
+    let before_the_pr = item.pr.is_none() || flow::taken_over(item);
     match work {
         Work::Stop {
             then: Some(then), ..

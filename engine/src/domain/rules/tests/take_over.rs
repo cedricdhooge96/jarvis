@@ -743,3 +743,494 @@ fn a_dropped_take_over_leaves_no_worker() {
     assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
     assert!(item.worker.is_none(), "{:?}", item.worker);
 }
+
+/// `gh-482`'s session `session` ended with `last` as its last message: what the commit does.
+fn ended_with(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    session: &str,
+    last: &str,
+) -> Patch {
+    let row = crate::domain::agents::parse_rows(
+        &json!([{"id": format!("fake-{session}"), "sessionId": session, "name": "gh-482",
+            "kind": "background", "status": "idle", "state": "done", "waitingFor": null}])
+        .to_string(),
+    )
+    .unwrap()
+    .rows
+    .into_iter()
+    .next()
+    .unwrap();
+    let event = WorkerEvent::Row {
+        row: Some(row),
+        tail: Some(TranscriptTail {
+            found: true,
+            last_text: Some(last.to_owned()),
+            ended: true,
+            ..TranscriptTail::default()
+        }),
+        needs: None,
+    };
+    apply_at(state, inbox, &worker_result(REVIEW, event)).unwrap()
+}
+
+// Task 18b: a taken-over PR's fix is pushed to the bot's branch only.
+
+/// The commit Jarvis pushes onto the bot's branch: the Worker's `READY: 4f2c1ab`.
+const PUSHED: &str = "4f2c1ab0000000000000000000000000000000ab";
+/// A fix round's commit on top of [`PUSHED`].
+const FIXED_AT: &str = "5b6c7d8000000000000000000000000000000cd";
+
+/// `inbox` with acme/api's Review request flow's steps set as `steps` says (step key to its
+/// settings), in the repository's own layer, where a write others see may be Automatic.
+fn review_flow(inbox: &mut BTreeMap<InboxId, InboxDoc>, steps: &Value) {
+    let flows: InboxDoc = serde_json::from_value(json!({
+        "kind": "flows", "repo": "acme/api",
+        "layer": {"flows": {"review-request": {"steps": steps}}},
+        "restores": null, "imported": false, "at": "2026-11-01T09:00:00.000Z",
+        "doneAt": "2026-11-01T09:00:00.000Z", "note": null
+    }))
+    .unwrap();
+    inbox.insert(id("1793500000000-flows-acme--api"), flows);
+}
+
+/// The taken-over Worker's session `s0` landed, with acme/api's flow set as `steps` says before
+/// the take over, so the item's copy of its flow holds it.
+fn landed_with(steps: &Value) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, mut inbox) = bot_desk();
+    review_flow(&mut inbox, steps);
+    let (state, inbox) = carded_from((state, inbox));
+    let (pressed, inbox) = take_over(&state, &inbox);
+    let patch = read_pr(&pressed.state.unwrap(), &inbox, read_at(HEAD));
+    let running = landed(&patch.state.unwrap(), &inbox, "s0");
+    (running, inbox)
+}
+
+/// The push of `head` onto the bot's branch landed.
+fn push_landed(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, head: &str) -> Patch {
+    let outcome = WorkOutcome::Pushed {
+        item: item_id(REVIEW),
+        outcome: crate::domain::publish::PushOutcome::Pushed {
+            branch: BRANCH.to_owned(),
+            head: head.to_owned(),
+            committed_on: None,
+            template: None,
+        },
+    };
+    apply_at(state, inbox, &result(START, outcome)).unwrap()
+}
+
+fn pushes(work: &[Work]) -> Vec<(&str, Option<&str>, &str)> {
+    work.iter()
+        .filter_map(|work| match work {
+            Work::Push {
+                sha, expect, onto, ..
+            } => Some((sha.as_str(), expect.as_deref(), onto.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Any write on the PR beside the push: its text, a reviewer asked, a reply, a screenshot, a
+/// card move, a claim, a new PR or a close and reopen.
+fn writes_beside_the_push(work: &Work) -> bool {
+    matches!(
+        work,
+        Work::EditPr { .. }
+            | Work::RequestReviews { .. }
+            | Work::Reply { .. }
+            | Work::PushShots { .. }
+            | Work::OpenPr { .. }
+            | Work::MoveReview { .. }
+            | Work::Claim { .. }
+            | Work::StartCi { .. }
+    )
+}
+
+/// Publish on Automatic: the Worker's `READY:` pushed, and that push landed at [`PUSHED`].
+fn first_push_landed() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    first_push_landed_with(&json!({"publish": {"decides": "automatic"}}))
+}
+
+/// [`first_push_landed`] with acme/api's flow set as `steps` says, Publish among them.
+fn first_push_landed_with(steps: &Value) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (running, inbox) = landed_with(steps);
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    assert_eq!(pushes(&ready.work).len(), 1, "{:?}", ready.work);
+    let landed = push_landed(&ready.state.unwrap(), &inbox, PUSHED);
+    (landed.state.unwrap(), inbox)
+}
+
+/// `state` with a fix round open on #482 that the Worker's session `s0` runs: `round`'s text,
+/// lease, replies and answered as given.
+fn in_a_round(state: &mut HudState, round: crate::domain::fix_round::OpenRound) {
+    let item = state.items.get_mut(&item_id(REVIEW)).unwrap();
+    item.pr.as_mut().unwrap().open_round = Some(round);
+    let worker = item.worker.as_mut().unwrap();
+    worker.state = crate::domain::item::WorkerState::Working;
+    worker.delivered = true;
+    item.class = Class::InReview;
+}
+
+fn round_of(lease: Option<&str>) -> crate::domain::fix_round::OpenRound {
+    serde_json::from_value(json!({
+        "prId": "PR_482", "text": "fix: the checks of PR #482 fail",
+        "keys": {"T1": {"id": "THREAD_1", "place": "src/lib.rs:3", "opener": "teammate-a",
+            "openerId": "U_A"}},
+        "lease": lease, "replies": [], "answered": [["teammate-a", "U_A"]]
+    }))
+    .unwrap()
+}
+
+fn taken_head(state: &HudState) -> String {
+    item_of(state)
+        .requested_review
+        .as_ref()
+        .unwrap()
+        .taken_over
+        .as_ref()
+        .unwrap()
+        .head
+        .clone()
+}
+
+#[test]
+fn the_push_asks_publish_on_ask_me() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "askMe"}}));
+
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+
+    assert!(pushes(&ready.work).is_empty(), "{:?}", ready.work);
+    assert!(
+        ready
+            .asked
+            .iter()
+            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-11-")),
+        "{:?}",
+        ready.asked
+    );
+}
+
+#[test]
+fn a_fix_rounds_push_on_a_taken_over_pr_asks_on_ask_me() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "askMe"}}));
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    let asked = ready.state.unwrap();
+    let card = asked
+        .questions
+        .keys()
+        .find(|qid| qid.as_str().starts_with("acme-api-482-ask-11-"))
+        .unwrap()
+        .clone();
+    let (answer_id, answer) = answer_to(&asked, &card, "Run it");
+    let run = taken_patch(&asked, &inbox, &answer_id, &answer);
+    assert_eq!(pushes(&run.work).len(), 1, "{:?}", run.work);
+    let mut state = push_landed(&run.state.unwrap(), &inbox, PUSHED)
+        .state
+        .unwrap();
+    // The first push's Run it covers that push only.
+    in_a_round(&mut state, round_of(None));
+
+    let fixed = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
+
+    assert!(pushes(&fixed.work).is_empty(), "{:?}", fixed.work);
+    assert!(
+        fixed
+            .asked
+            .iter()
+            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-11-")),
+        "{:?}",
+        fixed.asked
+    );
+}
+
+#[test]
+fn the_checks_after_the_pr_ask_on_ask_me() {
+    let (running, inbox) = landed_with(&json!({"checks": {"decides": "askMe"}}));
+    let mut running = running;
+    crate::domain::examples::set_up(&mut running, "acme/api", json!({"checks": ["npm test"]}));
+
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+
+    assert!(
+        !ready
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::RunChecks { .. })),
+        "{:?}",
+        ready.work
+    );
+    assert!(
+        ready
+            .asked
+            .iter()
+            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-8-")),
+        "{:?}",
+        ready.asked
+    );
+}
+
+#[test]
+fn the_push_goes_to_the_bots_branch_and_opens_no_pr() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
+
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    assert_eq!(
+        pushes(&ready.work),
+        [("4f2c1ab", Some(HEAD), BRANCH)],
+        "a lease on the head taken over: {:?}",
+        ready.work
+    );
+
+    let landed = push_landed(&ready.state.unwrap(), &inbox, PUSHED);
+    assert!(
+        !landed.work.iter().any(writes_beside_the_push),
+        "{:?}",
+        landed.work
+    );
+    assert!(reads_the_pr(&landed.work), "{:?}", landed.work);
+}
+
+#[test]
+fn publish_edits_no_pr_text_and_asks_no_reviewer() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
+
+    let ready = ended_with(
+        &running,
+        &inbox,
+        "s0",
+        "Title: Fix the build\n\nIt fixes the build.\nREADY: 4f2c1ab",
+    );
+    let landed = push_landed(ready.state.as_ref().unwrap(), &inbox, PUSHED);
+
+    let all: Vec<&Work> = ready.work.iter().chain(&landed.work).collect();
+    assert!(
+        !all.iter().any(|work| writes_beside_the_push(work)),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_fix_round_on_a_taken_over_pr_edits_no_pr_text_and_posts_no_reply() {
+    let (mut state, inbox) = first_push_landed();
+    in_a_round(&mut state, round_of(None));
+
+    let fixed = ended_with(
+        &state,
+        &inbox,
+        "s0",
+        "Title: Fix the build\n\nIt fixes the build.\n\nReply T1:\nDone.\n\nFIXED: 5b6c7d8",
+    );
+    assert_eq!(pushes(&fixed.work).len(), 1, "{:?}", fixed.work);
+    let landed = push_landed(fixed.state.as_ref().unwrap(), &inbox, FIXED_AT);
+
+    let all: Vec<&Work> = fixed.work.iter().chain(&landed.work).collect();
+    assert!(
+        !all.iter().any(|work| writes_beside_the_push(work)),
+        "{all:?}"
+    );
+    assert!(reads_the_pr(&landed.work), "{:?}", landed.work);
+}
+
+#[test]
+fn a_taken_over_pr_is_never_closed_and_reopened() {
+    let (state, inbox) = first_push_landed();
+    let read = |state: &HudState| {
+        let mut read = read_at(PUSHED);
+        if let PrRead::Open(facts) = &mut read {
+            facts.checks = super::pr_reads::open_case("no checks yet").checks;
+            facts.failing_checks.clear();
+            facts.ci_workflows = vec!["pr.yml".to_owned()];
+            facts.ci_on_reopen = vec!["pr.yml".to_owned()];
+        }
+        read_pr(state, &inbox, read)
+    };
+
+    let once = read(&state);
+    let after = once.state.clone().unwrap_or(state);
+    let twice = read(&after);
+
+    let all: Vec<&Work> = once.work.iter().chain(&twice.work).collect();
+    assert!(
+        !all.iter().any(|work| matches!(work, Work::StartCi { .. })),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_conflict_round_on_a_taken_over_pr_pushes_with_a_lease() {
+    let (mut state, inbox) = first_push_landed();
+    // The Merge way pushes a plain fast-forward on any other PR: no lease of its own.
+    in_a_round(&mut state, round_of(None));
+
+    let fixed = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
+
+    assert_eq!(
+        pushes(&fixed.work),
+        [("5b6c7d8", Some(PUSHED), BRANCH)],
+        "{:?}",
+        fixed.work
+    );
+}
+
+#[test]
+fn a_head_in_a_fork_is_not_pushed() {
+    let (mut running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
+    let pr = running
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .pr
+        .as_mut()
+        .unwrap();
+    pr.fork = true;
+    pr.head_repo = Some(crate::domain::RepoName::new("someone/api").unwrap());
+
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+
+    assert!(pushes(&ready.work).is_empty(), "{:?}", ready.work);
+    assert_eq!(item_of(ready.state.as_ref().unwrap()).class, Class::Blocked);
+}
+
+/// The carry of Task 18a: Jarvis's own push moves the pinned head with it, so a later start
+/// of the take over is pinned at that push; a push by someone else after it still drops it.
+#[test]
+fn the_take_over_follows_its_own_push() {
+    let (state, inbox) = first_push_landed();
+    assert_eq!(taken_head(&state), PUSHED);
+
+    // Its Worker failed after the push; the user's `retry` starts the take over again.
+    let mut failed = state;
+    let item = failed.items.get_mut(&item_id(REVIEW)).unwrap();
+    item.worker.as_mut().unwrap().state = crate::domain::item::WorkerState::Failed;
+    item.class = Class::Blocked;
+    let (retry_id, retry) = command("retry", Some(REVIEW));
+    let retried = taken_patch(&failed, &inbox, &retry_id, &retry);
+    assert!(reads_the_pr(&retried.work), "{:?}", retried.work);
+    let waiting = retried.state.unwrap();
+    let again = read_pr(&waiting, &inbox, read_at(PUSHED));
+    assert!(
+        matches!(branch_starts(&again.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == PUSHED),
+        "{:?}",
+        again.work
+    );
+
+    let moved = read_pr(&waiting, &inbox, read_at(NEWER));
+    let after = moved.state.unwrap();
+    assert!(
+        item_of(&after)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_none()
+    );
+    assert!(
+        item_of(&after)
+            .history
+            .values()
+            .any(|line| line == HEAD_MOVED)
+    );
+}
+
+/// After its own push the head holds a commit that is not the bot's: the item is still a
+/// taken-over one, never a teammate's PR (no Review card, no lane, no start row).
+#[test]
+fn the_take_over_stays_taken_over_after_its_own_push() {
+    let (state, inbox) = first_push_landed();
+
+    let read = read_pr(&state, &inbox, read_at(PUSHED));
+    let after = read.state.unwrap_or(state);
+
+    assert!(
+        item_of(&after)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_some()
+    );
+    assert!(
+        !read
+            .asked
+            .iter()
+            .any(|qid| qid.as_str().starts_with("review-")),
+        "no Review card: {:?}",
+        read.asked
+    );
+}
+
+/// A push the lease refused: someone pushed between the take over and Jarvis's push. Nothing
+/// is overwritten and the take over is dropped, as at any moved head.
+#[test]
+fn a_push_the_lease_refused_drops_the_take_over() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
+    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    let outcome = WorkOutcome::Pushed {
+        item: item_id(REVIEW),
+        outcome: crate::domain::publish::PushOutcome::Refused {
+            branch: BRANCH.to_owned(),
+            reason: "[rejected] (stale info)".to_owned(),
+        },
+    };
+
+    let refused = apply_at(
+        ready.state.as_ref().unwrap(),
+        &inbox,
+        &result(START, outcome),
+    )
+    .unwrap();
+
+    let after = refused.state.unwrap();
+    let item = item_of(&after);
+    assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
+    assert!(item.history.values().any(|line| line == HEAD_MOVED));
+    assert!(item.worker.is_none(), "{:?}", item.worker);
+    assert!(
+        !refused
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::FetchBase { .. } | Work::Push { .. })),
+        "{:?}",
+        refused.work
+    );
+}
+
+/// A fix round that needs a new session on a taken-over PR starts it pinned at the head Jarvis
+/// last pushed, so the executor's head check guards it as it guards the take over's start.
+#[test]
+fn a_fix_rounds_new_session_starts_pinned() {
+    // The Review request flow follows no PR but by its merge until the user says so.
+    let (mut state, inbox) = first_push_landed_with(&json!({
+        "publish": {"decides": "automatic"},
+        "follow": {"decides": "automatic",
+            "options": {"kind": "follow", "conflict": "merge", "otherPRs": "follow"}}
+    }));
+    state.items.get_mut(&item_id(REVIEW)).unwrap().worker = None;
+    let mut read = read_at(PUSHED);
+    if let PrRead::Open(facts) = &mut read {
+        for check in &mut facts.failing_checks {
+            check.log = Some(Ok("error: it does not build".to_owned()));
+        }
+        facts.failing = facts
+            .failing_checks
+            .iter()
+            .map(|check| check.name.clone())
+            .collect();
+    }
+
+    let patch = read_pr(&state, &inbox, read);
+
+    let starts = branch_starts(&patch.work);
+    let [
+        StartKind::Branch {
+            head: Some(head),
+            take_over: false,
+            ..
+        },
+    ] = starts.as_slice()
+    else {
+        panic!("{:?}", patch.work);
+    };
+    assert_eq!(head, PUSHED);
+}

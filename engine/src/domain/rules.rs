@@ -6960,8 +6960,11 @@ fn send_fix(
         item.add_line(now, line);
         return Some((next, work));
     }
+    // A taken-over PR's new session is pinned as its take over's start is (Task 18b): the
+    // executor's head check stops it before `--bg` on a branch the bot moved.
     let kind = StartKind::Branch {
-        head: None,
+        head: super::take_over::pinned_head(item),
+        take_over: false,
         branch: facts.head_ref_name.clone(),
         text,
         doc: None,
@@ -7879,7 +7882,10 @@ pub(super) fn publish_begin(id: &ItemId, item: &mut Item, sha: &str, now: &Times
     // there never, so the round blocks (the user pushes it, or `retry` once it is the repo's).
     if let Some(pr) = item.pr.as_ref() {
         let onto = pr.head_ref.clone().filter(|branch| !branch.is_empty());
-        let expect = pr.open_round.as_ref().and_then(|round| round.lease.clone());
+        // A taken-over PR's branch is the bot's: each push leases on the head Jarvis last knew
+        // (Review desk Task 18b), whatever the round's own way.
+        let expect = super::take_over::pinned_head(item)
+            .or_else(|| pr.open_round.as_ref().and_then(|round| round.lease.clone()));
         let fork = pr.fork.then(|| {
             pr.head_repo
                 .as_ref()
@@ -7983,6 +7989,7 @@ fn pushed(
             if let Some(pr) = item.pr.as_mut() {
                 fix_round::pushed(pr, head);
             }
+            super::take_over::pushed(item, head);
             branch
         }
         PushOutcome::Guarded { branch } => {
@@ -7999,6 +8006,7 @@ fn pushed(
             let places: Vec<String> = item
                 .pr
                 .as_ref()
+                .filter(|_| !flow::taken_over(item))
                 .and_then(|pr| pr.open_round.as_ref())
                 .map(|round| {
                     round
@@ -8070,6 +8078,10 @@ fn not_pushed(
                     repo,
                     branch: branch.clone(),
                 }]
+            } else if super::take_over::lease_refused(item, reason) {
+                let stop = super::commands::stop_live(id, item);
+                super::take_over::dropped(item, now);
+                stop.into_iter().collect()
             } else if item.pr.is_some() && pr_branch::has_new_commits(reason) {
                 pr_branch_moved(id, item, (branch, reason), now)
             } else {
@@ -8531,8 +8543,12 @@ fn answers_begin(id: &ItemId, item: &mut Item, now: &Timestamp) -> Vec<Work> {
     replies
 }
 
-/// One [`Work::Reply`] per reply of `item`'s open round.
+/// One [`Work::Reply`] per reply of `item`'s open round; none on a taken-over PR, whose
+/// threads are its author's and reviewers', never answered by Jarvis (Review desk Task 18b).
 fn reply_work(id: &ItemId, item: &Item) -> Vec<Work> {
+    if flow::taken_over(item) {
+        return Vec::new();
+    }
     item.pr
         .as_ref()
         .and_then(|pr| pr.open_round.as_ref())
@@ -8584,7 +8600,9 @@ fn round_ends(id: &ItemId, item: &mut Item, now: &Timestamp) -> Vec<Work> {
         return Vec::new();
     };
     let mut work = Vec::new();
-    if let Some(round) = round.filter(|round| !round.answered.is_empty()) {
+    // A taken-over PR asks no reviewer again: a re-request is a write on the PR beside the push.
+    let taken_over = flow::taken_over(item);
+    if let Some(round) = round.filter(|round| !round.answered.is_empty() && !taken_over) {
         work.push(Work::RequestReviews {
             item: id.clone(),
             key: PrKey {

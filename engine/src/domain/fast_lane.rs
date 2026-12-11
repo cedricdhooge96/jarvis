@@ -649,6 +649,7 @@ mod tests {
         review(&mut item).taken_over = Some(TakeOver {
             at: at(),
             head: HEAD.to_owned(),
+            pushed: false,
             issue: None,
             worker_waits: false,
         });

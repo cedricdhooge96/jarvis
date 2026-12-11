@@ -412,6 +412,11 @@ pub struct TakeOver {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub worker_waits: bool,
+    /// Engine-only: `head` is Jarvis's own push, not the bot's commit (Task 18b). Such a head
+    /// is no trusted bot's, yet a later start of the take over may still go on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub pushed: bool,
 }
 
 #[expect(

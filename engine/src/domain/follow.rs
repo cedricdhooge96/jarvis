@@ -4208,4 +4208,27 @@ mod tests {
             Some(Step::Fix(Fix::Review { bots: false }))
         );
     }
+
+    /// Task 18b: a taken-over PR holds Jarvis's commits, so it never merges by itself, even a
+    /// trusted bot's at the head the user approved with the Merge step on Automatic.
+    #[test]
+    fn a_taken_over_pr_always_asks_merge_even_on_automatic() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        for (approved, trusted_bot) in [(true, true), (true, false), (false, true), (false, false)]
+        {
+            let review = ReviewFollow {
+                approved,
+                taken_over: true,
+                trusted_bot,
+            };
+
+            let step = step(&reviewing(&item, &ready, &review));
+
+            assert!(
+                matches!(step, Some(Step::Ask(MergeAsk::Confirm { .. }))),
+                "approved {approved}, trusted bot {trusted_bot}: {step:?}"
+            );
+        }
+    }
 }

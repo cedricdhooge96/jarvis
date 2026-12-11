@@ -278,6 +278,7 @@ fn taken_over() -> crate::domain::review_items::TakeOver {
     crate::domain::review_items::TakeOver {
         at: Timestamp::new("2026-11-01T11:30:00.000Z").unwrap(),
         head: HEAD.to_owned(),
+        pushed: false,
         issue: None,
         worker_waits: false,
     }

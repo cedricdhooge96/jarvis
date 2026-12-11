@@ -9,10 +9,17 @@
 //! read is what gives the Worker the failing checks and the PR's description, which no stored
 //! fact holds. A head that moved in between, or that is no longer a trusted bot's, starts
 //! nothing and the take over is dropped: the user took over the commits they saw.
+//!
+//! Its Worker's commits, and each fix round's, are pushed onto the bot's branch only (Task
+//! 18b): no PR text, reviewer, reply or screenshot write, and every push leases on
+//! [`pinned_head`]. Jarvis's own push moves that head with it ([`pushed`]), so its later starts
+//! and pushes go on from its own commit; a push the lease refused ([`lease_refused`]) drops the
+//! take over as a moved head does.
 
 use super::Item;
 use super::deep_review::runs_code;
 use super::flow::{ModelChoice, taken_over};
+use super::flow_step::BuiltInStep;
 use super::follow::{LOG_LINES, with_data};
 use super::pr_facts::PrFacts;
 use super::review_items::{TakeOver, is_trusted_bot};
@@ -96,6 +103,7 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
     review.taken_over = Some(TakeOver {
         at: now.clone(),
         head: review.head.clone(),
+        pushed: false,
         issue: None,
         worker_waits: true,
     });
@@ -124,8 +132,9 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
         .as_ref()
         .filter(|taken| taken.worker_waits)?;
     let head = taken.head.clone();
+    // Jarvis's own push is no bot's commit; the bot's below it were trusted at the press.
     let holds = facts.head_oid == head
-        && is_trusted_bot(review, &head)
+        && (taken.pushed || is_trusted_bot(review, &head))
         && !facts.is_cross_repository
         && runs_code(item);
     if !holds {
@@ -140,7 +149,47 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
         doc: None,
         fork: None,
         head: Some(head),
+        take_over: true,
     })
+}
+
+/// The head every push of taken-over `item` leases on, and every new session of it is pinned
+/// to (Task 18b): the head Jarvis last knew on the bot's branch, the one taken over or its own
+/// push. A bot's rebase or a person's push in between fails the push rather than being
+/// overwritten. None for any other item.
+#[must_use]
+pub(crate) fn pinned_head(item: &Item) -> Option<String> {
+    item.requested_review
+        .as_ref()?
+        .taken_over
+        .as_ref()
+        .map(|taken| taken.head.clone())
+}
+
+/// Jarvis's push of `head` (a full oid) onto taken-over `item`'s branch landed: the take over
+/// follows it, so a later read, retry or escalation goes on from Jarvis's own commit instead of
+/// reading it as a head that moved. Each push is its own write on the bot's branch: the Run it
+/// of the Checks and of Publish that let this one through do not cover the next.
+pub(crate) fn pushed(item: &mut Item, head: &str) {
+    let Some(taken) = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
+    else {
+        return;
+    };
+    head.clone_into(&mut taken.head);
+    taken.pushed = true;
+    item.granted_steps
+        .retain(|step| !matches!(step, BuiltInStep::Checks | BuiltInStep::Publish));
+}
+
+/// Whether git refused a push of taken-over `item` for its lease (`reason`, git's words): the
+/// bot's branch moved after the head Jarvis last knew. Such a push is never merged onto the
+/// new head: the user took over the commits they saw.
+#[must_use]
+pub(crate) fn lease_refused(item: &Item, reason: &str) -> bool {
+    taken_over(item) && super::publish::other_commits(reason)
 }
 
 /// `item`'s take over no longer waits for its Worker: its start is written.

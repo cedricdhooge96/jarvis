@@ -2930,6 +2930,7 @@ fn message_taken(
     }
     let kind = StartKind::Branch {
         head: None,
+        take_over: false,
         branch: branch.to_owned(),
         text: text.clone(),
         doc: Some(id.clone()),

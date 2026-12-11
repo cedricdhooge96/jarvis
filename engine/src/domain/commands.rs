@@ -386,6 +386,7 @@ pub(super) fn escalate(
         (Some(cherry_pick), _) => cherry_pick,
         (None, Some((number, Some(branch), fork))) => StartKind::Branch {
             head: None,
+            take_over: false,
             branch: branch.clone(),
             // With a hand-over pending its fenced note carries the reason, which the old
             // Worker's text reaches: never in the message (review I4).

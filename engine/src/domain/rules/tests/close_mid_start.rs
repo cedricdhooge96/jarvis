@@ -89,6 +89,7 @@ fn a_stop_takes_back_a_branch_start_keeping_it_pending() {
     it.class = Class::Resume;
     let start = StartKind::Branch {
         head: None,
+        take_over: false,
         branch: "fix/16".to_owned(),
         text: "Rebase it on main.".to_owned(),
         doc: None,
