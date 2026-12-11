@@ -268,7 +268,7 @@ impl InboxId {
     /// one. Never empty.
     #[must_use]
     pub(crate) fn of_take_over(item: &ItemId) -> Self {
-        Self(format!("take-over-{item}"))
+        Self(format!("{}{item}", super::issue_draft::TAKE_OVER_PREFIX))
     }
 }
 id_newtype!(

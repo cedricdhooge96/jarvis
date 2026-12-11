@@ -152,7 +152,12 @@ pub(super) fn read(
         }
         // A taken-over PR is Jarvis's work on the bot's branch: its merge's follow-up is the
         // follow's (Task 18), on the state that cleared its pending send.
-        Some(ReviewEnd::Merged) if taken_over => return kept(next, sends, Vec::new()),
+        Some(ReviewEnd::Merged) if taken_over => {
+            // The follow ends the item; a draft card left open would ask for an issue on a
+            // merged PR, and its answer start a Worker there.
+            next.questions.remove(&QuestionId::of_take_over_draft(id));
+            return kept(next, sends, Vec::new());
+        }
         // Never the follow-up: a teammate's PR gets no card move, close or branch delete.
         Some(ReviewEnd::Merged) => {
             merged_line_only((state, inbox), (id, item), follow::MERGED_ON_GITHUB, ctx)

@@ -45,7 +45,9 @@
 //! head taken over. The draft is the engine's own text ([`take_over_text`]), no call. Its
 //! outcome ([`take_over_created`]) stores the number in `TakeOver.issue`; a refusal is a line
 //! and asks nothing, as the Worker already runs; a create a restart cut off is never sent
-//! again ([`TAKE_OVER_LOST_CREATE`], from [`lost`]).
+//! again ([`TAKE_OVER_LOST_CREATE`], from [`lost`]). The outcome reaches only the take over
+//! that sent it (`TakeOver.at`), and an answer only a take over that still waits on its card;
+//! a request may not take the `take-over-` name ([`request_refusal`]).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -836,6 +838,9 @@ fn joined(mut first: Patch, then: Patch) -> Patch {
 pub(crate) const TAKE_OVER_LOST_CREATE: &str =
     "the issue create was lost: check GitHub before you create it again";
 
+/// The start of the `request` a taken-over PR's draft card names (`InboxId::of_take_over`).
+pub(crate) const TAKE_OVER_PREFIX: &str = "take-over-";
+
 /// What a taken-over item waits for while its draft card is open.
 pub(crate) const ASKS_THE_ISSUE: &str = "waits for your issue draft before its Worker starts";
 
@@ -928,6 +933,9 @@ pub(crate) fn take_over_step(
             return TakeOverStep::Starts(None);
         }
     }
+    let Some(take_over_at) = taken_at_of(item) else {
+        return TakeOverStep::Starts(None);
+    };
     let creation = take_over_creation(state, inbox, id, item);
     let Some(number) = item.pr_key(id).map(|key| key.number) else {
         return TakeOverStep::Starts(None);
@@ -948,6 +956,7 @@ pub(crate) fn take_over_step(
             set_issue_step(item, IssueStep::Creating);
             TakeOverStep::Starts(Some(Work::CreateTakeOverIssue {
                 item: id.clone(),
+                taken_at: take_over_at,
                 body: issue_body(&text.what, &text.done_when),
                 repo,
                 title: text.title,
@@ -969,6 +978,18 @@ pub(crate) fn take_over_step(
             TakeOverStep::Waits(Some(card))
         }
     }
+}
+
+/// When `item`'s take over was taken: what binds its create's outcome to it.
+fn taken_at_of(item: &Item) -> Option<Timestamp> {
+    Some(
+        item.requested_review
+            .as_ref()?
+            .taken_over
+            .as_ref()?
+            .at
+            .clone(),
+    )
 }
 
 /// Where taken-over `item`'s Issue step stands; none when it is not taken over.
@@ -1032,6 +1053,19 @@ fn take_over_answer(
         return Patch::default();
     };
     let mut next = state.clone();
+    let waits = next.items.get(item_id).is_some_and(|item| {
+        issue_step_of(item) == Some(IssueStep::Asked) && !super::clean_up::ended(item)
+    });
+    if !waits {
+        // A card some end left open: its answer would create an issue and start a Worker for
+        // a take over that is over.
+        next.questions.remove(card);
+        return Patch {
+            state: Some(next),
+            inbox: taken(Some(NOT_OPEN)),
+            ..Patch::default()
+        };
+    }
     let Some(Question::Draft { repo, .. }) = next.questions.get(card) else {
         return Patch::default();
     };
@@ -1066,8 +1100,12 @@ fn take_over_answer(
     let mut work = Vec::new();
     if *create {
         set_issue_step(item, IssueStep::Creating);
+        let Some(take_over_at) = taken_at_of(item) else {
+            return Patch::default();
+        };
         work.push(Work::CreateTakeOverIssue {
             item: item_id.clone(),
+            taken_at: take_over_at,
             repo,
             body: issue_body(&edits.what, &edits.done_when),
             title: edits.title,
@@ -1085,35 +1123,63 @@ fn take_over_answer(
     }
 }
 
-/// What the create of taken-over review item `item`'s issue `title` in `repo` committed
-/// (`WorkOutcome::TakeOverIssueCreated`): the number in `TakeOver.issue` with the line "created
-/// the issue <repo>#<n>"; under the write guard "would create the issue" and no number; a
-/// refusal its line. Its Worker went on beside it, so nothing is asked again, and no Item is
-/// made in any case. None when the item is no longer taken over.
+/// What the create of taken-over review item `item`'s issue `title` in `repo`, for its take
+/// over taken at `taken_at`, committed (`WorkOutcome::TakeOverIssueCreated`): the number in
+/// `TakeOver.issue` with the line "created the issue <repo>#<n>"; under the write guard "would
+/// create the issue" and no number; a refusal its line. Its Worker went on beside it, so
+/// nothing is asked again, and no Item is made in any case. An outcome of a take over that is
+/// no longer the item's (dropped, perhaps taken over again), or that no longer waits for it,
+/// only writes its line, "for an earlier take over": it must not give a later take over a
+/// number or end its Issue step. None when the item is gone.
 #[must_use]
 pub(crate) fn take_over_created(
     state: &HudState,
-    (item_id, repo, title): (&ItemId, &RepoName, &str),
+    (item_id, taken_at): (&ItemId, &Timestamp),
+    (repo, title): (&RepoName, &str),
     outcome: &Result<Opened, String>,
     now: &Timestamp,
 ) -> Option<Patch> {
     let mut next = state.clone();
     let item = next.items.get_mut(item_id)?;
-    let taken = item.requested_review.as_mut()?.taken_over.as_mut()?;
-    taken.issue_step = IssueStep::Ran;
     let line = match outcome {
-        Ok(Opened::Sent { number, .. }) => {
-            taken.issue = Some(*number);
-            created_line(repo, *number)
-        }
+        Ok(Opened::Sent { number, .. }) => created_line(repo, *number),
         Ok(Opened::Guarded) => would_create(title),
         Err(reason) => not_created_line(reason),
     };
-    item.add_line(now, line);
+    let ours = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
+        .filter(|taken| taken.at == *taken_at && taken.issue_step == IssueStep::Creating);
+    match ours {
+        Some(taken) => {
+            taken.issue_step = IssueStep::Ran;
+            if let Ok(Opened::Sent { number, .. }) = outcome {
+                taken.issue = Some(*number);
+            }
+            item.add_line(now, line);
+        }
+        None => item.add_line(now, format!("{line} {FOR_AN_EARLIER_TAKE_OVER}")),
+    }
     Some(Patch {
         state: Some(next),
         ..Patch::default()
     })
+}
+
+/// The tail of the line of a create whose take over is no longer the item's.
+const FOR_AN_EARLIER_TAKE_OVER: &str = "for an earlier take over";
+
+/// The note of a request doc whose id takes the name a taken-over PR's draft card answers to.
+pub(crate) const TAKE_OVER_NAME: &str =
+    "a request's id may not start with take-over-: that name is a taken-over PR's issue draft";
+
+/// Why the request doc `id` (`doc`) is refused before it is stored: its draft card would take
+/// a taken-over PR's card's name, and the answer to one would reach the other.
+#[must_use]
+pub(crate) fn request_refusal(id: &InboxId, doc: &InboxDoc) -> Option<String> {
+    (matches!(doc, InboxDoc::Request { .. }) && id.as_str().starts_with(TAKE_OVER_PREFIX))
+        .then(|| TAKE_OVER_NAME.to_owned())
 }
 
 /// What a restart commits for the take overs whose create it cut off: each is never sent again

@@ -1646,13 +1646,38 @@ fn answered(
     (patch, after)
 }
 
+/// The take over of #482 in `state`: when it was taken, which a create's outcome names.
+fn taken_at(state: &HudState) -> Timestamp {
+    item_of(state)
+        .requested_review
+        .as_ref()
+        .unwrap()
+        .taken_over
+        .as_ref()
+        .unwrap()
+        .at
+        .clone()
+}
+
+/// The outcome of the create of the take over in `state`.
 fn created_with(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     outcome: Result<crate::domain::github::Opened, String>,
 ) -> Patch {
+    created_for(state, inbox, taken_at(state), outcome)
+}
+
+/// The outcome of a create of the take over taken at `taken_at`.
+fn created_for(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    taken_at: Timestamp,
+    outcome: Result<crate::domain::github::Opened, String>,
+) -> Patch {
     let outcome = WorkOutcome::TakeOverIssueCreated {
         item: item_id(REVIEW),
+        taken_at,
         repo: RepoName::new("acme/api").unwrap(),
         title: "Bump serde".to_owned(),
         outcome,
@@ -1923,6 +1948,7 @@ fn the_draft_cards_answer_is_decided_where_the_review_item_is() {
     let state = read.state.unwrap();
     let (answer, _) = answered(&state, &inbox, true);
 
+    assert!(!answer.inbox.is_empty(), "the answer is taken");
     assert!(
         answer
             .inbox
@@ -1966,4 +1992,131 @@ fn a_held_create_of_a_dropped_take_over_is_not_sent_at_resume() {
     let resumed = taken_patch(&dropped, &inbox, &resume_id, &resume);
 
     assert!(creates(&resumed.work).is_empty(), "{:?}", resumed.work);
+}
+
+/// Fix round 1, finding 1: a take over that ends while its draft card is open ends the card;
+/// an answer to a card left on an ended or no longer waiting take over creates nothing and
+/// starts nothing.
+#[test]
+fn a_merge_while_the_draft_card_is_open_ends_the_card() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let state = read.state.unwrap();
+    let merged = WorkOutcome::PrRead {
+        item: item_id(REVIEW),
+        number: 482,
+        read: Ok(PrRead::Merged {
+            merged_at: None,
+            closes: Vec::new(),
+        }),
+    };
+
+    let after = apply_at(&state, &inbox, &result(START, merged))
+        .unwrap()
+        .state
+        .unwrap();
+
+    assert!(!after.questions.contains_key(&draft_card()));
+    assert_eq!(item_of(&after).class, Class::Done, "{:?}", item_of(&after));
+}
+
+#[test]
+fn a_stale_answer_to_an_ended_take_overs_card_creates_nothing() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let mut state = read.state.unwrap();
+    let card = state.questions[&draft_card()].clone();
+    state.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Done;
+
+    let (answer, _) = answered(&state, &inbox, true);
+
+    assert!(creates(&answer.work).is_empty(), "{:?}", answer.work);
+    assert!(!reads_the_pr(&answer.work), "{:?}", answer.work);
+    let after = answer.state.unwrap_or_else(|| state.clone());
+    assert_eq!(item_of(&after).class, Class::Done);
+    assert!(
+        answer
+            .inbox
+            .values()
+            .any(|doc| !serde_json::to_value(doc).unwrap()["note"].is_null()),
+        "taken with a note: {:?}",
+        answer.inbox
+    );
+    assert_ne!(
+        after.questions.get(&draft_card()),
+        Some(&card),
+        "the card ends"
+    );
+}
+
+#[test]
+fn an_answer_to_a_card_its_take_over_no_longer_waits_on_creates_nothing() {
+    let (read, inbox) = read_with("draftAndConfirm");
+    let mut state = read.state.unwrap();
+    review_mut(&mut state)
+        .taken_over
+        .as_mut()
+        .unwrap()
+        .issue_step = crate::domain::review_items::IssueStep::Ran;
+
+    let (answer, _) = answered(&state, &inbox, true);
+
+    assert!(creates(&answer.work).is_empty(), "{:?}", answer.work);
+    assert!(!reads_the_pr(&answer.work), "{:?}", answer.work);
+}
+
+/// Fix round 1, finding 2: a create's outcome is bound to the take over that sent it. One of
+/// an earlier take over (dropped, then taken over again) writes its line and leaves the new
+/// take over's step and number alone.
+#[test]
+fn an_earlier_take_overs_create_leaves_the_new_take_over_alone() {
+    let (read, inbox) = read_with("createAtOnce");
+    let mut state = read.state.unwrap();
+    let first = taken_at(&state);
+    let taken = review_mut(&mut state).taken_over.as_mut().unwrap();
+    taken.at = Timestamp::new("2026-11-01T12:30:00.000Z").unwrap();
+    taken.issue_step = crate::domain::review_items::IssueStep::Asked;
+
+    let created = created_for(
+        &state,
+        &inbox,
+        first,
+        Ok(crate::domain::github::Opened::Sent {
+            id: "I_1".to_owned(),
+            number: 91,
+        }),
+    );
+
+    let after = created.state.unwrap();
+    let taken = item_of(&after)
+        .requested_review
+        .as_ref()
+        .unwrap()
+        .taken_over
+        .as_ref()
+        .unwrap();
+    assert_eq!(taken.issue, None);
+    assert_eq!(
+        taken.issue_step,
+        crate::domain::review_items::IssueStep::Asked
+    );
+    assert!(
+        item_of(&after)
+            .history
+            .values()
+            .any(|line| line == "created the issue acme/api#91 for an earlier take over"),
+        "{:?}",
+        item_of(&after).history
+    );
+}
+
+#[test]
+fn a_take_overs_create_names_its_take_over() {
+    let (read, _) = read_with("createAtOnce");
+    let at = taken_at(&read.state.unwrap());
+
+    assert!(
+        read.work.iter().any(|work| matches!(work,
+            Work::CreateTakeOverIssue { taken_at, .. } if *taken_at == at)),
+        "{:?}",
+        read.work
+    );
 }

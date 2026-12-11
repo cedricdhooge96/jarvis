@@ -68,7 +68,6 @@ use super::{
     window_work, workers, write_trust,
 };
 use crate::domain::dispatch::Places;
-use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
 use crate::domain::qa_port::QaFor;
 use crate::domain::repo_setup::MachineTie;
@@ -1179,22 +1178,11 @@ pub(super) async fn run(
                                 });
                                 drafting.insert(task.id(), (request.clone(), repo.clone()));
                             }
-                            Work::CreateIssue { repo, title, body, .. } | Work::CreateTakeOverIssue { repo, title, body, .. } => {
-                                let target = match piece {
-                                    Work::CreateTakeOverIssue { item, .. } => draft::CreateFor::TakeOver(item.clone()),
-                                    Work::CreateIssue { request, draft: doc, .. } => draft::CreateFor::Request { request: request.clone(), draft: doc.clone() },
-                                    _ => continue,
-                                };
-                                // A second create of the same issue in flight is the same create.
-                                if creating.values().any(|running| running.target == target) {
-                                    continue;
+                            Work::CreateIssue { .. } | Work::CreateTakeOverIssue { .. } => {
+                                if let Some(order) = draft::order_of(piece, creating.values()) {
+                                    let task = creates.spawn(draft::create(rater.github.clone(), order.clone()));
+                                    creating.insert(task.id(), order);
                                 }
-                                let order = draft::CreateOrder {
-                                    target,
-                                    issue: NewIssue { repo: repo.clone(), title: title.clone(), body: body.clone() },
-                                };
-                                let task = creates.spawn(draft::create(rater.github.clone(), order.clone()));
-                                creating.insert(task.id(), order);
                             }
                             _ => {}
                         }

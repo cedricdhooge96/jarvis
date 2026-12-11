@@ -902,3 +902,26 @@ async fn run_qa_on_a_fork_head_is_refused() {
     assert_eq!(engine.stored_inbox().get("1-command-q"), None);
     engine.close().await;
 }
+
+/// Review desk Task 18c, fix round 1: `take-over-` names a taken-over PR's issue draft card, so a
+/// request doc of such an id is refused `invalid` and not stored.
+#[tokio::test]
+async fn a_request_named_as_a_take_overs_draft_is_refused_invalid() {
+    let mut engine = Engine::start_in(with_an_open_reviews_batch()).await;
+    let doc = json!({"kind": "request", "type": "text", "repo": "acme/demo",
+        "text": "Add a CSV export", "attachments": [], "at": "2026-11-01T12:00:00Z",
+        "doneAt": null, "note": null});
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "take-over-acme-api-482", "doc": doc}))
+        .await;
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        engine.stored_inbox().get("take-over-acme-api-482"),
+        None,
+        "not stored"
+    );
+    engine.close().await;
+}

@@ -1036,6 +1036,9 @@ pub enum Work {
     CreateTakeOverIssue {
         /// The review item taken over.
         item: ItemId,
+        /// When the take over that asked it was taken (`TakeOver.at`): its outcome reaches that
+        /// take over only, never a later one of the same PR.
+        taken_at: Timestamp,
         /// The repository.
         repo: RepoName,
         /// The issue's title.
@@ -1896,6 +1899,8 @@ pub enum WorkOutcome {
     TakeOverIssueCreated {
         /// The review item taken over.
         item: ItemId,
+        /// When the take over that asked it was taken.
+        taken_at: Timestamp,
         /// The repository.
         repo: RepoName,
         /// The issue's title.
@@ -3493,10 +3498,11 @@ pub(crate) fn apply_in_view(
         ),
         WorkOutcome::TakeOverIssueCreated {
             item,
+            taken_at,
             repo,
             title,
             outcome,
-        } => issue_draft::take_over_created(state, (item, repo, title), outcome, now),
+        } => issue_draft::take_over_created(state, (item, taken_at), (repo, title), outcome, now),
         WorkOutcome::RepoRead(facts) => repo_read(state, inbox, facts, ctx),
         WorkOutcome::Reconciled {
             host,

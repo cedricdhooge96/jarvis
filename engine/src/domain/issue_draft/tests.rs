@@ -961,3 +961,20 @@ mod take_over {
         assert_eq!(text.what, "Make the checks of PR #482 pass.");
     }
 }
+
+/// Fix round 1, finding 3: the `take-over-` prefix is a taken-over PR's draft card's own, so a
+/// request doc may not take it.
+#[test]
+fn a_request_named_as_a_take_overs_draft_is_refused() {
+    let refused = super::request_refusal(&id("take-over-acme-api-482"), &request_doc(false));
+
+    assert_eq!(refused.as_deref(), Some(super::TAKE_OVER_NAME));
+}
+
+#[test]
+fn a_request_of_an_ordinary_id_is_not_refused() {
+    assert_eq!(
+        super::request_refusal(&id(REQUEST), &request_doc(false)),
+        None
+    );
+}

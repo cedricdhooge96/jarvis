@@ -26,7 +26,9 @@ use crate::domain::hold::NewIssue;
 use crate::domain::issue_draft::{DRAFT_TIMEOUT, DraftText, draft_call, draft_of, draft_prompt};
 use crate::domain::repo_setup::MachineTie;
 use crate::domain::routing::{self, UsageReading};
-use crate::domain::{AgentResult, HostName, InboxId, ItemId, RepoName, WorkOutcome, rating_object};
+use crate::domain::{
+    AgentResult, HostName, InboxId, ItemId, RepoName, Timestamp, Work, WorkOutcome, rating_object,
+};
 use crate::domain::{CallKind, Opened};
 use crate::github::{CreateRefusal, GithubClient, ReadError, create_issue_once, repo_check};
 use crate::host::HostTokens;
@@ -61,8 +63,82 @@ pub(super) enum CreateFor {
         /// The `issueDraft` doc that asked it.
         draft: InboxId,
     },
-    /// A taken-over review item's Issue step.
-    TakeOver(ItemId),
+    /// A taken-over review item's Issue step, for the take over taken at `taken_at`.
+    TakeOver {
+        /// The review item.
+        item: ItemId,
+        /// When its take over was taken.
+        taken_at: Timestamp,
+    },
+}
+
+impl CreateFor {
+    /// Whether a create for `self` is the same create as one in flight for `running`: a
+    /// request makes one issue whichever of its `issueDraft` docs asked it; a later take over
+    /// of the same PR is a new create, which the earlier one's in flight must not swallow.
+    fn same_create(&self, running: &Self) -> bool {
+        match (self, running) {
+            (Self::Request { request, .. }, Self::Request { request: other, .. }) => {
+                request == other
+            }
+            (self_, running) => self_ == running,
+        }
+    }
+}
+
+/// The create `work` asks, unless it is the same create as one of `running` (in flight), or
+/// `work` asks none.
+pub(super) fn order_of<'a>(
+    work: &Work,
+    running: impl IntoIterator<Item = &'a CreateOrder>,
+) -> Option<CreateOrder> {
+    let (target, repo, title, body) = match work {
+        Work::CreateIssue {
+            request,
+            draft,
+            repo,
+            title,
+            body,
+        } => (
+            CreateFor::Request {
+                request: request.clone(),
+                draft: draft.clone(),
+            },
+            repo,
+            title,
+            body,
+        ),
+        Work::CreateTakeOverIssue {
+            item,
+            taken_at,
+            repo,
+            title,
+            body,
+        } => (
+            CreateFor::TakeOver {
+                item: item.clone(),
+                taken_at: taken_at.clone(),
+            },
+            repo,
+            title,
+            body,
+        ),
+        _ => return None,
+    };
+    if running
+        .into_iter()
+        .any(|order| target.same_create(&order.target))
+    {
+        return None;
+    }
+    Some(CreateOrder {
+        target,
+        issue: NewIssue {
+            repo: repo.clone(),
+            title: title.clone(),
+            body: body.clone(),
+        },
+    })
 }
 
 /// One create, as the rules asked it.
@@ -228,11 +304,94 @@ fn outcome_of(order: CreateOrder, outcome: Result<Opened, String>) -> WorkOutcom
             body,
             outcome,
         },
-        CreateFor::TakeOver(item) => WorkOutcome::TakeOverIssueCreated {
+        CreateFor::TakeOver { item, taken_at } => WorkOutcome::TakeOverIssueCreated {
             item,
+            taken_at,
             repo,
             title,
             outcome,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CreateFor, CreateOrder, order_of, outcome_of};
+    use crate::domain::{InboxId, ItemId, RepoName, Timestamp, Work, WorkOutcome};
+
+    fn take_over_create(at: &str) -> Work {
+        Work::CreateTakeOverIssue {
+            item: ItemId::new("acme-api-482").unwrap(),
+            taken_at: Timestamp::new(at).unwrap(),
+            repo: RepoName::new("acme/api").unwrap(),
+            title: "Bump serde".to_owned(),
+            body: "Make the checks of PR #482 pass.".to_owned(),
+        }
+    }
+
+    const FIRST: &str = "2026-11-01T12:00:00.000Z";
+
+    #[test]
+    fn a_take_overs_create_is_ordered_for_its_take_over() {
+        let order = order_of(&take_over_create(FIRST), &[]).unwrap();
+
+        assert_eq!(
+            order.target,
+            CreateFor::TakeOver {
+                item: ItemId::new("acme-api-482").unwrap(),
+                taken_at: Timestamp::new(FIRST).unwrap(),
+            }
+        );
+        assert_eq!(order.issue.title, "Bump serde");
+    }
+
+    #[test]
+    fn the_same_create_in_flight_is_not_sent_twice() {
+        let running: Vec<CreateOrder> = vec![order_of(&take_over_create(FIRST), &[]).unwrap()];
+
+        assert!(order_of(&take_over_create(FIRST), &running).is_none());
+    }
+
+    #[test]
+    fn a_new_take_overs_create_is_not_swallowed_by_an_earlier_one() {
+        let running: Vec<CreateOrder> = vec![order_of(&take_over_create(FIRST), &[]).unwrap()];
+
+        assert!(order_of(&take_over_create("2026-11-01T12:30:00.000Z"), &running).is_some());
+    }
+
+    #[test]
+    fn a_requests_second_create_in_flight_is_the_same_create() {
+        let create = |draft: &str| Work::CreateIssue {
+            request: InboxId::new("1-request-r").unwrap(),
+            draft: InboxId::new(draft).unwrap(),
+            repo: RepoName::new("acme/api").unwrap(),
+            title: "t".to_owned(),
+            body: "b".to_owned(),
+        };
+        let running: Vec<CreateOrder> = vec![order_of(&create("2-issueDraft-a"), &[]).unwrap()];
+
+        assert!(order_of(&create("3-issueDraft-b"), &running).is_none());
+    }
+
+    #[test]
+    fn a_take_overs_outcome_goes_to_its_take_over() {
+        let order = order_of(&take_over_create(FIRST), &[]).unwrap();
+
+        let outcome = outcome_of(order, Err("refused".to_owned()));
+
+        assert!(
+            matches!(&outcome, WorkOutcome::TakeOverIssueCreated { item, taken_at, .. }
+                if item.as_str() == "acme-api-482" && *taken_at == Timestamp::new(FIRST).unwrap()),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn other_work_orders_no_create() {
+        let read = Work::ReadSetup {
+            repo: RepoName::new("acme/api").unwrap(),
+        };
+
+        assert!(order_of(&read, &[]).is_none());
     }
 }

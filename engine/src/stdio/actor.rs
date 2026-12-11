@@ -2383,6 +2383,8 @@ impl Actor {
                         &doc,
                     )
                 })
+                // Review desk Task 18c: a request may not take a taken-over PR's draft card's name.
+                .or_else(|| crate::domain::issue_draft::request_refusal(&id, &doc))
                 // Review desk Task 17d: no QA runs on a head that may run no code.
                 .or_else(|| {
                     crate::domain::deep_review::qa_refusal(
