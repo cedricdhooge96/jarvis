@@ -62,6 +62,7 @@ use crate::domain::design_check::{FOLDER_NOTE, FOLDER_NOTE_TEXT, copies_folder};
 use crate::domain::flow::ResolvedFlow;
 use crate::domain::flow_step::BuiltInStep;
 use crate::domain::prompt::{self, PromptStep};
+use crate::domain::qa_port::{QaFor, QaKind};
 use crate::domain::repo_setup::{DevServer, DevServerAt, ResolvedSetup, with_last_output};
 
 use crate::domain::held_call::Grant;
@@ -2859,8 +2860,9 @@ const SERVE_POLL: Duration = Duration::from_millis(500);
 /// reconcile ([`DevServers::ensure_all`]), stopped as the whole repository's is.
 ///
 /// And each Item's own QA server (bounded resources, Task 11, [`DevServers::serve_qa`]): the
-/// repository's dev server command run in the Item's worktree on its QA port, one per Item,
-/// stopped at its QA card's answer ([`DevServers::stop_qa`]), when the Item leaves its QA
+/// repository's dev server command run in the Item's worktree on its QA port, one per Item and
+/// one per deep review's QA (Task 17d, in `gh-<n>-deep`, keyed apart), stopped at its QA card's
+/// answer ([`DevServers::stop_qa`]), when the Item leaves its QA
 /// ([`DevServers::release_qa`]) and before its clean up removes the worktree.
 #[derive(Debug, Default)]
 pub(super) struct DevServers {
@@ -2868,8 +2870,9 @@ pub(super) struct DevServers {
     checked: std::sync::Mutex<BTreeSet<Checked>>,
     /// The repositories whose check found or started each server.
     users: std::sync::Mutex<BTreeMap<ServerKey, BTreeSet<RepoName>>>,
-    /// Each Item's QA server: a stop waits for a start in flight.
-    qa: std::sync::Mutex<BTreeMap<ItemId, Arc<tokio::sync::Mutex<Option<ServeCall>>>>>,
+    /// Each Item's QA server and its deep review's (Task 17d): a stop waits for a start in
+    /// flight.
+    qa: std::sync::Mutex<BTreeMap<QaServerKey, Arc<tokio::sync::Mutex<Option<ServeCall>>>>>,
 }
 
 /// The engine's QA server of an Item (bounded resources, Task 11; [`Work::ServeQa`]): the
@@ -2897,7 +2900,13 @@ pub struct QaServeOrder {
     pub start_timeout: Duration,
     /// The Part whose server it is; none: the whole repository's.
     pub part: Option<String>,
+    /// Whose QA it serves (Task 17d): its slot's key beside the Item, so a deep review's server
+    /// never replaces or stops the Item's own.
+    pub target: QaFor,
 }
+
+/// One QA server: its item, and whose QA on it (its own, or its deep review's).
+pub(crate) type QaServerKey = (ItemId, QaKind);
 
 /// One dev server: its port on its machine.
 type ServerKey = (u16, Option<HostName>);
@@ -3028,9 +3037,9 @@ impl DevServers {
         }
     }
 
-    fn qa_slot(&self, item: &ItemId) -> Arc<tokio::sync::Mutex<Option<ServeCall>>> {
+    fn qa_slot(&self, key: &QaServerKey) -> Arc<tokio::sync::Mutex<Option<ServeCall>>> {
         let mut qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(qa.entry(item.clone()).or_default())
+        Arc::clone(qa.entry(key.clone()).or_default())
     }
 
     /// Starts Item `order.item`'s QA server (bounded resources, Task 11; an order with no
@@ -3060,7 +3069,7 @@ impl DevServers {
         if order.argv.is_empty() {
             return Err(NO_QA_SERVER.to_owned());
         }
-        let slot = self.qa_slot(&order.item);
+        let slot = self.qa_slot(&(order.item.clone(), order.target.kind()));
         let mut held = slot.lock().await;
         if let Some(mut old) = held.take() {
             old.stop(crate::helper::server::GRACE + SERVE_POLL).await;
@@ -3099,51 +3108,54 @@ impl DevServers {
         }
     }
 
-    /// Stops Item `item`'s QA server, once a start in flight ended; nothing when it has none.
-    pub(super) async fn stop_qa(&self, item: &ItemId) {
+    /// Stops the QA server `key` (an item's own, or its deep review's), once a start in flight
+    /// ended; nothing when it has none.
+    pub(super) async fn stop_qa(&self, key: &QaServerKey) {
         let slot = {
             let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
-            qa.get(item).map(Arc::clone)
+            qa.get(key).map(Arc::clone)
         };
         let Some(slot) = slot else { return };
         let server = slot.lock().await.take();
         if let Some(mut server) = server {
-            tracing::info!(%item, "the QA server stops");
+            tracing::info!(item = %key.0, kind = ?key.1, "the QA server stops");
             server.stop(crate::helper::server::GRACE + SERVE_POLL).await;
         }
         // Forgotten unless a start took the slot meanwhile (the map's and this one are the
         // only holders then), so a start never holds a slot no stop finds.
         let mut qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
-        if qa.get(item).is_some_and(|held| Arc::ptr_eq(held, &slot))
-            && Arc::strong_count(&slot) == 2
+        if qa.get(key).is_some_and(|held| Arc::ptr_eq(held, &slot)) && Arc::strong_count(&slot) == 2
         {
-            qa.remove(item);
+            qa.remove(key);
         }
     }
 
-    /// `then` (an Item's clean up) after Item `item`'s QA server stopped: the server runs in
-    /// the worktree the clean up removes.
+    /// `then` (an Item's clean up) after Item `item`'s QA servers stopped: each runs in a
+    /// worktree a clean up removes. Both kinds stop, as a clean up comes only at the item's end,
+    /// when neither is wanted.
     pub(super) async fn after_the_qa_server<T>(
         &self,
         item: &ItemId,
         then: impl std::future::Future<Output = T>,
     ) -> T {
-        self.stop_qa(item).await;
+        for kind in [QaKind::Item, QaKind::Deep] {
+            self.stop_qa(&(item.clone(), kind)).await;
+        }
         then.await
     }
 
-    /// Stops the QA server of each Item that is not in `wanted` (`qa_port::qa_servers_wanted`:
-    /// it left its QA step, was blocked, stopped or ended).
-    pub(super) async fn release_qa(&self, wanted: &BTreeSet<ItemId>) {
-        let idle: Vec<ItemId> = {
+    /// Stops each QA server that is not in `wanted` (`qa_port::qa_servers_wanted`: its Item
+    /// left its QA step, was blocked, stopped or ended, or its deep review's QA ended).
+    pub(super) async fn release_qa(&self, wanted: &BTreeSet<QaServerKey>) {
+        let idle: Vec<QaServerKey> = {
             let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
             qa.keys()
-                .filter(|item| !wanted.contains(*item))
+                .filter(|key| !wanted.contains(*key))
                 .cloned()
                 .collect()
         };
-        for item in idle {
-            self.stop_qa(&item).await;
+        for key in idle {
+            self.stop_qa(&key).await;
         }
     }
 
@@ -3151,7 +3163,7 @@ impl DevServers {
     #[cfg(all(test, unix))]
     fn serves_qa(&self, item: &ItemId) -> bool {
         let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
-        qa.get(item)
+        qa.get(&(item.clone(), QaKind::Item))
             .is_some_and(|slot| slot.try_lock().is_ok_and(|held| held.is_some()))
     }
 }
@@ -3848,6 +3860,7 @@ done
             env: std::collections::BTreeMap::from([("PORT".to_owned(), "4111".to_owned())]),
             start_timeout: std::time::Duration::from_secs(5),
             part: None,
+            target: super::QaFor::Item,
         }
     }
 
@@ -3876,7 +3889,7 @@ done
         );
         assert_eq!(serve["env"], serde_json::json!({"PORT": "4111"}));
         servers
-            .release_qa(&BTreeSet::from([order.item.clone()]))
+            .release_qa(&BTreeSet::from([(order.item.clone(), super::QaKind::Item)]))
             .await;
         assert!(servers.serves_qa(&order.item), "wanted: it stays");
 

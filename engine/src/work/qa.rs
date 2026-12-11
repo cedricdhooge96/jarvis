@@ -26,6 +26,7 @@ use crate::domain::qa::{
     files_argv, parse_qa, qa_call, qa_prompt, since_diffstat_argv, since_files_argv,
     since_patch_argv, since_patch_of,
 };
+use crate::domain::qa_port::QaFor;
 use crate::domain::routing::Bounds;
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{
@@ -89,6 +90,8 @@ pub struct QaOrder {
     /// What the author reads about the Setup's production preview (issue #85,
     /// `qa_preview::author_sentence`).
     pub preview: String,
+    /// Whose QA it plans (Task 17d): the outcome carries it back to the rules that take it.
+    pub target: QaFor,
 }
 
 /// Runs the QA author for `order` (see the module's doc): one [`WorkOutcome::Qa`], and the
@@ -110,6 +113,7 @@ pub(super) async fn author(
         url: order.url,
         sha: order.sha,
         round: order.round,
+        target: order.target,
         outcome,
     };
     (outcome, agent)

@@ -191,6 +191,13 @@ impl QuestionId {
         Self(format!("flowfile-{}", repo.as_str().replace('/', "--")))
     }
 
+    /// `deep-qa-<item>`: the key of the automated QA run of a review item's deep review (Task
+    /// 17d), which asks no Question: the run's order carries a Question id. Never empty.
+    #[must_use]
+    pub(crate) fn of_deep_qa(item: &ItemId) -> Self {
+        Self(format!("deep-qa-{item}"))
+    }
+
     /// `<request>-draft`: the one issue draft of the `request` doc (`issue_draft`, board 4.2),
     /// asked again under the same id after a refused create (its `askedAt` tells the askings
     /// apart). Never empty, so it needs no check.

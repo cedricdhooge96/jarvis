@@ -149,6 +149,7 @@ fn samples() -> Vec<Work> {
             parts: Vec::new(),
         },
         Work::ServeQa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item.clone(),
             host: None,
             worktree: std::path::PathBuf::from(".claude/worktrees/gh-15"),
@@ -156,8 +157,12 @@ fn samples() -> Vec<Work> {
             sha: "3f9a2c1d4e5f".to_owned(),
             env: Vec::new(),
         },
-        Work::StopQa { item: item.clone() },
+        Work::StopQa {
+            item: item.clone(),
+            target: crate::domain::qa_port::QaFor::Item,
+        },
         Work::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item.clone(),
             url: "n/a".to_owned(),
             sha: "3f9a2c1".to_owned(),
@@ -448,6 +453,7 @@ fn kind(work: &Work) -> &'static str {
         Work::StopQa { .. } => "stopQa",
         Work::Qa { .. } => "qa",
         Work::RunQa { .. } => "runQa",
+        Work::RunDeepQa { .. } => "runDeepQa",
         Work::CheckQaReady { .. } => "checkQaReady",
         Work::ReadReport { .. } => "readReport",
         Work::Comment { .. } => "comment",

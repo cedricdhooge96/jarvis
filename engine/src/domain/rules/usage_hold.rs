@@ -60,6 +60,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReviewPlan { .. }
         | Work::Qa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::RunReview { .. }
         | Work::AskFreshAgent { .. }
         | Work::RunOwnReview { .. }

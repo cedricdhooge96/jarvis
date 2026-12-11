@@ -500,6 +500,19 @@ mod tests {
         Ok(())
     }
 
+    /// Review desk Task 17d: the phone's Run QA on a deep review is the desktop's.
+    #[test]
+    fn a_remote_device_may_run_qa_on_a_deep_review() -> TestResult {
+        let qa = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-command-deep-review-qa.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&qa, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
     /// Review desk Task 15 (design §5.5): the phone's APPROVE n and its Confirm are the
     /// desktop's.
     #[test]

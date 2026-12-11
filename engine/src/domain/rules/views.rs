@@ -637,6 +637,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::ChangesRead { item, .. }
         | WorkOutcome::QuickRead { item, .. }
         | WorkOutcome::DeepReviewed { item, .. }
+        | WorkOutcome::DeepQaRan { item, .. }
         | WorkOutcome::Worker { item, .. }
         | WorkOutcome::Reviewed { item, .. }
         | WorkOutcome::ChecksRan { item, .. }

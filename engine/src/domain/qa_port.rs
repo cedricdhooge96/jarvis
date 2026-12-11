@@ -24,6 +24,11 @@
 //! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), at the
 //! answer of a QA card the engine served (the line `QA answered at <sha12>`,
 //! `checks::qa_answered`, ruling R19), or when the holder is blocked, stopped or ended.
+//!
+//! A deep review's QA (the Review desk, Task 17d, `deep_review::qa`) takes the same port in the
+//! same line: it holds it from its serve to its run's end and waits for it before, each derived
+//! from its `DeepQa` state ([`QaFor`], [`QaKind`]). Its server runs in `gh-<n>-deep`, keyed by the
+//! item and [`QaKind::Deep`], so it never replaces or stops the Item's own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,6 +68,50 @@ const WAIT_AT: &str = ": waits at ";
 
 /// The lead of the `next` of an Item that waits for the fixed QA port.
 pub(crate) const WAITS_FOR_THE_QA_PORT: &str = "waits for the QA port :";
+
+/// Whose QA a QA work serves (the Review desk, Task 17d): an Item's own, in its Worker's worktree,
+/// or a review item's deep review at `head`, in `gh-<n>-deep`. One author, server and runner
+/// serve both; only the rules that take their outcomes differ. A stored work of before Task 17d
+/// reads as the Item's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QaFor {
+    /// The Item's own QA (step 10).
+    #[default]
+    Item,
+    /// The deep review's QA at `head`, a full oid: an outcome of another head is stale.
+    Deep {
+        /// The head the deep review read.
+        head: String,
+    },
+}
+
+impl QaFor {
+    /// Whether it is an Item's own QA, for `skip_serializing_if`.
+    #[must_use]
+    pub fn is_item(&self) -> bool {
+        *self == Self::Item
+    }
+
+    /// Its kind: the key of its QA server beside the Item's id.
+    #[must_use]
+    pub fn kind(&self) -> QaKind {
+        match self {
+            Self::Item => QaKind::Item,
+            Self::Deep { .. } => QaKind::Deep,
+        }
+    }
+}
+
+/// The kind of a [`QaFor`]: an item may hold its own QA server and its deep review's at once,
+/// so a QA server, a holder of the QA port and a waiter are each keyed by the item and this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QaKind {
+    /// The Item's own QA.
+    Item,
+    /// Its deep review's QA.
+    Deep,
+}
 
 /// One environment value of a Worker's dev server (the Setup row `serverEnv`): its name and its
 /// value, where `{port}` is the server's port.
@@ -205,19 +254,42 @@ pub(crate) fn holds_the_port(item: &Item) -> bool {
         && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
 }
 
-/// The Items whose QA server the engine may keep running (bounded resources, Task 11): each in
-/// its QA step that holds its QA port ([`holds_the_port`]: the server started since its newest
-/// `READY:`, its Worker lives, and it is not blocked or ended). The executor stops the QA
-/// server of every other Item: one that left its QA step, was blocked, stopped or ended.
+/// The QA servers the engine may keep running (bounded resources, Task 11): each Item's in its
+/// QA step that holds its QA port ([`holds_the_port`]: the server started since its newest
+/// `READY:`, its Worker lives, and it is not blocked or ended), and each deep review's whose QA
+/// holds the port (Task 17d, `deep_review::qa::holds_the_port`: at the PR's head, its item not
+/// ended). The executor stops every other one.
 #[must_use]
-pub fn qa_servers_wanted(state: &HudState) -> BTreeSet<ItemId> {
+pub fn qa_servers_wanted(state: &HudState) -> BTreeSet<(ItemId, QaKind)> {
     state
         .items
         .iter()
         .filter(|(_, item)| item.step == Some(FlowStep::Qa) && holds_the_port(item))
-        .map(|(id, _)| id.clone())
+        .map(|(id, _)| (id.clone(), QaKind::Item))
+        .chain(super::deep_review::qa::servers_wanted(state).map(|id| (id.clone(), QaKind::Deep)))
         .collect()
 }
+
+/// Whether `item`'s QA of `kind` holds the QA port: its own ([`holds_the_port`]) or its deep
+/// review's. One rule for both, so an Item and a deep review wait for each other in one line.
+fn holds(item: &Item, kind: QaKind) -> bool {
+    match kind {
+        QaKind::Item => holds_the_port(item),
+        QaKind::Deep => super::deep_review::qa::holds_the_port(item),
+    }
+}
+
+/// When `item`'s QA of `kind` began to wait for the fixed QA port, on which port, at which
+/// commit: its own ([`waiting_at`]) or its deep review's.
+fn waits(item: &Item, kind: QaKind) -> Option<(u64, u16, String)> {
+    match kind {
+        QaKind::Item => waiting_at(item),
+        QaKind::Deep => super::deep_review::qa::waiting_at(item),
+    }
+}
+
+/// Both kinds of QA, in the order a tie between them is broken.
+const KINDS: [QaKind; 2] = [QaKind::Item, QaKind::Deep];
 
 /// Every Item of the workspace: the view's (as this commit leaves them), then those of
 /// `workspace` (the whole state before it, `WorkContext::workspace`) outside the view.
@@ -232,18 +304,20 @@ fn whole<'a>(
     view.items.iter().chain(outside)
 }
 
-/// The Item other than `id` that holds the fixed QA port `port`, over the whole workspace
-/// ([`whole`]): in its QA on a repository whose fixed QA port is `port`.
+/// The Item that holds the fixed QA port `port` with a QA other than `id`'s of `kind`, over the
+/// whole workspace ([`whole`]): its own QA or its deep review's, on a repository whose fixed QA
+/// port is `port`.
 #[must_use]
 pub(crate) fn holder<'a>(
     (view, workspace): (&'a HudState, Option<&'a HudState>),
     inbox: &BTreeMap<InboxId, InboxDoc>,
-    id: &ItemId,
+    (id, kind): (&ItemId, QaKind),
     port: u16,
 ) -> Option<&'a Item> {
     whole(view, workspace).find_map(|(other, item)| {
-        (other != id
-            && holds_the_port(item)
+        (KINDS
+            .into_iter()
+            .any(|held| (other, held) != (id, kind) && holds(item, held))
             && fixed_port(&setup_of(view, inbox, item.repo.as_str())) == Some(port))
         .then_some(item)
     })
@@ -254,6 +328,13 @@ pub(crate) fn holder<'a>(
 #[must_use]
 pub(crate) fn wait_line(port: u16, sha: &str) -> String {
     format!("{WAIT_LEAD}{port}{WAIT_AT}{}", sha12(sha))
+}
+
+/// The port and commit of a [`wait_line`]; none for any other line.
+#[must_use]
+pub(crate) fn wait_of(line: &str) -> Option<(u16, String)> {
+    let (port, sha) = line.strip_prefix(WAIT_LEAD)?.split_once(WAIT_AT)?;
+    Some((port.parse().ok()?, sha.to_owned()))
 }
 
 /// The `next` of an Item that waits for the QA port `port`, with the Item that holds it.
@@ -299,34 +380,39 @@ pub(crate) enum Turn {
     Wait(String),
 }
 
-/// What each Item of `view` that waits for a fixed QA port does at a commit, with its port and
-/// commit: for each port, the Item of the whole workspace that waited longest serves once no
-/// Item holds the port ([`holder`]); every other one waits on, its `next` naming the holder.
-/// An Item of another view that waited longer gets the port at that view's dispatch.
+/// What each QA of `view` that waits for a fixed QA port does at a commit, an Item's own or a
+/// deep review's (Task 17d), with its port and commit: for each port, the QA of the whole
+/// workspace that waited longest serves once no other QA holds the port ([`holder`]); every
+/// other one waits on, its `next` naming the holder. A QA of another view that waited longer
+/// gets the port at that view's dispatch.
 #[must_use]
 pub(crate) fn turns(
     (view, workspace): (&HudState, Option<&HudState>),
     inbox: &BTreeMap<InboxId, InboxDoc>,
-) -> Vec<(ItemId, u16, String, Turn)> {
-    let mut first: BTreeMap<u16, (u64, &ItemId)> = BTreeMap::new();
+) -> Vec<(ItemId, QaKind, u16, String, Turn)> {
+    let mut first: BTreeMap<u16, (u64, (&ItemId, QaKind))> = BTreeMap::new();
     for (id, item) in whole(view, workspace) {
-        if let Some((at, port, _)) = waiting_at(item)
-            && first.get(&port).is_none_or(|(since, _)| at < *since)
-        {
-            first.insert(port, (at, id));
+        for kind in KINDS {
+            if let Some((at, port, _)) = waits(item, kind)
+                && first.get(&port).is_none_or(|(since, _)| at < *since)
+            {
+                first.insert(port, (at, (id, kind)));
+            }
         }
     }
     view.items
         .iter()
-        .filter_map(|(id, item)| {
-            let (_, port, sha) = waiting_at(item)?;
-            let held = holder((view, workspace), inbox, id, port);
-            let turn = if held.is_none() && first.get(&port).is_some_and(|(_, at)| *at == id) {
-                Turn::Serve
-            } else {
-                Turn::Wait(waits_next(port, held))
-            };
-            Some((id.clone(), port, sha, turn))
+        .flat_map(|(id, item)| KINDS.into_iter().map(move |kind| (id, item, kind)))
+        .filter_map(|(id, item, kind)| {
+            let (_, port, sha) = waits(item, kind)?;
+            let held = holder((view, workspace), inbox, (id, kind), port);
+            let turn =
+                if held.is_none() && first.get(&port).is_some_and(|(_, at)| *at == (id, kind)) {
+                    Turn::Serve
+                } else {
+                    Turn::Wait(waits_next(port, held))
+                };
+            Some((id.clone(), kind, port, sha, turn))
         })
         .collect()
 }
@@ -400,14 +486,32 @@ pub(crate) fn serve_qa_work(
     env: &[ServerEnvValue],
 ) -> Option<super::rules::Work> {
     let name = super::worker::WorkerName::of_item(item)?;
-    Some(super::rules::Work::ServeQa {
+    Some(serve_qa_in(
+        id,
+        item,
+        (&name, QaFor::Item),
+        (sha, port, env),
+    ))
+}
+
+/// The engine's start of a QA server for `target` of item `id` in the worktree `name`, at `sha`
+/// on `port` with `env`, on the item's machine: one serve for an Item's QA and a deep review's.
+#[must_use]
+pub(crate) fn serve_qa_in(
+    id: &ItemId,
+    item: &Item,
+    (name, target): (&super::worker::WorkerName, QaFor),
+    (sha, port, env): (&str, u16, &[ServerEnvValue]),
+) -> super::rules::Work {
+    super::rules::Work::ServeQa {
         item: id.clone(),
         host: item.machine().cloned(),
-        worktree: std::path::PathBuf::from(super::worker::worktree_folder(&name)),
+        worktree: std::path::PathBuf::from(super::worker::worktree_folder(name)),
         port,
         sha: sha12(sha).to_owned(),
         env: env.to_vec(),
-    })
+        target,
+    }
 }
 
 /// The environment of the engine's QA server on `port`: `PORT`, then the Setup's `values`

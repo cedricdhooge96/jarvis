@@ -86,6 +86,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::Qa { .. }
         | Work::ServeQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::Serve { .. }
         | Work::DesignCheck { .. }
         | Work::Rate { .. }
@@ -196,7 +197,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::ReviewPlan { .. } => "reviews the plan",
         Work::Qa { .. } => "writes the QA plan",
         Work::ServeQa { .. } => "starts the QA server",
-        Work::RunQa { .. } => "runs automated QA",
+        Work::RunQa { .. } | Work::RunDeepQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
         Work::QuickRead { .. } => "reads the PR",
@@ -490,8 +491,9 @@ pub(crate) fn drop_held(
     ends: bool,
 ) -> Vec<Work> {
     // A deep review is no step of the agent: Stop the agent keeps it held, only an end drops it.
-    let goes =
-        |work: &Work| work.item() == Some(id) && (ends || !matches!(work, Work::DeepReview { .. }));
+    let goes = |work: &Work| {
+        work.item() == Some(id) && (ends || !super::super::deep_review::is_deep(work))
+    };
     // Its Ask me card goes too, with the work it holds (P4 Task 4).
     let asked = super::ask_me::drop_ask(state, id);
     // The usage hold's calls of the Item go too (final review I2): none carries a stop.
@@ -659,6 +661,10 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
     if let Work::DeepReview { head, .. } = work
         && (!super::super::deep_review::runs_at(item, head) || super::super::clean_up::ended(item))
     {
+        return false;
+    }
+    // A deep review's QA work goes only while that QA is in flight at its head (Task 17d).
+    if !super::super::deep_review::qa::still_wanted(item, work) {
         return false;
     }
     // A review send goes only while the item still holds that very send in flight: an ended

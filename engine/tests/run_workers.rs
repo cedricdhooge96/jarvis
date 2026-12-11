@@ -8428,3 +8428,107 @@ fn a_box_items_dev_server_and_its_qa_check_run_on_box() {
         }
     }
 }
+
+// Review desk Task 17d: QA on a deep review's worktree, through the real helper, the engine's
+// QA server, the fake QA author and the fake automated run.
+
+/// The review item of acme/api#482, which the fake's review search asks the user for.
+const DEEP_REVIEW: &str = "acme-api-482";
+
+/// The Reviews batch `b1` served again with #482 in it, the repositories set up on `rows`.
+fn reviews_with(site: &Site, fake: &testkit::github::FakeGithub, rows: &Value) -> (Engine, Value) {
+    common::serve_reviews(site, fake);
+    let mut engine = Engine::serve(site, fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(site);
+    site.set_up_on_every_serve(rows);
+    let mut engine = Engine::serve(site, fake);
+    let listed = engine.until(|frame| item(frame, DEEP_REVIEW)["class"] == "in-review");
+    (engine, listed)
+}
+
+#[test]
+fn a_deep_review_qa_runs_end_to_end_with_no_qa_card() {
+    let site = Site::new();
+    let dev = DevServer::new(&site);
+    let fake = fake();
+    // `free_ports(17)` claimed the server's port and the 16 after it.
+    let qa_port = dev.port + 16;
+    let mut rows = dev.setup("server.mjs");
+    rows["qaPort"] = json!(qa_port);
+    let (mut engine, listed) = reviews_with(&site, &fake, &rows);
+    let head = item(&listed, DEEP_REVIEW)["requestedReview"]["head"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let worktree = site.clone_path("api").join(".claude/worktrees/gh-482-deep");
+    fs::create_dir_all(&worktree).unwrap();
+    site.qa_as(DEEP_REVIEW, Some(&json!({})));
+    site.qa_run_as(
+        DEEP_REVIEW,
+        &json!({"tests": {"QA2": {"verdict": "failed", "evidence": "The list was empty."}}}),
+    );
+    // A deep review whose draft is ready at the head Start opened.
+    engine.send(
+        &json!({"type": "dev.apply", "req": "deep", "patch": {"items": {DEEP_REVIEW: {
+        "requestedReview": {"headInFork": false,
+            "started": {"head": head, "request": 0, "card": "b1-1",
+                "at": "2026-11-01T12:00:00.000Z", "automatic": false, "answered": false},
+            "deep": {"head": head, "state": "ready", "worktree": "gh-482-deep",
+                "draft": {"summary": "No findings.", "threads": [], "proposed": "approve"}}}}}}}),
+    );
+    engine.until(|frame| item(frame, DEEP_REVIEW)["requestedReview"]["deep"]["state"] == "ready");
+
+    engine.send(
+        &json!({"type": "inbox.add", "req": "qa", "id": "1793534400030-command-q",
+        "doc": {"kind": "command", "type": "deepReviewQa", "item": DEEP_REVIEW,
+            "at": "2026-11-01T12:10:00.000Z", "doneAt": null, "note": null}}),
+    );
+    let done = engine.until(|frame| {
+        let state = &item(frame, DEEP_REVIEW)["requestedReview"]["deep"]["qa"]["state"];
+        state == "done" || state == "failed"
+    });
+
+    let qa = &item(&done, DEEP_REVIEW)["requestedReview"]["deep"]["qa"];
+    assert_eq!(qa["state"], "done", "{qa}");
+    assert_eq!(qa["url"], format!("http://localhost:{qa_port}/"));
+    assert_eq!(
+        qa["verdicts"],
+        json!([
+            ["Criterion 1 by hand", "pass"],
+            ["Criterion 2 by hand", "fail"]
+        ])
+    );
+    assert_eq!(
+        qa["tests"][1]["automated"]["evidence"],
+        "The list was empty."
+    );
+    // No QA card: the verdicts are the draft's.
+    assert!(
+        done["state"]["questions"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|question| question["kind"] != "qa"),
+        "{}",
+        done["state"]["questions"]
+    );
+    // The author and the run worked in the deep review's worktree.
+    let authors = site.qa_calls();
+    assert_eq!(authors.len(), 1, "{authors:#?}");
+    assert_eq!(authors[0]["cwd"], json!(worktree));
+    let runs = site.qa_run_calls();
+    assert_eq!(runs.len(), 1, "{runs:#?}");
+    assert_eq!(runs[0]["cwd"], json!(worktree));
+    // The run's end stops the server.
+    let deadline = std::time::Instant::now() + WAIT;
+    while std::net::TcpStream::connect(("127.0.0.1", qa_port)).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the QA server still listens"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

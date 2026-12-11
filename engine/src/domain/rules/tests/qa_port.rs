@@ -82,6 +82,7 @@ fn serves(patch: &Patch) -> Vec<(String, u16, String, Vec<String>)> {
         .iter()
         .filter_map(|work| match work {
             Work::ServeQa {
+                target: crate::domain::qa_port::QaFor::Item,
                 item,
                 port,
                 sha,

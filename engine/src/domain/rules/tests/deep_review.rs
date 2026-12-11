@@ -1297,3 +1297,439 @@ fn a_thread_on_a_context_line_moves_into_the_summary() {
         sent[0].2
     );
 }
+
+// Task 17d: QA on a deep review's worktree, on demand. The verdicts land in the draft's QA; no
+// QA card is asked, and the server holds the fixed QA port in one line with the Items' QA.
+
+mod qa {
+    use super::*;
+
+    use crate::domain::deep_review::qa::{FORK, NO_FIXED_PORT};
+    use crate::domain::qa::{QaOutcome, QaPlan};
+    use crate::domain::qa_port::{QaFor, QaKind, qa_servers_wanted};
+    use crate::domain::qa_run::RanTest;
+    use crate::domain::question::{QaRunVerdict, QaTest, QaVerdict};
+    use crate::domain::review_items::{DeepQaState, DeepReview, ReviewDraft};
+
+    /// A second review item of acme/api, opened at [`HEAD`] too.
+    const OTHER: &str = "acme-api-483";
+
+    /// acme/api's Setup: a dev server that names its port, and the fixed QA port 3000 when
+    /// `fixed`.
+    fn rows(fixed: bool) -> Value {
+        let mut rows = crate::domain::examples::dev_rows(4111);
+        if fixed {
+            rows["qaPort"] = json!(3000);
+        }
+        rows
+    }
+
+    /// `state`'s review item `id` with a deep review's draft ready at [`HEAD`].
+    fn draft_ready(state: &mut HudState, id: &str) {
+        let review = state
+            .items
+            .get_mut(&item_id(id))
+            .unwrap()
+            .requested_review
+            .as_mut()
+            .unwrap();
+        review.deep = Some(DeepReview {
+            head: HEAD.to_owned(),
+            state: DeepState::Ready,
+            draft: Some(ReviewDraft {
+                summary: "No findings.".to_owned(),
+                threads: Vec::new(),
+                proposed: ReviewEvent::Approve,
+            }),
+            qa: None,
+            worktree: format!("gh-{}-deep", &id[8..]),
+            diff_lines: None,
+        });
+    }
+
+    /// #482 with its draft ready at [`HEAD`], its repository set up with `rows`.
+    fn ready(rows: Value) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+        let (mut state, inbox) = opened(&[claude()]);
+        crate::domain::examples::set_up(&mut state, "acme/api", rows);
+        draft_ready(&mut state, REVIEW);
+        (state, inbox)
+    }
+
+    /// The user's Run QA press on review item `id`.
+    fn press(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, id: &str) -> Patch {
+        let (doc_id, doc) = command("deepReviewQa", Some(id));
+        taken_patch(state, inbox, &doc_id, &doc)
+    }
+
+    fn qa_of(state: &HudState, id: &str) -> crate::domain::review_items::DeepQa {
+        state.items[&item_id(id)]
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .deep
+            .as_ref()
+            .unwrap()
+            .qa
+            .clone()
+            .unwrap()
+    }
+
+    fn deep() -> QaFor {
+        QaFor::Deep {
+            head: HEAD.to_owned(),
+        }
+    }
+
+    /// Each QA server `work` starts: its item, worktree, port and whose QA.
+    fn serves(work: &[Work]) -> Vec<(String, PathBuf, u16, QaFor)> {
+        work.iter()
+            .filter_map(|work| match work {
+                Work::ServeQa {
+                    item,
+                    worktree,
+                    port,
+                    target,
+                    ..
+                } => Some((item.to_string(), worktree.clone(), *port, target.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn outcome(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, o: WorkOutcome) -> Patch {
+        apply_at(state, inbox, &result(START, o)).unwrap()
+    }
+
+    fn served(id: &str) -> WorkOutcome {
+        WorkOutcome::QaServed {
+            item: item_id(id),
+            sha: HEAD[..12].to_owned(),
+            target: deep(),
+            outcome: Ok("http://localhost:3000".to_owned()),
+        }
+    }
+
+    fn test(id: &str, title: &str) -> QaTest {
+        QaTest {
+            id: id.to_owned(),
+            criterion: "A1".to_owned(),
+            role: "developer".to_owned(),
+            title: title.to_owned(),
+            steps: vec!["Open /".to_owned()],
+            expected: "it shows".to_owned(),
+            result: None,
+            kept: None,
+            why: None,
+            automated: None,
+            by: None,
+        }
+    }
+
+    fn authored(id: &str) -> WorkOutcome {
+        WorkOutcome::Qa {
+            item: item_id(id),
+            url: "http://localhost:3000".to_owned(),
+            sha: HEAD.to_owned(),
+            round: 1,
+            target: deep(),
+            outcome: QaOutcome::Plan(QaPlan {
+                question: "Test the list: 3 tests".to_owned(),
+                evidence: "The diff sorts the list.".to_owned(),
+                login: String::new(),
+                tests: vec![
+                    test("QA1", "the list shows"),
+                    test("QA2", "the list sorts"),
+                    test("QA3", "the export works"),
+                ],
+                serve: None,
+            }),
+        }
+    }
+
+    fn ran(id: &str) -> WorkOutcome {
+        let answer = |test: &str, verdict| RanTest {
+            id: test.to_owned(),
+            verdict,
+            evidence: format!("{test}: seen"),
+            shot: None,
+        };
+        WorkOutcome::DeepQaRan {
+            item: item_id(id),
+            head: HEAD.to_owned(),
+            at: now(),
+            outcome: Ok(vec![
+                answer("QA1", QaRunVerdict::Passed),
+                answer("QA2", QaRunVerdict::Failed),
+                answer("QA3", QaRunVerdict::Blocked),
+            ]),
+        }
+    }
+
+    /// Each stop of a deep review's QA server `work` sends.
+    fn deep_stops(work: &[Work]) -> usize {
+        work.iter()
+            .filter(|work| {
+                matches!(work, Work::StopQa { target: QaFor::Deep { head }, .. } if head == HEAD)
+            })
+            .count()
+    }
+
+    /// The press, then the serve, the author and the run, each on the state the one before left.
+    fn through_the_run(
+        state: &HudState,
+        inbox: &BTreeMap<InboxId, InboxDoc>,
+    ) -> (Vec<Patch>, HudState) {
+        let mut patches = vec![press(state, inbox, REVIEW)];
+        for o in [served(REVIEW), authored(REVIEW), ran(REVIEW)] {
+            let before = patches.last().unwrap().state.clone().unwrap();
+            patches.push(outcome(&before, inbox, o));
+        }
+        let last = patches.last().unwrap().state.clone().unwrap();
+        (patches, last)
+    }
+
+    /// The press serves the deep review's head in `gh-482-deep` on the fixed QA port, its server
+    /// keyed as the deep review's.
+    #[test]
+    fn run_qa_serves_the_deep_worktree_on_the_qa_port() {
+        let (state, inbox) = ready(rows(true));
+
+        let patch = press(&state, &inbox, REVIEW);
+
+        assert_eq!(
+            serves(&patch.work),
+            [(
+                REVIEW.to_owned(),
+                PathBuf::from(".claude/worktrees/gh-482-deep"),
+                3000,
+                deep()
+            )]
+        );
+        let next = patch.state.unwrap();
+        assert_eq!(qa_of(&next, REVIEW).state, DeepQaState::Serving);
+        assert!(qa_servers_wanted(&next).contains(&(item_id(REVIEW), QaKind::Deep)));
+        assert!(!qa_servers_wanted(&next).contains(&(item_id(REVIEW), QaKind::Item)));
+    }
+
+    /// With no fixed QA port a deep review has no port to serve on: the QA fails with why, and
+    /// nothing is served.
+    #[test]
+    fn run_qa_with_no_fixed_port_fails_with_why() {
+        let (state, inbox) = ready(rows(false));
+
+        let patch = press(&state, &inbox, REVIEW);
+
+        assert_eq!(serves(&patch.work), []);
+        let qa = qa_of(&patch.state.unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert_eq!(qa.error.as_deref(), Some(NO_FIXED_PORT));
+    }
+
+    /// The server's address asks the QA author in the deep worktree, its tests the automated
+    /// run, and the run's verdicts land in the draft's QA: a test it could not do has none.
+    #[test]
+    fn run_qa_fills_the_drafts_qa() {
+        let (state, inbox) = ready(rows(true));
+
+        let (patches, last) = through_the_run(&state, &inbox);
+
+        assert!(patches[1].work.iter().any(|work| matches!(work,
+            Work::Qa { target, url, sha, .. }
+                if *target == deep() && url == "http://localhost:3000" && sha == HEAD)));
+        assert!(patches[2].work.iter().any(|work| matches!(work,
+            Work::RunDeepQa { head, .. } if head == HEAD)));
+        let qa = qa_of(&last, REVIEW);
+        assert_eq!(qa.state, DeepQaState::Done);
+        assert_eq!(qa.url.as_deref(), Some("http://localhost:3000"));
+        assert_eq!(
+            qa.verdicts,
+            [
+                ("the list shows".to_owned(), QaVerdict::Pass),
+                ("the list sorts".to_owned(), QaVerdict::Fail),
+            ]
+        );
+        assert_eq!(
+            qa.tests[2].automated.as_ref().map(|r| r.verdict),
+            Some(QaRunVerdict::Blocked)
+        );
+        assert!(
+            last.items[&item_id(REVIEW)]
+                .history
+                .iter()
+                .any(|(_, line)| line == "deep review QA: 1 passed, 1 failed, 1 could not run")
+        );
+    }
+
+    /// No step of the run asks a Question, and the item's `next` stays the user's.
+    #[test]
+    fn run_qa_asks_no_qa_card() {
+        let (state, inbox) = ready(rows(true));
+        let before = state.items[&item_id(REVIEW)].next.clone();
+
+        let (patches, last) = through_the_run(&state, &inbox);
+
+        assert!(patches.iter().all(|patch| patch.asked.is_empty()));
+        assert!(
+            !last
+                .questions
+                .values()
+                .any(|question| matches!(question, Question::Qa { .. }))
+        );
+        assert_eq!(last.items[&item_id(REVIEW)].next, before);
+    }
+
+    /// The run's end stops the server, and the state wants it no longer.
+    #[test]
+    fn the_qa_server_stops_when_the_run_ends() {
+        let (state, inbox) = ready(rows(true));
+
+        let (patches, last) = through_the_run(&state, &inbox);
+
+        assert_eq!(deep_stops(&patches[3].work), 1);
+        assert!(!qa_servers_wanted(&last).contains(&(item_id(REVIEW), QaKind::Deep)));
+    }
+
+    /// A push moves the head while the QA runs: the server is wanted no longer, and the run's
+    /// late outcome fails the QA instead of filling it.
+    #[test]
+    fn a_moved_head_stops_the_server() {
+        let (state, inbox) = ready(rows(true));
+        let mut running = press(&state, &inbox, REVIEW).state.unwrap();
+        review_mut(&mut running).head = NEWER.to_owned();
+
+        assert!(!qa_servers_wanted(&running).contains(&(item_id(REVIEW), QaKind::Deep)));
+        let late = outcome(&running, &inbox, served(REVIEW));
+        let qa = qa_of(late.state.as_ref().unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert_eq!(deep_stops(&late.work), 1);
+    }
+
+    /// A deep review's QA waits for the fixed QA port while another holds it, in one line with
+    /// the Items' QA, and the holder's end gives it the port.
+    #[test]
+    fn a_second_item_waits_for_the_qa_port() {
+        let (mut state, inbox) = ready(rows(true));
+        let mut other = state.items[&item_id(REVIEW)].clone();
+        other.n = crate::domain::ItemNumber::Int(483);
+        state.items.insert(item_id(OTHER), other);
+        draft_ready(&mut state, OTHER);
+        let holding = press(&state, &inbox, OTHER).state.unwrap();
+        assert_eq!(qa_of(&holding, OTHER).state, DeepQaState::Serving);
+
+        let waiting = press(&holding, &inbox, REVIEW);
+
+        assert_eq!(serves(&waiting.work), []);
+        let waiting = waiting.state.unwrap();
+        assert_eq!(qa_of(&waiting, REVIEW).state, DeepQaState::Waiting);
+        let failed = outcome(
+            &waiting,
+            &inbox,
+            WorkOutcome::QaServed {
+                item: item_id(OTHER),
+                sha: HEAD[..12].to_owned(),
+                target: deep(),
+                outcome: Err("it ended".to_owned()),
+            },
+        );
+        assert_eq!(serves(&failed.work).len(), 1, "{:?}", failed.work);
+        assert_eq!(serves(&failed.work)[0].0, REVIEW);
+    }
+
+    /// A head that may run no code is refused before it is stored: no serve, author or run.
+    #[test]
+    fn run_qa_on_a_fork_head_is_refused() {
+        let (mut state, inbox) = ready(rows(true));
+        review_mut(&mut state).head_in_fork = Some(true);
+        let (doc_id, doc) = command("deepReviewQa", Some(REVIEW));
+
+        assert_eq!(
+            crate::domain::deep_review::qa_refusal(&state, &inbox, &doc_id, &doc).as_deref(),
+            Some(FORK)
+        );
+    }
+
+    /// Under the write guard the press is a line, and nothing is served.
+    #[test]
+    fn under_the_guard_run_qa_serves_nothing() {
+        let (state, inbox) = ready(rows(true));
+        let (doc_id, doc) = command("deepReviewQa", Some(REVIEW));
+
+        let patch = taken_guarded(&state, &inbox, &doc_id, &doc);
+
+        assert_eq!(serves(&patch.work), []);
+        let next = patch.state.unwrap();
+        assert!(review_of(&next).deep.as_ref().unwrap().qa.is_none());
+    }
+
+    /// A QA in flight when the engine stops fails at its start: its outcome died with it, and a
+    /// QA left in flight would hold the port for good.
+    #[test]
+    fn a_qa_in_flight_fails_at_the_engines_start() {
+        let (state, inbox) = ready(rows(true));
+        let running = press(&state, &inbox, REVIEW).state.unwrap();
+
+        let started = in_context(&now(), &[], |ctx| {
+            crate::domain::deep_review::lost(&running, &inbox, ctx)
+        });
+
+        let qa = qa_of(started.state.as_ref().unwrap(), REVIEW);
+        assert_eq!(qa.state, DeepQaState::Failed);
+        assert!(
+            !qa_servers_wanted(started.state.as_ref().unwrap())
+                .contains(&(item_id(REVIEW), QaKind::Deep))
+        );
+    }
+
+    fn runs(work: &[Work]) -> usize {
+        work.iter()
+            .filter(|work| matches!(work, Work::RunDeepQa { .. }))
+            .count()
+    }
+
+    /// The pause and the usage hold hold the paid run as they hold a card's, and Resume hands it
+    /// out once; a run whose QA failed meanwhile goes no more.
+    #[test]
+    fn the_pause_and_the_usage_hold_hold_the_run() {
+        let (state, inbox) = ready(rows(true));
+        let served = outcome(
+            &press(&state, &inbox, REVIEW).state.unwrap(),
+            &inbox,
+            served(REVIEW),
+        )
+        .state
+        .unwrap();
+        let mut paused = served.clone();
+        paused.workspace.paused = Some(serde_json::from_value(json!({"at": NOW})).unwrap());
+
+        let held = outcome(&paused, &inbox, authored(REVIEW));
+
+        assert_eq!(runs(&held.work), 0);
+        let held = held.state.unwrap();
+        assert_eq!(runs(&held.workspace.paused.as_ref().unwrap().held), 1);
+        assert_eq!(runs(&resume(&held, &inbox).work), 1);
+        let mut moved = held.clone();
+        review_mut(&mut moved).head = NEWER.to_owned();
+        assert_eq!(runs(&resume(&moved, &inbox).work), 0, "no longer wanted");
+
+        let reading = with_reading(served, Some(97), None, NOW);
+        let held = outcome(&reading, &inbox, authored(REVIEW));
+        assert_eq!(runs(&held.work), 0);
+        assert_eq!(runs(&held.state.unwrap().workspace.usage_held.held), 1);
+    }
+
+    /// A skip of the PR drops its held QA work and fails the QA, so it holds the port no more.
+    #[test]
+    fn a_skip_drops_a_held_run_and_fails_the_qa() {
+        let (state, inbox) = ready(rows(true));
+        let mut paused = press(&state, &inbox, REVIEW).state.unwrap();
+        paused.workspace.paused = Some(serde_json::from_value(json!({"at": NOW})).unwrap());
+        let held = outcome(&paused, &inbox, served(REVIEW)).state.unwrap();
+        let mut ended = held.clone();
+        let dropped =
+            crate::domain::rules::pause::drop_held(&mut ended, &item_id(REVIEW), &now(), true);
+
+        assert!(dropped.iter().all(|work| !matches!(work, Work::Qa { .. })));
+        assert_eq!(ended.workspace.paused.as_ref().unwrap().held, []);
+        assert_eq!(qa_of(&ended, REVIEW).state, DeepQaState::Failed);
+    }
+}

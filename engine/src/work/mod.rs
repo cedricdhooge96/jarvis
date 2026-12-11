@@ -222,6 +222,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ServeQa { .. }
         | Work::StopQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
@@ -453,10 +454,15 @@ pub enum WorkCommand {
     /// The start of an Item's QA server ([`Work::ServeQa`], bounded resources Task 11), sent as
     /// a start is.
     ServeQa(Box<QaServeOrder>),
-    /// The stop of an Item's QA server ([`Work::StopQa`]), sent as a start is.
-    StopQa(ItemId),
+    /// The stop of an Item's QA server or its deep review's ([`Work::StopQa`]), sent as a start
+    /// is.
+    StopQa(workers::QaServerKey),
     /// An automated QA run of a `qa` card ([`Work::RunQa`], issue #67), sent as a start is.
     QaRun(Box<QaRunOrder>),
+    /// The automated QA run of a deep review at the head (a full oid) beside it
+    /// ([`Work::RunDeepQa`], Task 17d): the card's run with no card, whose outcome the executor
+    /// carries back as [`WorkOutcome::DeepQaRan`].
+    DeepQaRun(Box<QaRunOrder>, String),
     /// A QA card's readiness check ([`Work::CheckQaReady`], issue #84), sent as a start is.
     QaReady(Box<QaReadyOrder>),
     /// A design check of a followed PR ([`Work::DesignCheck`]), sent as a start is.
@@ -941,6 +947,7 @@ async fn run_loop(
                     | WorkCommand::Relay(_)
                     | WorkCommand::Qa(_)
                     | WorkCommand::QaRun(_)
+                    | WorkCommand::DeepQaRun(..)
                     | WorkCommand::QaReady(_)
                     | WorkCommand::Checks(_)
                     | WorkCommand::Review(_)
@@ -1057,11 +1064,13 @@ async fn run_loop(
 }
 
 /// A QA author's call in flight: what its outcome names, so a panicked one still lands.
+#[derive(Clone)]
 pub(super) struct Authoring {
     item: ItemId,
     url: String,
     sha: String,
     round: u32,
+    target: crate::domain::qa_port::QaFor,
 }
 
 impl Authoring {
@@ -1071,12 +1080,17 @@ impl Authoring {
             url: order.url.clone(),
             sha: order.sha.clone(),
             round: order.round,
+            target: order.target.clone(),
         }
     }
 
-    /// Whether `other` is the same call: the same Item, commit and round.
+    /// Whether `other` is the same call: the same Item, commit, round and QA (its own, or its
+    /// deep review's).
     pub(super) fn same(&self, other: &Self) -> bool {
-        self.item == other.item && self.sha == other.sha && self.round == other.round
+        self.item == other.item
+            && self.sha == other.sha
+            && self.round == other.round
+            && self.target.kind() == other.target.kind()
     }
 }
 

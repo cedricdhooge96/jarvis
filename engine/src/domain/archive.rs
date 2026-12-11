@@ -441,6 +441,7 @@ mod tests {
         let held = || {
             vec![crate::domain::rules::Work::StopQa {
                 item: id("acme-demo-2"),
+                target: crate::domain::qa_port::QaFor::Item,
             }]
         };
         let mut paused = done_batch();
@@ -466,6 +467,7 @@ mod tests {
         loose.session_logs.push(record("acme-demo-3", true));
         loose.workspace.usage_held.held = vec![crate::domain::rules::Work::StopQa {
             item: id("acme-demo-3"),
+            target: crate::domain::qa_port::QaFor::Item,
         }];
         assert_eq!(
             due(&loose, &BTreeMap::new(), &now_after(60)).items,

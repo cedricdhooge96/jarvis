@@ -1184,6 +1184,12 @@ fn take_a_command(
                 Err(note) => return only(note),
             }
         }
+        CommandType::DeepReviewQa => {
+            match super::deep_review::qa::take((state, inbox), item_id, &mut next, now, guarded) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
         CommandType::Pause
         | CommandType::Resume
         | CommandType::StopAgent

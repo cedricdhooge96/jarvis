@@ -368,7 +368,10 @@ pub(crate) fn after_plan(
     worker.answers_at_qa = true;
     let mut work = Vec::new();
     if stops {
-        work.push(Work::StopQa { item: item.clone() });
+        work.push(Work::StopQa {
+            item: item.clone(),
+            target: super::qa_port::QaFor::Item,
+        });
     }
     work.extend(pending_work(item, worker, false));
     it.next = Some(serving_next(&serve));

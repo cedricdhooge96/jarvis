@@ -27,6 +27,12 @@
 //!   ([`not_run`]), and one an engine restart cut off ([`lost`], once at the engine's start).
 //!   A running deep review or its draft or failure at the head keeps the row out of the fast
 //!   lane (`fast_lane`): the user asked for a closer look.
+//! - QA on its worktree (Task 17d, [`qa`]): the `deepReviewQa` command on a ready draft at the
+//!   head serves the head, asks the QA author and runs the automated QA there; the verdicts land
+//!   in the draft's QA, with no QA card. A head that may run no code is refused
+//!   ([`qa_refusal`]).
+
+pub mod qa;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -286,6 +292,7 @@ fn running(item: &Item) -> Option<&DeepReview> {
 /// running with no outcome to come would refuse every later press and keep its worktree from
 /// the clean up. Any other work changes nothing.
 pub(crate) fn not_run(state: &mut HudState, work: &Work, now: &Timestamp) {
+    qa::not_run(state, work, now);
     let Work::DeepReview { item, head, .. } = work else {
         return;
     };
@@ -311,6 +318,9 @@ pub(crate) fn lost(
     let mut next = state.clone();
     let mut work = Vec::new();
     for (id, item) in &mut next.items {
+        if !held(state, id) {
+            qa::lost(item, now);
+        }
         if held(state, id) || !runs(item) {
             continue;
         }
@@ -344,7 +354,39 @@ fn held(state: &HudState, id: &ItemId) -> bool {
     paused
         .iter()
         .chain(&state.workspace.usage_held.held)
-        .any(|work| matches!(work, Work::DeepReview { item, .. } if item == id))
+        .any(|work| is_deep(work) && work.item() == Some(id))
+}
+
+/// Whether `work` is a deep review's: its run, or its QA's serve, author or run. No step of an
+/// agent: Stop the agent keeps it held, only the item's end drops it.
+#[must_use]
+pub(crate) fn is_deep(work: &Work) -> bool {
+    matches!(work, Work::DeepReview { .. }) || qa::head_of(work).is_some()
+}
+
+/// Why a `deepReviewQa` doc is refused before it is stored: its item's head may run no code (a
+/// fork, or a fork state not read), so no QA server, author or run may touch it. A resend of a
+/// taken doc is the store's to answer.
+#[must_use]
+pub(crate) fn qa_refusal(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &InboxId,
+    doc: &InboxDoc,
+) -> Option<String> {
+    let InboxDoc::Command {
+        command: super::inbox::CommandType::DeepReviewQa,
+        item: Some(item),
+        ..
+    } = doc
+    else {
+        return None;
+    };
+    if inbox.contains_key(id) {
+        return None;
+    }
+    let item = state.items.get(item)?;
+    (item.requested_review.is_some() && !runs_code(item)).then(|| qa::FORK.to_owned())
 }
 
 /// `item`'s deep review failed at `now`, with `line`.

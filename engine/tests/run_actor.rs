@@ -877,3 +877,28 @@ async fn a_second_answer_to_a_review_card_sends_nothing() {
     );
     engine.close().await;
 }
+
+/// Review desk Task 17d: QA on a deep review of a head in a fork is refused before it is
+/// stored: no QA server, author or run ever touches a fork's code.
+#[tokio::test]
+async fn run_qa_on_a_fork_head_is_refused() {
+    let dir = with_an_open_review_card();
+    let mut store = stored(dir.path());
+    store["hud"]["items"]["acme-api-482"]["requestedReview"]["headInFork"] = json!(true);
+    std::fs::write(dir.path().join("store.json"), store.to_string()).unwrap();
+    let mut engine = Engine::start_in(dir).await;
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-command-q",
+            "doc": {"kind": "command", "type": "deepReviewQa", "item": "acme-api-482",
+                "at": "2026-12-07T10:05:00.000Z", "doneAt": null, "note": null}}))
+        .await;
+
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "the head is in a fork: no QA runs on it",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-command-q"), None);
+    engine.close().await;
+}

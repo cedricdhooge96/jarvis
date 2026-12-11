@@ -164,6 +164,7 @@ impl RatingQueue {
             | WorkCommand::ServeQa(_)
             | WorkCommand::StopQa(_)
             | WorkCommand::QaRun(_)
+            | WorkCommand::DeepQaRun(..)
             | WorkCommand::QaReady(_)
             | WorkCommand::Checks(_)
             | WorkCommand::Review(_)
@@ -227,6 +228,7 @@ impl RatingQueue {
                 | Work::ServeQa { .. }
                 | Work::StopQa { .. }
                 | Work::RunQa { .. }
+                | Work::RunDeepQa { .. }
                 | Work::CheckQaReady { .. }
                 | Work::Serve { .. }
                 | Work::ReadReport { .. }

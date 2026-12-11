@@ -679,12 +679,19 @@ pub enum Work {
         /// The Setup's environment values (`qa_port::ServerEnvValue`), `{port}` still in them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         env: Vec<qa_port::ServerEnvValue>,
+        /// Whose QA it serves (Task 17d): the Item's own, or its deep review's in `worktree`.
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Stop the QA server the engine started for an Item ([`Work::ServeQa`]): at the answer of
-    /// its QA card, and before a production preview takes its port. Nothing when none runs.
+    /// its QA card, and before a production preview takes its port; a deep review's at its QA's
+    /// end. Nothing when none runs.
     StopQa {
         /// The Item.
         item: ItemId,
+        /// Whose QA server: the Item's own or its deep review's (Task 17d).
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Run the QA author for a Worker's `QA:` line (spec §4, Manual QA): one `claude -p` on
     /// Sonnet in the Worker's worktree on its host (`work/qa.rs`), answered with
@@ -697,6 +704,9 @@ pub enum Work {
         url: String,
         /// The `QA:` line's commit.
         sha: String,
+        /// Whose QA it plans (Task 17d): a deep review's runs in `gh-<n>-deep`.
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Run the tests of Item `item`'s open `qa` Question `question` in a browser (issue #67,
     /// `qa_run`): one `claude -p` on the Item's machine (`work/qa_run.rs`), answered with
@@ -709,6 +719,19 @@ pub enum Work {
         /// Its open `qa` Question.
         question: QuestionId,
         /// When the run was asked.
+        at: Timestamp,
+    },
+    /// Run the tests the QA author wrote for review item `item`'s deep review at `head` in a
+    /// browser (Task 17d, `deep_review::qa::authored`): the automated QA run of [`Work::RunQa`]
+    /// in `gh-<n>-deep`, its url, commit and tests from `deep.qa`, not a Question. Answered with
+    /// [`WorkOutcome::DeepQaRan`]. A paid call: the usage hold, the pause and the write guard
+    /// hold it as they hold [`Work::RunQa`].
+    RunDeepQa {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head its deep review read.
+        head: String,
+        /// When the run was asked: the key of its work folder.
         at: Timestamp,
     },
     /// Check that the QA server of Item `item`'s open `qa` Question `question` is ready (issue
@@ -1427,8 +1450,9 @@ impl Work {
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
             | Self::ServeQa { item, .. }
-            | Self::StopQa { item }
+            | Self::StopQa { item, .. }
             | Self::RunQa { item, .. }
+            | Self::RunDeepQa { item, .. }
             | Self::CheckQaReady { item, .. }
             | Self::ReadReport { item, .. }
             | Self::FindIssues { item, .. }
@@ -1521,6 +1545,7 @@ impl Work {
             | Self::ServeQa { .. }
             | Self::StopQa { .. }
             | Self::RunQa { .. }
+            | Self::RunDeepQa { .. }
             // It reads the Worker's worktree (the saved session): the Worker side's.
             | Self::CheckQaReady { .. }
             | Self::DesignCheck { .. }
@@ -1616,6 +1641,7 @@ impl Work {
             // send" instead.
             | Self::ServeQa { .. }
             | Self::RunQa { .. }
+            | Self::RunDeepQa { .. }
             | Self::Trust { .. }
             | Self::TrustAtConnect { .. }
             | Self::ReadWindows { .. }
@@ -1887,6 +1913,8 @@ pub enum WorkOutcome {
         item: ItemId,
         /// The commit it serves.
         sha: String,
+        /// Whose QA it serves (Task 17d).
+        target: qa_port::QaFor,
         /// The server's address, or why it did not start.
         outcome: Result<String, String>,
     },
@@ -2064,6 +2092,8 @@ pub enum WorkOutcome {
         sha: String,
         /// The round the author planned.
         round: u32,
+        /// Whose QA it planned (Task 17d).
+        target: qa_port::QaFor,
         /// What came of it.
         outcome: QaOutcome,
     },
@@ -2075,6 +2105,18 @@ pub enum WorkOutcome {
         item: ItemId,
         /// Its `qa` Question.
         question: QuestionId,
+        /// When the run was asked.
+        at: Timestamp,
+        /// What came of it.
+        outcome: Result<Vec<qa_run::RanTest>, String>,
+    },
+    /// What the automated QA run of review item `item`'s deep review at `head`, asked at `at`,
+    /// came to ([`Work::RunDeepQa`], Task 17d): each test the run answered, or why it failed.
+    DeepQaRan {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head its deep review read.
+        head: String,
         /// When the run was asked.
         at: Timestamp,
         /// What came of it.
@@ -3435,11 +3477,35 @@ pub(crate) fn apply_in_view(
             (ctx.write_guard, ctx.workspace.unwrap_or(state)),
         ),
         WorkOutcome::DevServer { repo, outcome } => Some(dev_served(state, repo, outcome, now)),
+        // Task 17d: a deep review's QA outcomes are its own, never the Item's QA rules'.
+        WorkOutcome::QaServed {
+            item,
+            target: qa_port::QaFor::Deep { head },
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::served(
+            state, item, head, outcome, now,
+        )),
+        WorkOutcome::Qa {
+            item,
+            target: qa_port::QaFor::Deep { head },
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::authored(
+            state, item, head, outcome, now,
+        )),
+        WorkOutcome::DeepQaRan {
+            item,
+            head,
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::ran(state, item, head, outcome, now)),
         WorkOutcome::Qa {
             item,
             url,
             sha,
             round,
+            target: qa_port::QaFor::Item,
             outcome,
         } => qa_landed(
             state,
@@ -3468,9 +3534,12 @@ pub(crate) fn apply_in_view(
             state: Some(next),
             ..Patch::default()
         }),
-        WorkOutcome::QaServed { item, sha, outcome } => {
-            qa_served(state, inbox, (item, sha), outcome, ctx)
-        }
+        WorkOutcome::QaServed {
+            item,
+            sha,
+            target: qa_port::QaFor::Item,
+            outcome,
+        } => qa_served(state, inbox, (item, sha), outcome, ctx),
         WorkOutcome::ChecksRan {
             item,
             sha,
@@ -7597,11 +7666,7 @@ fn qa_after_serve(state: &HudState, repo: &RepoName) -> Vec<Work> {
         .filter(|(_, item)| item.repo.as_str() == repo.as_str() && waits_for_the_plan(item))
         .filter_map(|(id, item)| {
             let (url, sha) = qa::qa_line_of(item)?;
-            Some(Work::Qa {
-                item: id.clone(),
-                url,
-                sha,
-            })
+            Some(item_qa(id, url, sha))
         })
         .collect()
 }
@@ -7626,11 +7691,7 @@ pub(super) fn qa_asks(
         parts: qa_parts(state, inbox, item, &sha),
     }];
     if url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha) {
-        work.push(Work::Qa {
-            item: id.clone(),
-            url,
-            sha,
-        });
+        work.push(item_qa(id, url, sha));
     }
     Some(work)
 }
@@ -9162,9 +9223,22 @@ fn qa_serve(
     Some(vec![work])
 }
 
+/// The QA author's call for Item `id`'s own `QA: <url> @ <sha>` line.
+fn item_qa(id: &ItemId, url: String, sha: String) -> Work {
+    Work::Qa {
+        item: id.clone(),
+        url,
+        sha,
+        target: qa_port::QaFor::Item,
+    }
+}
+
 /// The stop of Item `id`'s QA server (bounded resources, Task 11).
 fn stop_qa(id: &ItemId) -> Work {
-    Work::StopQa { item: id.clone() }
+    Work::StopQa {
+        item: id.clone(),
+        target: qa_port::QaFor::Item,
+    }
 }
 
 /// The QA card of Item `id` answered at the `QA:` line `at_qa` (its URL and commit): when the
@@ -9306,6 +9380,15 @@ fn qa_server_again(
     qa_port::serve_qa_work(id, item, &sha, port, env)
 }
 
+/// The patch of a deep review's QA outcome (Task 17d): its state and work, none when stale.
+fn deep_qa_patch(landed: Option<(HudState, Vec<Work>)>) -> Option<Patch> {
+    landed.map(|(next, work)| Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
+}
+
 /// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
 /// over the whole `workspace`): the one whose turn it is gets its QA server ([`qa_serve`] on
 /// the fixed port, which the pause's router holds as it holds a step's next work); each other
@@ -9316,11 +9399,24 @@ fn qa_port_turns(
     (guarded, now): (bool, &Timestamp),
 ) -> Vec<Work> {
     let mut work = Vec::new();
-    for (id, port, sha, turn) in qa_port::turns((next, workspace), docs) {
+    for (id, kind, port, sha, turn) in qa_port::turns((next, workspace), docs) {
         let Some(repo) = next.items.get(&id).map(|item| item.repo.clone()) else {
             continue;
         };
         let setup = setup_of(next, docs, repo.as_str());
+        // Task 17d: a deep review's QA asks no Worker and writes no `next`.
+        if kind == qa_port::QaKind::Deep {
+            if let (qa_port::Turn::Serve, Some(item)) = (turn, next.items.get_mut(&id)) {
+                work.extend(super::deep_review::qa::serve(
+                    &id,
+                    item,
+                    port,
+                    &setup.server_env.value,
+                    now,
+                ));
+            }
+            continue;
+        }
         let by_engine = next
             .items
             .get(&id)
@@ -10245,11 +10341,7 @@ fn qa_landed(
             next.items
                 .get_mut(id)?
                 .add_line(now, usage_hold::hit_the_limit("the QA author"));
-            patch.work.push(Work::Qa {
-                item: id.clone(),
-                url: url.to_owned(),
-                sha: sha.to_owned(),
-            });
+            patch.work.push(item_qa(id, url.to_owned(), sha.to_owned()));
         }
         QaOutcome::Failed(reason) => {
             let item = next.items.get_mut(id)?;
@@ -10383,11 +10475,7 @@ fn reconciled(
             && let Some((url, sha)) = qa::qa_line_of(item)
             && (url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha))
         {
-            authors.push(Work::Qa {
-                item: id.clone(),
-                url,
-                sha,
-            });
+            authors.push(item_qa(id, url, sha));
         }
         // An automated QA run the engine died in runs again (issue #67); so does the QA server
         // the engine started or ran (bounded resources, Task 11), gone with the old helper.
@@ -10846,6 +10934,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::ServeQa { .. }
         | Work::StopQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
@@ -14452,6 +14541,7 @@ fn changed(
             | Work::ServeQa { .. }
             | Work::StopQa { .. }
             | Work::RunQa { .. }
+            | Work::RunDeepQa { .. }
             | Work::CheckQaReady { .. }
             | Work::ReadReport { .. }
             | Work::FindIssues { .. }

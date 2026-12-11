@@ -28,7 +28,7 @@ use super::fast_lane::HeadChecks;
 use super::flow::ResolvedFlow;
 use super::lane_approval::LaneOutcome;
 use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
-use super::question::QaVerdict;
+use super::question::{QaTest, QaVerdict};
 use super::quick_read::QuickRead;
 use super::repo_settings::OtherPrs;
 use super::review_connect::ConnectWait;
@@ -328,12 +328,58 @@ pub struct ReviewDraft {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct DeepQa {
-    /// Each test's title and verdict.
+    /// Each test's title and verdict: a test the run could not do has none.
     pub verdicts: Vec<(String, QaVerdict)>,
     /// Why the run failed; none when it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+    /// Where it stands (Task 17d). A stored QA of before it reads as done.
+    #[serde(default)]
+    pub state: DeepQaState,
+    /// The QA server's address once it listens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    /// The QA author's tests, each with what the automated run found (`QaTest.automated`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<QaTest>>")]
+    pub tests: Vec<QaTest>,
+    /// Engine-only: the role and account the author's tests sign in with, which the automated
+    /// run reads; none for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub login: Option<String>,
+}
+
+/// Where a deep review's QA stands (Task 17d, `deep_review::take_qa`): it waits for the QA
+/// port, its server starts, its author writes the tests, its automated run drives them, then it
+/// is done or failed. From Serving to Running it holds the QA port.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DeepQaState {
+    /// It waits for the QA port.
+    Waiting,
+    /// Its QA server starts.
+    Serving,
+    /// The QA author writes its tests.
+    Authoring,
+    /// The automated QA run drives them.
+    Running,
+    /// The run came back: the verdicts are in.
+    #[default]
+    Done,
+    /// It failed: `error` says why.
+    Failed,
+}
+
+impl DeepQaState {
+    /// Whether this QA still waits for an outcome: from its serve to its run's end.
+    #[must_use]
+    pub fn holds_the_port(self) -> bool {
+        matches!(self, Self::Serving | Self::Authoring | Self::Running)
+    }
 }
 
 /// The user took a trusted bot's PR over: a Worker may push to its branch.

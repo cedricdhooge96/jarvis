@@ -70,6 +70,7 @@ use super::{
 use crate::domain::dispatch::Places;
 use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
+use crate::domain::qa_port::QaFor;
 use crate::domain::repo_setup::MachineTie;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
@@ -102,9 +103,10 @@ pub struct ExecutorStart {
     /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
     /// read every 15 s (bounded resources, `room::follow`).
     pub room_holds: watch::Receiver<BTreeSet<HostName>>,
-    /// The Items whose QA server the state wants (`qa_port::qa_servers_wanted`): the server of
-    /// any other stops (bounded resources, Task 11); none under the write guard.
-    pub qa_servers: watch::Receiver<BTreeSet<ItemId>>,
+    /// The QA servers the state wants, each Item's own and each deep review's
+    /// (`qa_port::qa_servers_wanted`): any other stops (bounded resources, Task 11); none
+    /// under the write guard.
+    pub qa_servers: watch::Receiver<BTreeSet<workers::QaServerKey>>,
     /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`), told
     /// before each start is sent: a start that waited for room or a build place runs only while
     /// its Item is here (final review I8).
@@ -487,7 +489,9 @@ pub(super) async fn run(
     // The automated QA runs (issue #67), one per card and press at a time: a reconcile's second
     // for one in flight is the same run.
     let mut qa_runs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
-    let mut running_qa: HashMap<task::Id, (ItemId, QuestionId, Timestamp)> = HashMap::new();
+    // Task 17d: a deep review's run carries its head, so its outcome goes to the deep review.
+    let mut running_qa: HashMap<task::Id, (ItemId, QuestionId, Timestamp, Option<String>)> =
+        HashMap::new();
     let mut qa_run_sent: Unanswered<(QuestionId, Timestamp)> = Unanswered::default();
     let mut designs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut checking: HashMap<task::Id, design_check::Checking> = HashMap::new();
@@ -528,8 +532,8 @@ pub(super) async fn run(
     // The Items' QA servers' starts (bounded resources, Task 11), one per Item and commit at a
     // time: a second for one in flight is the same start.
     let mut qa_serves: JoinSet<WorkOutcome> = JoinSet::new();
-    let mut serving_qa: HashMap<task::Id, (ItemId, String)> = HashMap::new();
-    let mut qa_serve_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut serving_qa: HashMap<task::Id, (ItemId, QaFor, String)> = HashMap::new();
+    let mut qa_serve_sent: Unanswered<(ItemId, QaFor, String)> = Unanswered::default();
     let mut recheck = tokio::time::interval_at(
         tokio::time::Instant::now() + workers::DEV_SERVER_RECHECK,
         workers::DEV_SERVER_RECHECK,
@@ -697,7 +701,7 @@ pub(super) async fn run(
                 // takes no build place (a long-lived server, no build). An Item that left its QA
                 // while it started has it stopped at once.
                 Some(WorkCommand::ServeQa(order)) => {
-                    let key = (order.item.clone(), order.sha.clone());
+                    let key = (order.item.clone(), order.target.clone(), order.sha.clone());
                     if !serving_qa.values().any(|running| *running == key)
                         && !qa_serve_sent.holds(applied, |sent| *sent == key)
                     {
@@ -708,18 +712,19 @@ pub(super) async fn run(
                         let task = qa_serves.spawn(async move {
                             room.wait(host.as_ref(), std::slice::from_ref(&order.item)).await;
                             let outcome = dev_servers.serve_qa(&hosts, &order).await;
-                            let left = !wanted.borrow().contains(&order.item);
+                            let slot = (order.item.clone(), order.target.kind());
+                            let left = !wanted.borrow().contains(&slot);
                             if outcome.is_ok() && left {
-                                dev_servers.stop_qa(&order.item).await;
+                                dev_servers.stop_qa(&slot).await;
                             }
-                            WorkOutcome::QaServed { item: order.item, sha: order.sha, outcome }
+                            WorkOutcome::QaServed { item: order.item, sha: order.sha, target: order.target, outcome }
                         });
                         serving_qa.insert(task.id(), key);
                     }
                 }
-                Some(WorkCommand::StopQa(item)) => {
+                Some(WorkCommand::StopQa(stopped_key)) => {
                     let dev_servers = Arc::clone(&machine.dev_servers);
-                    releases.spawn(async move { dev_servers.stop_qa(&item).await });
+                    releases.spawn(async move { dev_servers.stop_qa(&stopped_key).await });
                 }
                 Some(WorkCommand::PurgeLog(order)) => {
                     tracing::info!(
@@ -756,7 +761,7 @@ pub(super) async fn run(
                 }
                 Some(WorkCommand::QaRun(order)) => {
                     let key = (order.question.clone(), order.at.clone());
-                    if !running_qa.values().any(|(_, question, at)| (question, at) == (&key.0, &key.1))
+                    if !running_qa.values().any(|(_, question, at, _)| (question, at) == (&key.0, &key.1))
                         && !qa_run_sent.holds(applied, |sent| *sent == key)
                     {
                         let item = order.item.clone();
@@ -770,7 +775,29 @@ pub(super) async fn run(
                             let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             run.await
                         });
-                        running_qa.insert(task.id(), (item, key.0, key.1));
+                        running_qa.insert(task.id(), (item, key.0, key.1, None));
+                    }
+                }
+                // Task 17d: the card's run, unchanged, in the deep review's worktree; its
+                // outcome is the deep review's.
+                Some(WorkCommand::DeepQaRun(order, head)) => {
+                    let key = (order.question.clone(), order.at.clone());
+                    if !running_qa.values().any(|(_, question, at, _)| (question, at) == (&key.0, &key.1))
+                        && !qa_run_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let item = order.item.clone();
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
+                        let run = qa_run::run(Arc::clone(&rater), *order);
+                        let (waiting, deep) = (item.clone(), head.clone());
+                        let task = qa_runs.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("automated QA of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                            let (outcome, agent) = run.await;
+                            (deep_ran(outcome, deep), agent)
+                        });
+                        running_qa.insert(task.id(), (item, key.0, key.1, Some(head)));
                     }
                 }
                 // One run per Item and commit: a second for one in flight (a reconcile, an Item
@@ -1195,11 +1222,12 @@ pub(super) async fn run(
                         (error.id(), None)
                     }
                 };
-                let Some((item, sha)) = serving_qa.remove(&id) else { continue };
-                let key = (item.clone(), sha.clone());
+                let Some((item, target, sha)) = serving_qa.remove(&id) else { continue };
+                let key = (item.clone(), target.clone(), sha.clone());
                 let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaServed {
                     item,
                     sha,
+                    target,
                     outcome: Err("the QA server's start stopped".to_owned()),
                 });
                 if !link.send(outcome).await {
@@ -1259,12 +1287,7 @@ pub(super) async fn run(
                     }
                 };
                 let Some(call) = authoring.remove(&id) else { continue };
-                let Authoring { item, url, sha, round } = Authoring {
-                    item: call.item.clone(),
-                    url: call.url.clone(),
-                    sha: call.sha.clone(),
-                    round: call.round,
-                };
+                let Authoring { item, url, sha, round, target } = call.clone();
                 if let Some(agent) = agent
                     && !link.send(agent).await
                 {
@@ -1276,6 +1299,7 @@ pub(super) async fn run(
                     url,
                     sha,
                     round,
+                    target,
                     outcome: crate::domain::qa::QaOutcome::Failed("the QA author stopped".to_owned()),
                 });
                 if !link.send(outcome).await {
@@ -1291,18 +1315,24 @@ pub(super) async fn run(
                         (error.id(), None, None)
                     }
                 };
-                let Some((item, question, at)) = running_qa.remove(&id) else { continue };
+                let Some((item, question, at, deep)) = running_qa.remove(&id) else { continue };
                 if let Some(agent) = agent
                     && !link.send(agent).await
                 {
                     return;
                 }
                 // A run that panicked failed: the card says so, and the hand path stays.
-                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaRan {
-                    item,
-                    question: question.clone(),
-                    at: at.clone(),
-                    outcome: Err("the run stopped".to_owned()),
+                let outcome = outcome.unwrap_or_else(|| {
+                    let stopped = WorkOutcome::QaRan {
+                        item,
+                        question: question.clone(),
+                        at: at.clone(),
+                        outcome: Err("the run stopped".to_owned()),
+                    };
+                    match deep {
+                        Some(head) => deep_ran(stopped, head),
+                        None => stopped,
+                    }
                 });
                 if !link.send(outcome).await {
                     return;
@@ -1920,6 +1950,22 @@ fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<I
             .insert(worker.item.clone());
     }
     by_host
+}
+
+/// The automated QA run's `outcome` of a deep review at `head` (Task 17d): the runner answers as
+/// for a card; the deep review takes it as [`WorkOutcome::DeepQaRan`].
+fn deep_ran(outcome: WorkOutcome, head: String) -> WorkOutcome {
+    match outcome {
+        WorkOutcome::QaRan {
+            item, at, outcome, ..
+        } => WorkOutcome::DeepQaRan {
+            item,
+            head,
+            at,
+            outcome,
+        },
+        other => other,
+    }
 }
 
 #[cfg(test)]
