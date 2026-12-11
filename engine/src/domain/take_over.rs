@@ -161,11 +161,13 @@ pub(crate) fn dropped(item: &mut Item, now: &Timestamp) {
     if let Some(review) = item.requested_review.as_mut() {
         review.taken_over = None;
     }
-    // Only a start that failed before its `--bg` (the head check) is here with no session.
+    // A review item that is not taken over has no Worker. A live one with no session is the
+    // start the head check failed before its `--bg`; a live one with a session is never here,
+    // as a new start of a take over stops it first (`again`).
     if item
         .worker
         .as_ref()
-        .is_some_and(|worker| worker.session_id.is_none())
+        .is_some_and(|worker| !worker.state.is_live() || worker.session_id.is_none())
     {
         item.worker = None;
     }
@@ -174,25 +176,17 @@ pub(crate) fn dropped(item: &mut Item, now: &Timestamp) {
     item.add_line(now, HEAD_MOVED.to_owned());
 }
 
-/// What a start of taken-over `item` that failed for `reason` at `now` does to its take over:
-/// a moved head drops it ([`dropped`]), and whether it did; any other failure makes the
-/// Worker wait for a read again, so the start that follows is pinned as the first was.
+/// What a start of taken-over `item` that failed for `reason` at `now` does to its take over: a
+/// moved head drops it ([`dropped`]), and whether it did. Any other failure leaves it to the
+/// caller, which keeps the failed Worker; the user's `retry` then reads the PR again
+/// ([`again`]). No read restarts it by itself: a start that keeps failing would be paid for
+/// at every read.
 pub(crate) fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> bool {
-    if !taken_over(item) {
+    if !taken_over(item) || reason != HEAD_MOVED {
         return false;
     }
-    if reason == HEAD_MOVED {
-        dropped(item, now);
-        return true;
-    }
-    if let Some(taken) = item
-        .requested_review
-        .as_mut()
-        .and_then(|review| review.taken_over.as_mut())
-    {
-        taken.worker_waits = true;
-    }
-    false
+    dropped(item, now);
+    true
 }
 
 /// A new Worker of taken-over review item `id` (`item`), whose Worker does not run: the read

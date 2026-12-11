@@ -462,7 +462,9 @@ pub(super) fn may_escalate(
     item: &Item,
 ) -> bool {
     let began_at = state.workspace.began_at();
+    // A taken-over PR is the Worker's to push to (Task 18a), whatever its follow says.
     item.pr.is_none()
+        || super::flow::taken_over(item)
         || (item.repo_name().is_some()
             && follow::may_fix(
                 follow::is_own(item, began_at),

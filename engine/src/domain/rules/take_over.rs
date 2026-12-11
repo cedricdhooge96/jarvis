@@ -45,10 +45,13 @@ pub(super) fn at_read(
     // Task 18c's Issue step goes here, before the Worker: its creation option decides it.
     let cell = take_over::implement_cell(model.as_ref(), &bounds);
     // The route stands for the rating a review item never had: the fill runs on its cell, and
-    // an escalation of this Worker steps up from it.
-    let route = Route::of_step(cell, &bounds);
+    // an escalation of this Worker steps up from it (`worker::routes_committed`).
+    // A later start (an escalation, a retry) keeps the route its first start made: its count
+    // and its pending step are what bound the paid sessions and step the cell up.
+    let route = item
+        .route
+        .get_or_insert_with(|| Route::of_step(cell, &bounds));
     item.tier = Some(route.current());
-    item.route = Some(route);
     match start_on_branch(&next, inbox, id, kind.clone(), ctx) {
         Ok((mut started, work)) => {
             if let Some(item) = started.items.get_mut(id) {

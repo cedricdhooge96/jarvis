@@ -243,7 +243,8 @@ fn starts_a_fix_round(item: &Item) -> bool {
             matches!(
                 worker.pending,
                 Some(PendingWork::Restart {
-                    start: StartKind::Branch { .. },
+                    // A take over's start is its Worker's own try, not a round on its PR.
+                    start: StartKind::Branch { head: None, .. },
                     ..
                 })
             )
@@ -291,7 +292,14 @@ pub(crate) fn routes_committed(
         if before.items.get(id).is_some_and(starts_its_worker) && landed(item) {
             changed |= start_landed(item, now);
         }
-        let Some(rated) = item.rating.as_ref().map(|rating| rating.tier) else {
+        // A taken-over review item has no rating: its route's step stands for one
+        // (`rules::take_over`), so its starts count and its escalations step up as any Item's.
+        let Some(rated) = item.rating.as_ref().map(|rating| rating.tier).or_else(|| {
+            item.route
+                .as_ref()
+                .filter(|_| super::flow::taken_over(item))
+                .map(Route::rated)
+        }) else {
             continue;
         };
         // A start card's row may choose the Tier its first start runs on (D14, `startOn`).

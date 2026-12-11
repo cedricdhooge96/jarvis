@@ -10675,6 +10675,10 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     if relay.is_some() || item.pr.is_some() {
         // No Worker left to keep (a late failure after its release) changes nothing.
         let kept = kept_failed(item, None, relay, reason, line, now);
+        // A take over's start waits for the user's `retry`, not on its PR as a fix round does.
+        if kept && super::flow::taken_over(item) {
+            item.class = Class::Blocked;
+        }
         // Its `--bg` (or `--bg --resume`) may have run (Ruling R9): no end cleans up its
         // worktree until a session of it lands.
         if kept && let Some(worker) = item.worker.as_mut() {

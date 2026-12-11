@@ -169,9 +169,16 @@ fn started_at(head: &str) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
     (read_pr(&after, &inbox, read_at(head)), inbox)
 }
 
-/// The Worker starts `work` hands out: each one's kind.
+/// The Worker starts `work` hands out, at once or after the stop of the Worker that ran: each
+/// one's kind.
 fn branch_starts(work: &[Work]) -> Vec<StartKind> {
     work.iter()
+        .map(|work| match work {
+            Work::Stop {
+                then: Some(then), ..
+            } => then.as_ref(),
+            work => work,
+        })
         .filter_map(|work| match work {
             Work::Dispatch { item, kind, .. } if item.as_str() == REVIEW => Some(kind.clone()),
             _ => None,
@@ -591,4 +598,148 @@ fn a_failed_read_after_the_press_waits_for_the_next() {
         Some(READS_THE_PR),
         "the start clears the wait"
     );
+}
+
+/// The taken-over Worker's start in `state` landed as `gh-482`'s session `session`.
+fn landed(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, session: &str) -> HudState {
+    let event = WorkerEvent::Started {
+        id: format!("fake-{session}"),
+        session_id: session.to_owned(),
+        host: crate::domain::HostName::new("local").unwrap(),
+        port: None,
+        name: crate::domain::worker::WorkerName::new("gh-482".to_owned()).unwrap(),
+        adopted: false,
+        conflict: None,
+    };
+    apply_at(state, inbox, &worker_result(REVIEW, event))
+        .unwrap()
+        .state
+        .unwrap()
+}
+
+/// `gh-482`'s session `session` ended on `BLOCKED:`: what the commit does.
+fn blocked_by_its_worker(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    session: &str,
+) -> Patch {
+    let row = crate::domain::agents::parse_rows(
+        &json!([{"id": format!("fake-{session}"), "sessionId": session, "name": "gh-482",
+            "kind": "background", "status": "idle", "state": "done", "waitingFor": null}])
+        .to_string(),
+    )
+    .unwrap()
+    .rows
+    .into_iter()
+    .next()
+    .unwrap();
+    let event = WorkerEvent::Row {
+        row: Some(row),
+        tail: Some(TranscriptTail {
+            found: true,
+            last_text: Some("BLOCKED: the lock file does not resolve".to_owned()),
+            ended: true,
+            ..TranscriptTail::default()
+        }),
+        needs: None,
+    };
+    apply_at(state, inbox, &worker_result(REVIEW, event)).unwrap()
+}
+
+fn reads_the_pr(work: &[Work]) -> bool {
+    work.iter()
+        .any(|work| matches!(work, Work::ReadPr { item, .. } if item.as_str() == REVIEW))
+}
+
+/// Fix round 2, finding 1: each FAIL of a taken-over Worker escalates on the item's route as
+/// for any Item (a read pins the new session), the cell steps up, and the escalations run
+/// out: the last FAIL blocks the item and reads nothing.
+#[test]
+fn a_taken_over_workers_escalations_run_out() {
+    let (patch, inbox) = started_at(HEAD);
+    let mut state = landed(&patch.state.unwrap(), &inbox, "s0");
+    let first = item_of(&state).tier;
+    let mut cells = vec![first];
+    let mut round = 0;
+    loop {
+        round += 1;
+        assert!(round < 6, "the escalations never run out: {cells:?}");
+        let failed = blocked_by_its_worker(&state, &inbox, &format!("s{}", round - 1));
+        let after = failed.state.clone().unwrap();
+        if !reads_the_pr(&failed.work) {
+            assert_eq!(item_of(&after).class, Class::Blocked, "{:?}", failed.work);
+            break;
+        }
+        let read = read_pr(&after, &inbox, read_at(HEAD));
+        assert!(
+            matches!(branch_starts(&read.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == HEAD),
+            "{:?}",
+            read.work
+        );
+        state = landed(&read.state.unwrap(), &inbox, &format!("s{round}"));
+        cells.push(item_of(&state).tier);
+    }
+    assert!(cells.len() >= 2, "at least one escalation: {cells:?}");
+    assert!(
+        cells.windows(2).all(|pair| pair[1] > pair[0]),
+        "each escalation steps the cell up: {cells:?}"
+    );
+}
+
+/// Fix round 2, finding 2: a start that failed (not a moved head) blocks the item: later reads
+/// start nothing; the user's `retry` reads the PR, and that read starts it pinned.
+#[test]
+fn a_failed_start_waits_for_the_retry() {
+    let (patch, inbox) = started_at(HEAD);
+    let failed = worker_result(
+        REVIEW,
+        WorkerEvent::StartFailed {
+            reason: "the branch did not fetch: no route".to_owned(),
+        },
+    );
+    let after = apply_at(&patch.state.unwrap(), &inbox, &failed)
+        .unwrap()
+        .state
+        .unwrap();
+    assert_eq!(item_of(&after).class, Class::Blocked);
+    assert!(
+        item_of(&after)
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.start_unconfirmed),
+        "its `--bg` may have run: {:?}",
+        item_of(&after).worker
+    );
+
+    let once = read_pr(&after, &inbox, read_at(HEAD));
+    let after_once = once.state.clone().unwrap_or_else(|| after.clone());
+    let twice = read_pr(&after_once, &inbox, read_at(HEAD));
+    assert_eq!(branch_starts(&once.work), Vec::<StartKind>::new());
+    assert_eq!(branch_starts(&twice.work), Vec::<StartKind>::new());
+
+    let (retry_id, retry) = command("retry", Some(REVIEW));
+    let retried = taken_patch(&after, &inbox, &retry_id, &retry);
+    assert!(reads_the_pr(&retried.work), "{:?}", retried.work);
+    let patch = read_pr(&retried.state.unwrap(), &inbox, read_at(HEAD));
+    assert!(
+        matches!(branch_starts(&patch.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == HEAD),
+        "{:?}",
+        patch.work
+    );
+}
+
+/// Fix round 2, finding 3: a take over dropped at a moved head leaves the review item with no
+/// Worker, even one whose session ran.
+#[test]
+fn a_dropped_take_over_leaves_no_worker() {
+    let (patch, inbox) = started_at(HEAD);
+    let running = landed(&patch.state.unwrap(), &inbox, "s0");
+    let failed = blocked_by_its_worker(&running, &inbox, "s0");
+    assert!(reads_the_pr(&failed.work), "{:?}", failed.work);
+
+    let moved = read_pr(&failed.state.unwrap(), &inbox, read_at(NEWER));
+    let after = moved.state.unwrap();
+    let item = item_of(&after);
+    assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
+    assert!(item.worker.is_none(), "{:?}", item.worker);
 }
