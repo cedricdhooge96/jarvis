@@ -1861,6 +1861,12 @@ mod qa {
         let qa = qa_of(patch.state.as_ref().unwrap(), REVIEW);
         assert_eq!(qa.state, DeepQaState::Failed);
         assert_eq!(qa.error.as_deref(), Some(NO_TEST_RAN));
+        assert!(
+            patch.state.as_ref().unwrap().items[&item_id(REVIEW)]
+                .history
+                .iter()
+                .any(|(_, line)| line == "deep review QA failed: no test could run")
+        );
         assert_eq!(deep_stops(&patch.work), 1);
     }
 

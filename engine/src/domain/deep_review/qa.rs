@@ -449,11 +449,8 @@ pub(crate) fn ran(
                         })
                         .collect();
                     qa.state = DeepQaState::Done;
-                    if qa.verdicts.is_empty() {
-                        qa.state = DeepQaState::Failed;
-                        qa.error = Some(NO_TEST_RAN.to_owned());
-                    }
                 }
+                let none_ran = qa_mut(item).is_some_and(|qa| qa.verdicts.is_empty());
                 let count =
                     |verdict: QaRunVerdict| ran.iter().filter(|r| r.verdict == verdict).count();
                 item.add_line(
@@ -465,6 +462,9 @@ pub(crate) fn ran(
                         count(QaRunVerdict::Blocked)
                     ),
                 );
+                if none_ran {
+                    fail(item, NO_TEST_RAN, now);
+                }
             }
             Err(reason) => fail(item, &format!("automated QA failed: {reason}"), now),
         }

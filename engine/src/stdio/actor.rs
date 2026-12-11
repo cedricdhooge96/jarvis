@@ -1716,7 +1716,7 @@ fn qa_run_order(
 /// asked at `at` (Task 17d): the QA's address, the author's tests that a run may drive and its
 /// login, in `gh-<n>-deep` on the machine the deep review ran on. Its Question is the run's key only
 /// (`QuestionId::of_deep_qa`): no card is asked. None when the deep review's QA no longer runs
-/// at `head`.
+/// at `head`, or when its machine is not recorded: no other machine holds its worktree.
 fn deep_qa_run_order(
     store: &Store,
     item: &ItemId,
@@ -1731,6 +1731,7 @@ fn deep_qa_run_order(
         .as_ref()
         .filter(|deep| deep.head == head)?;
     let qa = deep.qa.as_ref()?;
+    let machine = deep_machine(it)?;
     Some(QaRunOrder {
         item: item.clone(),
         question: QuestionId::of_deep_qa(item),
@@ -1743,7 +1744,7 @@ fn deep_qa_run_order(
         login: qa.login.clone().unwrap_or_default(),
         tests: crate::domain::qa_run::tests_to_run(&qa.tests),
         bounds: bounds_of(store.inbox(), &it.repo),
-        host: deep_machine(it),
+        host: Some(machine),
     })
 }
 
@@ -5955,6 +5956,49 @@ mod tests {
         assert_eq!(order.planner, Some(cell("c3/high")));
         // Another round: none.
         assert_eq!(super::plan_review_order(&store, &id, 1), None);
+    }
+
+    /// Review desk Task 17d: a deep review's QA author and run go to the machine the deep review
+    /// ran on, where `gh-<n>-deep` is, not to the item's first machine with a clone; with none
+    /// recorded neither order goes anywhere.
+    #[test]
+    fn a_deep_qas_orders_go_to_the_deep_reviews_machine() {
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let mut item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let head = item["requestedReview"]["head"].clone();
+        item["requestedReview"]["deep"] = serde_json::json!({"head": head, "state": "ready",
+            "worktree": "gh-482-deep", "machine": "wsl-box",
+            "qa": {"verdicts": [], "state": "running", "url": "http://localhost:3000/",
+                "tests": []}});
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let id = ItemId::new("acme-api-482").unwrap();
+        let head = head.as_str().unwrap().to_owned();
+        let target = crate::domain::qa_port::QaFor::Deep { head: head.clone() };
+        let at = crate::domain::Timestamp::new("2026-12-07T10:05:00.000Z").unwrap();
+        let wsl = Some(crate::domain::HostName::new("wsl-box").unwrap());
+
+        let author = super::qa_order(&store, &id, ("u".to_owned(), head.clone()), target.clone());
+        let run = super::deep_qa_run_order(&store, &id, &head, at.clone());
+
+        assert_eq!(author.map(|order| order.host), Some(wsl.clone()));
+        assert_eq!(run.map(|order| order.host), Some(wsl));
+
+        store
+            .apply_patch(
+                &serde_json::json!({"items": {"acme-api-482": {"requestedReview":
+                {"deep": {"machine": null}}}}}),
+            )
+            .unwrap();
+        assert!(super::qa_order(&store, &id, ("u".to_owned(), head.clone()), target).is_none());
+        assert!(super::deep_qa_run_order(&store, &id, &head, at).is_none());
     }
 
     /// Issue #87: the user's note on Approve reaches the reviewer with the approved plan, and
