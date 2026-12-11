@@ -445,3 +445,181 @@ fn the_round_counts_on_a_thousand_review_items() {
         facts.reports[&first_batch()].items.len()
     );
 }
+
+/// Fix round 1: a skip (or "Leave it blocked") ends the item while its PR still asks for the
+/// review. Archived, the next search would make the PR a new item and ask again.
+#[test]
+fn a_skipped_review_item_whose_pr_is_open_is_never_archived() {
+    let mut skipped = review(1, "b1-1", FIRST);
+    skipped.class = Class::Skipped;
+    let (state, inbox) = with(vec![(1, skipped)]);
+    let late = Timestamp::new("2027-06-01T00:00:00.000Z").unwrap();
+    assert!(archive::due(&state, &inbox, &late).is_empty());
+}
+
+/// What one read `read` of PR #`n` commits.
+fn read_pr(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    n: u32,
+    read: crate::domain::pr_facts::PrRead,
+) -> Option<Patch> {
+    let outcome = WorkOutcome::PrRead {
+        item: key(n),
+        number: n,
+        read: Ok(read),
+    };
+    apply_at(state, inbox, &result(START, outcome))
+}
+
+/// Fix round 1: the read that ends a review item keeps that its PR ended.
+#[test]
+fn a_read_that_ends_a_review_item_keeps_that_its_pr_ended() {
+    let (state, inbox) = with(vec![(1, review(1, "b1-1", FIRST))]);
+    let next = read_pr(&state, &inbox, 1, crate::domain::pr_facts::PrRead::Closed)
+        .unwrap()
+        .state
+        .unwrap();
+    let ended = &next.items[&key(1)];
+    assert_eq!(ended.class, Class::Skipped);
+    assert!(ended.requested_review.as_ref().unwrap().pr_ended);
+}
+
+/// Fix round 2: a PR closed and opened again is not ended: an open read clears the fact.
+#[test]
+fn an_open_read_clears_that_the_pr_ended() {
+    let mut reopened = review(482, "b1-1", FIRST);
+    reopened.requested_review.as_mut().unwrap().pr_ended = true;
+    let (state, inbox) = with(vec![(482, reopened)]);
+    let open = crate::domain::pr_facts::fetched_at(
+        crate::domain::pr_facts::examples::read_of_edited_case("ready to merge", |pr| {
+            pr["headRefOid"] = json!(HEAD);
+        }),
+        now(),
+    );
+    let next = read_pr(&state, &inbox, 482, open).unwrap().state.unwrap();
+    assert!(
+        !next.items[&key(482)]
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .pr_ended
+    );
+}
+
+/// Fix round 2, fail-safe: no read follows a skipped item's PR, so its merge later leaves no
+/// fact and the item stays. Only an ending read's fact moves it.
+#[test]
+fn a_skipped_item_whose_pr_merges_later_waits_for_a_read_of_the_end() {
+    let mut skipped = review(1, "b1-1", FIRST);
+    skipped.class = Class::Skipped;
+    let (mut state, inbox) = with(vec![(1, skipped)]);
+    let late = Timestamp::new("2027-06-01T00:00:00.000Z").unwrap();
+    let merged = crate::domain::pr_facts::PrRead::Merged {
+        merged_at: None,
+        closes: Vec::new(),
+    };
+    assert!(
+        read_pr(&state, &inbox, 1, merged).is_none(),
+        "no read reaches a skipped item"
+    );
+    assert!(archive::due(&state, &inbox, &late).is_empty());
+    state
+        .items
+        .get_mut(&key(1))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap()
+        .pr_ended = true;
+    assert_eq!(archive::due(&state, &inbox, &late).items, [key(1)]);
+}
+
+/// Fix round 1: the author pushed before the user's verdict. Start no longer covers the head,
+/// so the user cannot act on that row until a new start card lists it: it does not hold the
+/// round.
+#[test]
+fn a_push_before_the_verdict_does_not_hold_the_round() {
+    let mut pushed = review(1, "b1-1", FIRST);
+    pushed.requested_review.as_mut().unwrap().head =
+        "9e8d7c6b5a49382716059f8e7d6c5b4a39281706".to_owned();
+    let (state, inbox) = with(vec![(1, pushed)]);
+    assert!(!waits_on_you(
+        &state,
+        &inbox,
+        &key(1),
+        &state.items[&key(1)]
+    ));
+    assert!(
+        review_round_of(&state, &inbox, &first_batch())
+            .unwrap()
+            .ended
+    );
+}
+
+/// Fix round 1: a row the search no longer lists does not hold the round by its verdict to
+/// come: its PR may never be read again.
+#[test]
+fn an_unlisted_row_does_not_hold_the_round() {
+    let mut unlisted = review(1, "b1-1", FIRST);
+    let review_of = unlisted.requested_review.as_mut().unwrap();
+    review_of.unlisted = true;
+    review_of.read = None;
+    let (state, inbox) = with(vec![(1, unlisted)]);
+    assert!(
+        review_round_of(&state, &inbox, &first_batch())
+            .unwrap()
+            .ended
+    );
+}
+
+/// Fix round 1: a send in flight waits on GitHub, so the round ends; a send that failed asks
+/// the Review card again with the user's text, so the round is open again.
+#[test]
+fn a_send_in_flight_ends_the_round_and_a_failed_one_opens_it_again() {
+    let mut sending = review(1, "b1-1", FIRST);
+    let review_of = sending.requested_review.as_mut().unwrap();
+    review_of.started.as_mut().unwrap().answered = true;
+    review_of.pending_send = Some(
+        serde_json::from_value(
+            json!({"head": HEAD, "event": "approve", "body": "", "phase": "sending"}),
+        )
+        .unwrap(),
+    );
+    let (mut state, inbox) = with(vec![(1, sending)]);
+    assert!(
+        review_round_of(&state, &inbox, &first_batch())
+            .unwrap()
+            .ended
+    );
+
+    let review_of = state
+        .items
+        .get_mut(&key(1))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap();
+    review_of.unsent = review_of.pending_send.take();
+    assert!(
+        !review_round_of(&state, &inbox, &first_batch())
+            .unwrap()
+            .ended
+    );
+}
+
+/// Fix round 1: the round counts its ended items beside its items, so the HUD can draw "x/y"
+/// (design §5.13).
+#[test]
+fn the_round_counts_its_ended_items() {
+    let (state, inbox) = with(vec![
+        (
+            1,
+            answered_with(review(1, "b1-1", FIRST), ReviewEvent::Approve),
+        ),
+        (2, review(2, "b1-1", FIRST)),
+        (3, taken_over(review(3, "b1-1", FIRST))),
+    ]);
+    let round = review_round_of(&state, &inbox, &first_batch()).unwrap();
+    assert_eq!((round.items.len(), round.ended_items), (3, 2));
+}

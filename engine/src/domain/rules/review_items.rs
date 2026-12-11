@@ -98,8 +98,10 @@ pub(super) fn read(
             }
         }
         // Before the card's ask: the lane reads these checks, and a lane row gets no card.
+        // A PR closed and opened again has not ended: the archive must not take its item.
         if let Some(review) = item.requested_review.as_mut() {
             review.checks = Some(HeadChecks::of(facts));
+            review.pr_ended = false;
         }
         // A lane send is judged by the lane again after the head check (`lane_approval`); a
         // row it drops asks its card below, as any held row.
