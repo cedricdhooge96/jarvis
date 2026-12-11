@@ -155,6 +155,7 @@ mod tests {
             &state,
             &std::collections::BTreeMap::default(),
             &batch,
+            None,
         );
         let dir = dir();
 

@@ -61,7 +61,7 @@ use ts_rs::TS;
 use crate::domain::archive::{self as domain_archive, Due};
 use crate::domain::batch_report::{self, BatchCounts, BatchReport};
 use crate::domain::repo_settings::{RaterAccess, RaterEffort};
-use crate::domain::review_round::{ReviewRound, review_round_of};
+use crate::domain::review_round::{ReviewRound, rounds_of};
 use crate::domain::routing::{LadderStep, ModelClass};
 use crate::domain::{
     AssetId, Device, DeviceId, Gateway, GatewaySettings, HostList, HudState, InboxDoc, InboxId,
@@ -239,20 +239,17 @@ impl BatchFacts {
     /// The facts of `state`'s batches, the decisions read from `inbox`, the whole inbox.
     #[must_use]
     pub fn of(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Self {
+        let counts = state
+            .workspace
+            .batches
+            .keys()
+            .map(|id| (id.clone(), batch_report::counts(state, inbox, id)))
+            .collect();
+        let rounds = rounds_of(state, inbox);
         Self {
-            counts: state
-                .workspace
-                .batches
-                .keys()
-                .map(|id| (id.clone(), batch_report::counts(state, inbox, id)))
-                .collect(),
-            reports: batch_report::reports(state, inbox),
-            rounds: state
-                .workspace
-                .batches
-                .keys()
-                .filter_map(|id| Some((id.clone(), review_round_of(state, inbox, id)?)))
-                .collect(),
+            reports: batch_report::reports_with(state, inbox, &counts, &rounds),
+            counts,
+            rounds,
         }
     }
 }

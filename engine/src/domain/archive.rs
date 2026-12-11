@@ -4,8 +4,9 @@
 //! (`store::archive`); only then does the same commit take it out of the state.
 //!
 //! - **What is due** ([`due`]): a **done batch** that moves whole, or a **loose** Item that
-//!   moves alone, as does an ended review item of the open Reviews batch (the Review desk,
-//!   Task 19a: that batch never ends, so it never moves whole). An Item is ready when it is over for good ([`clean_up::over`], Task 4's one
+//!   moves alone, as does an ended review item of the open Reviews batch whose PR ended on
+//!   GitHub (the Review desk, Task 19a: that batch never ends, so it never moves whole).
+//!   An Item is ready when it is over for good ([`clean_up::over`], Task 4's one
 //!   predicate: it ended (Done, Skipped or left blocked), has no live Worker, is not in its
 //!   clean up step, and each record of it has its `cleaned_at`), and
 //!   - no record of it has a `kept_at` (a kept worktree stays visible),
@@ -40,7 +41,6 @@ use super::batch_report::{self, BatchReport};
 use super::clean_up;
 use super::ids::{BatchId, InboxId, ItemId};
 use super::inbox::InboxDoc;
-use super::review_items;
 use super::workspace::{BatchState, Source};
 use super::{Batch, HudState, Item, Timestamp};
 
@@ -153,13 +153,17 @@ pub(crate) fn due(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, now: &T
 }
 
 /// Whether `item` of `state` moves alone, not with its batch: a loose Item, or a review item
-/// of an open Reviews batch. That batch never ends by itself, so without this its ended review
-/// items would grow the store and the snapshot without end (the Review desk, Task 19a).
+/// of an open Reviews batch whose PR ended on GitHub. That batch never ends by itself, so
+/// without this its ended review items would grow the store and the snapshot without end (the
+/// Review desk, Task 19a); one the user skipped on a PR that still asks for the review stays,
+/// as the next search would make it a new item.
 fn moves_alone(state: &HudState, item: &Item) -> bool {
     match &item.batch {
         None => true,
         Some(batch) => {
-            review_items::is_review_item(item)
+            item.requested_review
+                .as_ref()
+                .is_some_and(|review| review.pr_ended)
                 && state.workspace.batches.get(batch).is_some_and(|batch| {
                     batch.is_live() && matches!(batch.source, Source::Reviews {})
                 })
@@ -222,7 +226,10 @@ pub(crate) fn entries(
             .map(|(item, row)| (item.clone(), row.clone()))
             .collect();
         entries.push(Entry {
-            batch: Some((batch.clone(), batch_report::report(state, inbox, batch))),
+            batch: Some((
+                batch.clone(),
+                batch_report::report(state, inbox, batch, None),
+            )),
             items,
         });
     }

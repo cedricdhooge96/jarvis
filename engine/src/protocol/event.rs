@@ -262,6 +262,8 @@ pub struct RoundView {
     pub ended: bool,
     /// Its review items.
     pub count: u32,
+    /// Those that came to an outcome: a verdict sent, taken over, or ended before one.
+    pub ended_count: u32,
 }
 
 /// One open issue `issues.list` found.

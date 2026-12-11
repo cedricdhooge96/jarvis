@@ -16,4 +16,8 @@ ended: boolean,
 /**
  * Its review items.
  */
-count: number, };
+count: number, 
+/**
+ * Those that came to an outcome: a verdict sent, taken over, or ended before one.
+ */
+endedCount: number, };

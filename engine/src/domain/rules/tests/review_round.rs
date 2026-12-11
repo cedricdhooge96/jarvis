@@ -375,6 +375,7 @@ fn a_row_that_leaves_the_lane_after_approve_n_stays_in_its_round() {
 fn an_ended_review_item_is_archived_after_30_days() {
     let mut ended = answered_with(review(1, "b1-1", FIRST), ReviewEvent::Approve);
     ended.class = Class::Done;
+    ended.requested_review.as_mut().unwrap().pr_ended = true;
     let (state, inbox) = with(vec![(1, ended), (2, review(2, "b1-1", FIRST))]);
     let newest = *state.items[&key(1)].history.keys().next_back().unwrap();
     let at = |days: u64| {
@@ -422,18 +423,12 @@ fn the_round_counts_on_a_thousand_review_items() {
         state.items.insert(key(n), item);
     }
     let at = std::time::Instant::now();
-    let round = review_round_of(&state, &inbox, &first_batch()).unwrap();
-    let report = batch_report::reports(&state, &inbox);
-    let counts = batch_report::counts(&state, &inbox, &first_batch());
+    let facts = crate::store::BatchFacts::of(&state, &inbox);
     eprintln!(
-        "the round's counts on 1 000 review items: {:?} (round {} items, ended {}, {} reports, {} items counted)",
-        at.elapsed(),
-        round.items.len(),
-        round.ended,
-        report.len(),
-        counts.items
+        "a snapshot's batch facts with an open round of 1 000 review items: {:?}",
+        at.elapsed()
     );
-    assert_eq!(round.items.len(), 1000);
+    assert_eq!(facts.rounds[&first_batch()].items.len(), 1000);
 
     // Ended, so the report is built too.
     for item in state.items.values_mut() {
@@ -443,10 +438,10 @@ fn the_round_counts_on_a_thousand_review_items() {
         }
     }
     let at = std::time::Instant::now();
-    let report = batch_report::reports(&state, &inbox);
+    let facts = crate::store::BatchFacts::of(&state, &inbox);
     eprintln!(
-        "the ended round's report on 1 000 review items: {:?} ({} rows)",
+        "a snapshot's batch facts with an ended round of 1 000 review items: {:?} ({} rows)",
         at.elapsed(),
-        report[&first_batch()].items.len()
+        facts.reports[&first_batch()].items.len()
     );
 }

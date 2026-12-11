@@ -112,14 +112,29 @@ export type MonoChipOutcomeProps = Omit<SpanProps, "children"> & {
 };
 
 /**
+ * The look of each outcome. A review round's outcomes borrow an existing look until the HUD task draws them against the
+ * maintainer's board: no new colour before that board is approved.
+ */
+const OUTCOME_LOOKS = {
+  merged: "outcome-merged",
+  skipped: "outcome-skipped",
+  blocked: "outcome-blocked",
+  closed: "outcome-closed",
+  noPr: "outcome-noPr",
+  approved: "outcome-merged",
+  changesAsked: "outcome-skipped",
+  commented: "outcome-skipped",
+  takenOver: "outcome-merged",
+} as const satisfies Record<ReportOutcome, string>;
+
+/**
  * What an Item of a batch came to, in its report's row (board 6.3's `.chip.ok` and `.chip.n`): MERGED green, SKIPPED
  * muted, BLOCKED red, CLOSED muted (someone else closed its issue, Ruling R41), NO PR green (done without a PR: a result
- * that is not code, issue #90), a review round's APPROVED and TAKEN OVER green and CHANGES ASKED and COMMENTED muted, in
- * capitals at its line's height. It is no touch target. `data-outcome` names it for a spec.
+ * that is not code, issue #90), in capitals at its line's height. It is no touch target. `data-outcome` names it for a spec.
  */
 function MonoChipOutcome({ outcome, ...span }: MonoChipOutcomeProps) {
   return (
-    <span data-outcome={outcome} {...span} className={chipBox({ look: `outcome-${outcome}`, size: "inline" })}>
+    <span data-outcome={outcome} {...span} className={chipBox({ look: OUTCOME_LOOKS[outcome], size: "inline" })}>
       {outcomeWord(outcome)}
     </span>
   );

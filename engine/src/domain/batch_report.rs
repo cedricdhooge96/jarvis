@@ -887,6 +887,29 @@ pub fn reports(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
 ) -> BTreeMap<BatchId, BatchReport> {
+    let counts = state
+        .workspace
+        .batches
+        .keys()
+        .map(|id| (id.clone(), counts(state, inbox, id)))
+        .collect();
+    reports_with(
+        state,
+        inbox,
+        &counts,
+        &review_round::rounds_of(state, inbox),
+    )
+}
+
+/// [`reports`] over each batch's `counts` and Reviews `rounds` the caller derived already: a
+/// round reads every Question of its items, so a snapshot derives it once (design §8 item 2).
+#[must_use]
+pub fn reports_with(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    counts: &BTreeMap<BatchId, BatchCounts>,
+    rounds: &BTreeMap<BatchId, ReviewRound>,
+) -> BTreeMap<BatchId, BatchReport> {
     state
         .workspace
         .batches
@@ -895,11 +918,14 @@ pub fn reports(
             batch.state == BatchState::Done
                 || all_done_for_now(
                     batch,
-                    counts(state, inbox, &batch.id),
-                    review_round::review_round_of(state, inbox, &batch.id).as_ref(),
+                    counts.get(&batch.id).copied().unwrap_or_default(),
+                    rounds.get(&batch.id),
                 )
         })
-        .map(|batch| (batch.id.clone(), report(state, inbox, batch)))
+        .map(|batch| {
+            let round = rounds.get(&batch.id);
+            (batch.id.clone(), report(state, inbox, batch, round))
+        })
         .collect()
 }
 
@@ -908,14 +934,14 @@ fn started(state: &HudState, id: &ItemId, item: &Item) -> bool {
     item.worker.is_some() || state.session_logs.iter().any(|record| record.item == *id)
 }
 
-/// The report of `batch` (see [`reports`]).
+/// The report of `batch` (see [`reports`]); of its `round` when it is the Reviews batch.
 pub(crate) fn report(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     batch: &Batch,
+    round: Option<&ReviewRound>,
 ) -> BatchReport {
-    let round = review_round::review_round_of(state, inbox, &batch.id);
-    let (each, began_at) = match &round {
+    let (each, began_at) = match round {
         Some(round) => (
             review_round::outcomes(state, round),
             u64::try_from(round.started_at.epoch_millis()).unwrap_or(batch.began_at),
@@ -989,9 +1015,7 @@ pub(crate) fn report(
                     .and_then(|at| u64::try_from(at.epoch_millis()).ok()),
             ),
         ),
-        round: round
-            .as_ref()
-            .map(|round| review_round::report(round, &each)),
+        round: round.map(|round| review_round::report(round, &each)),
     }
 }
 

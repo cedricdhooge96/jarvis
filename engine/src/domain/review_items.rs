@@ -179,6 +179,12 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub merged_by_merge_step: bool,
+    /// Engine-only: a read found the PR merged or closed, or the request withdrawn. A skip or
+    /// "Leave it blocked" also ends the item while its PR still asks for the review: only this
+    /// end may archive it, or the next search would make the PR a new item and ask again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub pr_ended: bool,
 }
 
 impl RequestedReview {
@@ -210,6 +216,7 @@ impl RequestedReview {
             taken_over: None,
             unlisted: false,
             merged_by_merge_step: false,
+            pr_ended: false,
         }
     }
 

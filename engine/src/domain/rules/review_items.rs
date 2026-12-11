@@ -122,6 +122,7 @@ pub(super) fn read(
     {
         review.pending_send = None;
         review.unsent = None;
+        review.pr_ended = true;
     }
     let kept = |next: HudState, sends: Vec<Work>, asked: Vec<QuestionId>| {
         if next == *state && sends.is_empty() {

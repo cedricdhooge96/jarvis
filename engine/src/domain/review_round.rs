@@ -8,8 +8,9 @@
 //!   batch's round is its newest one. It is derived on each read, never stored: design §8 item
 //!   2 rejected a round object (and a batch per round) for one batch with counts per round.
 //! - **Waits on the user** ([`waits_on_you`], the one rule): an open Question of the item, a
-//!   Review card due, or a verdict still to come (not answered, not taken over, no draft PR, no
-//!   send in flight, not a lane row that approves by itself). Whatever waits on others (the
+//!   Review card due, or a verdict still to come (Start covers the PR's head, the search still
+//!   lists it, not answered, not taken over, no draft PR, no send in flight, not a lane row that
+//!   approves by itself). Whatever waits on others (the
 //!   author after a change request, CI, a taken-over PR's Worker, the repository's Merge step)
 //!   does not hold the round open.
 //! - **The round's report** ([`report`]): the outcomes of its items ([`outcome`]: the verdict
@@ -29,6 +30,7 @@ use super::ids::{BatchId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::review_card;
 use super::review_items::{ReviewStart, trusted_bot_login};
+use super::review_start::opened;
 use super::review_write::ReviewEvent;
 use super::step_strip::{self, Waits};
 use super::workspace::Source;
@@ -45,6 +47,8 @@ pub struct ReviewRound {
     pub items: Vec<ItemId>,
     /// Nothing of it waits on the user any more.
     pub ended: bool,
+    /// Its items that came to an outcome ([`outcome`]): the "x" of the HUD's "x/y".
+    pub ended_items: u32,
 }
 
 /// What a Reviews batch's round came to (design §5.13), on its report.
@@ -107,9 +111,29 @@ pub fn review_round_of(
     Some(ReviewRound {
         card: newest.card.clone(),
         started_at: newest.at.clone(),
-        items: items.into_iter().map(|(id, _)| id.clone()).collect(),
+        items: items.iter().map(|(id, _)| (*id).clone()).collect(),
         ended,
+        ended_items: count(
+            items
+                .iter()
+                .filter(|(_, item)| outcome(item).is_some())
+                .count(),
+        ),
     })
+}
+
+/// The newest round of each Reviews batch of `state` that had a Start.
+#[must_use]
+pub fn rounds_of(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> BTreeMap<BatchId, ReviewRound> {
+    state
+        .workspace
+        .batches
+        .keys()
+        .filter_map(|id| Some((id.clone(), review_round_of(state, inbox, id)?)))
+        .collect()
 }
 
 fn start_of(item: &Item) -> Option<&ReviewStart> {
@@ -130,8 +154,12 @@ pub fn waits_on_you(
     };
     let answered = review.started.as_ref().is_some_and(|start| start.answered);
     // A row between Start and its card (its quick read runs) still owes the user's verdict: an
-    // end there would report a round the user has not seen yet.
+    // end there would report a round the user has not seen yet. Only while the user can act on
+    // it: a push before the verdict (Start no longer covers the head) or a row the search lost
+    // would hold the round with no card to answer.
     let verdict_to_come = !answered
+        && opened(item)
+        && !review.unlisted
         && review.taken_over.is_none()
         && !review.draft
         && review.pending_send.is_none()

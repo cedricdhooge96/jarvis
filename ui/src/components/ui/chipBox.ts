@@ -48,12 +48,6 @@ export const chipBox = recipe({
       "outcome-closed": "border-edge text-fg-muted uppercase tracking-wider",
       // Done without a PR (issue #90): a result that is not code, done as a merge is, so green.
       "outcome-noPr": "border-success text-success uppercase tracking-wider",
-      // A review round's outcomes (the Review desk): the user's part is done. Approved and taken over go on as a merge
-      // does, so green; a change request and a comment wait on the author, nobody's move here, so muted.
-      "outcome-approved": "border-success text-success uppercase tracking-wider",
-      "outcome-changesAsked": "border-edge text-fg-muted uppercase tracking-wider",
-      "outcome-commented": "border-edge text-fg-muted uppercase tracking-wider",
-      "outcome-takenOver": "border-success text-success uppercase tracking-wider",
       // Board 3.6's decides chip (user-flow P4, board 0.1: colour says who acts): `Auto` neutral, `You` gold; staged, gold
       // on the attention tint (it waits for Apply).
       "decides-auto": "border-edge text-fg-muted uppercase tracking-wider",

@@ -331,7 +331,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
     // the send; its machine and its QA's login only route its QA's calls. A take over's wait for its
     // Worker, whether its head is Jarvis's own push and where its Issue step stands are the rules'
-    // own sequencing too.
+    // own sequencing too. How the PR ended only feeds the round's report and the archive.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
@@ -342,6 +342,8 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.unlisted = false;
         review.checks = None;
         review.lane_outcome = None;
+        review.merged_by_merge_step = false;
+        review.pr_ended = false;
         if let Some(taken) = review.taken_over.as_mut() {
             taken.worker_waits = false;
             taken.before_push = None;
@@ -520,6 +522,7 @@ fn batch_views(snapshot: &Snapshot) -> BTreeMap<BatchId, BatchView> {
                     started_at: round.started_at.clone(),
                     ended: round.ended,
                     count: u32::try_from(round.items.len()).unwrap_or(u32::MAX),
+                    ended_count: round.ended_items,
                 }),
             };
             (batch.id.clone(), view)
@@ -3830,10 +3833,10 @@ mod tests {
         // Task 18c: the `draft` Question's `item` and `request` docs, a taken-over PR's draft.
         // Task 19a: `ReportOutcome`'s `approved`, `changesAsked`, `commented` and `takenOver`,
         // `BatchReport.round` (`RoundReport`), `BatchView.round` (`RoundView`) and its
-        // `allDone` doc.
+        // `allDone` doc; fix round 1: `RoundView.endedCount`.
         (
             50,
-            "c6a9dda7b2a31a06b5a5a3e5348e6817f96672c1b6498b078281114d811e63d5",
+            "9e17c0c11e53451328cd4c2394f54fcb7636518625d996c036e020af02e40264",
         ),
     ];
 
