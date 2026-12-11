@@ -846,6 +846,7 @@ fn start_kinds<'a>(patch: &'a Patch, item: &str) -> Vec<&'a StartKind> {
 fn a_retry_of_a_window_held_message_start_keeps_the_message() {
     let (mut state, inbox) = past_gate();
     let message = StartKind::Branch {
+        head: None,
         branch: "gh-31".to_owned(),
         text: "Rebase it on main.".to_owned(),
         doc: None,
@@ -883,6 +884,7 @@ fn a_retry_of_a_window_held_message_start_keeps_the_message() {
 fn a_retry_while_a_pr_items_window_card_waits_keeps_the_start() {
     let (mut state, inbox) = past_gate();
     let message = StartKind::Branch {
+        head: None,
         branch: "gh-31".to_owned(),
         text: "Rebase it on main.".to_owned(),
         doc: None,

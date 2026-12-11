@@ -634,7 +634,10 @@ pub(super) async fn run(
                     // Final review I8: a Skip, a Stop or an end while it waits takes it back, and
                     // nothing runs.
                     let (room, places) = (room.clone(), gate.clone());
-                    let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
+                    // Boxed: a start's fill (its fetches, Task 18a's head pin) is too large a
+                    // future to move into the wait below.
+                    let start =
+                        Box::pin(start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me));
                     let (waiting, wanted) = (item.clone(), starts_wanted.clone());
                     let start = async move {
                         let waits = async {

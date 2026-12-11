@@ -264,6 +264,8 @@ pub(super) async fn fill_start(
             .map_err(|reason| format!("the worktree on {branch} was not made: {reason}"))?;
         }
     }
+    // Boxed: the fetch's future would make every start's future too large to move.
+    Box::pin(still_at_its_head(hosts, &order.kind, (&repo, &host))).await?;
     let staged = stage_answers(&client, order).await?;
     let plan = match plan.as_deref() {
         Some(text) => Some(stage_plan(&client, &facts.id, text).await?),
@@ -313,6 +315,35 @@ pub(super) async fn fill_start(
         permissions: SessionPermissions::of_session(read.setup, order.kind.role())
             .with_hooks(order.hooks),
     })
+}
+
+/// Whether a start pinned to a head (a take over's, Review desk Task 18a) may go: its branch,
+/// fetched now, is still at that head. A push since the user's press is commits nobody read,
+/// so the start stops before any `--bg`. Any other start goes.
+///
+/// # Errors
+///
+/// [`HEAD_MOVED`](crate::domain::take_over::HEAD_MOVED) when the branch moved; why the fetch
+/// failed when it did not read.
+async fn still_at_its_head(
+    hosts: &HostTokens,
+    kind: &StartKind,
+    (repo, host): (&RepoName, &HostName),
+) -> Result<(), String> {
+    let StartKind::Branch {
+        branch,
+        head: Some(head),
+        ..
+    } = kind
+    else {
+        return Ok(());
+    };
+    let now = super::plan_base::branch_head(hosts, (repo, Some(host)), branch).await?;
+    if now == *head {
+        Ok(())
+    } else {
+        Err(crate::domain::take_over::HEAD_MOVED.to_owned())
+    }
 }
 
 /// Stages the attachments of `order`'s answers on `client`'s host, each answer doc's under

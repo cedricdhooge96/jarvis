@@ -746,6 +746,9 @@ pub struct PrFacts {
     /// The head branch.
     #[serde(skip)]
     pub head_ref_name: String,
+    /// The PR's description: a take over's Worker reads it as data (Review desk Task 18a).
+    #[serde(skip)]
+    pub body: String,
     /// The issues it closes on its merge.
     #[serde(skip)]
     pub closes: Vec<IssueKey>,
@@ -1573,6 +1576,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         additions: node.additions,
         deletions: node.deletions,
         head_ref_name: node.head_ref_name.clone(),
+        body: node.body.clone(),
         closes: closes_of(node),
         merge_methods: MergeMethods {
             squash: node.repository.squash_merge_allowed,

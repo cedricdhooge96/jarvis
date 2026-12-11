@@ -993,6 +993,7 @@ mod tests {
             stored: None,
             orphan: false,
             kind: StartKind::Branch {
+                head: None,
                 branch: "feat/7".to_owned(),
                 text: "Look at the log.".to_owned(),
                 doc: Some(InboxId::new(doc).unwrap()),

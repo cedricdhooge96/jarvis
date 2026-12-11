@@ -6961,6 +6961,7 @@ fn send_fix(
         return Some((next, work));
     }
     let kind = StartKind::Branch {
+        head: None,
         branch: facts.head_ref_name.clone(),
         text,
         doc: None,
@@ -15482,6 +15483,7 @@ mod quick_read;
 mod review_card;
 mod review_items;
 pub(crate) mod splits;
+mod take_over;
 #[cfg(test)]
 mod tests;
 pub(crate) mod usage_hold;

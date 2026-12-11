@@ -10,6 +10,8 @@
 //!   a merge made on GitHub, closed is skipped "closed", a withdrawn request is skipped
 //!   [`WITHDRAWN`], each cleaned up and its Questions gone. A taken-over PR's merge takes the
 //!   follow's merged path.
+//! - A take over (Task 18a) waits for an open read: `take_over::at_read` starts its Worker on
+//!   the bot's branch at the head taken over, or drops it on a moved head.
 //! - The review send (Task 10): an open read first decides a pending send
 //!   (`review_write::at_read`: the head checked, then [`Work::SubmitReview`], or a lost send
 //!   decided from the user's review; a lane send is judged by the lane again,
@@ -125,6 +127,11 @@ pub(super) fn read(
                 }
                 PrRead::Merged { .. } | PrRead::Closed => None,
             };
+            if let PrRead::Open(facts) = read {
+                let (started, work) = super::take_over::at_read(next, inbox, id, facts, ctx);
+                next = started;
+                sends.extend(work);
+            }
             return kept(next, sends, asked.into_iter().collect());
         }
         // A taken-over PR is Jarvis's work on the bot's branch: its merge's follow-up is the

@@ -401,6 +401,11 @@ pub struct TakeOver {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub issue: Option<u32>,
+    /// Engine-only: the Worker waits for the read of the PR the take over asked, whose
+    /// failing checks and description its text carries (`take_over::at_read`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub worker_waits: bool,
 }
 
 #[expect(

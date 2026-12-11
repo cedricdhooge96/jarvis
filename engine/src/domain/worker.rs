@@ -2007,6 +2007,11 @@ pub enum StartKind {
         /// The fork whose branch it is (3A-U4): `{resume}` names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fork: Option<RepoName>,
+        /// The full oid the branch must still be at when the start fetches it (a take over,
+        /// Review desk Task 18a): the user took over the commits they saw, so a push in between
+        /// stops the start before `--bg`. None: any head.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
     },
     /// An Agent's start (Ruling 2C-P7): its role's prompt (`research::prompt`,
     /// `design::prompt`, [`agent_prompt`]) on its role's cell ([`tier_of`]), no port. The worker prompt's
@@ -3373,6 +3378,7 @@ mod tests {
     fn a_branch_start_names_its_branch_and_the_message() {
         let doc = InboxId::new("1793534400500-message-m").unwrap();
         let kind = StartKind::Branch {
+            head: None,
             branch: "fix/audit-7".to_owned(),
             text: "Rebase it on main.".to_owned(),
             doc: Some(doc.clone()),
@@ -3429,6 +3435,7 @@ mod tests {
         };
         let prompt_of = |doc: Option<InboxId>| {
             let kind = StartKind::Branch {
+                head: None,
                 branch: "fix/audit-7".to_owned(),
                 text: "fix: PR #12 at 323232323232. Open threads:".to_owned(),
                 doc,
@@ -3511,6 +3518,7 @@ mod tests {
     #[test]
     fn a_branch_start_reads_its_commits_and_gets_its_pr_as_data() {
         let kind = StartKind::Branch {
+            head: None,
             branch: "fix/audit-7".to_owned(),
             text: "fix: PR #12".to_owned(),
             doc: None,
@@ -3609,12 +3617,14 @@ mod tests {
                 reason: "blocked".to_owned(),
             },
             StartKind::Branch {
+                head: None,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
                 fork: None,
             },
             StartKind::Branch {
+                head: None,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
@@ -3653,6 +3663,7 @@ mod tests {
     fn a_fix_start_on_a_forks_branch_names_the_fork_and_the_fix() {
         let fork = crate::domain::ids::RepoName::new("reviewer-a/demo").unwrap();
         let kind = StartKind::Branch {
+            head: None,
             branch: "login-redirect".to_owned(),
             text: "fix: PR #32: the checks lint are red at 323232323232.".to_owned(),
             doc: None,
@@ -3706,6 +3717,7 @@ mod tests {
         assert_eq!(
             kind,
             StartKind::Branch {
+                head: None,
                 branch: "fix/7".to_owned(),
                 text: "Rebase it.".to_owned(),
                 doc: Some(InboxId::new("1793534400500-message-m").unwrap()),

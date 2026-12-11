@@ -650,6 +650,7 @@ mod tests {
             at: at(),
             head: HEAD.to_owned(),
             issue: None,
+            worker_waits: false,
         });
 
         assert_eq!(lane(&item), Some(Lane::Out));

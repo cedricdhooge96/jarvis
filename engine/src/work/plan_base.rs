@@ -10,7 +10,8 @@
 //! The Worker's worktree on the Item's own branch (issue #89, `domain::plan_base`): before a
 //! Worker's start whose branch the Setup's pattern named, [`make_worktree`] makes the worktree
 //! on it (the clone's branch when there, else a new one at the fetched default branch), so
-//! `claude --worktree` takes it and the Worker makes no branch.
+//! `claude --worktree` takes it and the Worker makes no branch. A take over's Worker starts on
+//! the bot's branch only while it is still at the head the user took over ([`branch_head`]).
 //!
 //! A review item's deep review (Task 17b) shares the planner's make-or-move, [`at_commit`],
 //! through [`for_review`]: a head in the repository itself is moved to and cleaned of an
@@ -142,6 +143,30 @@ pub(super) async fn make_worktree(
     run(&ready, &ready.clone, argv).await?;
     tracing::info!(%name, branch, "the Worker's worktree is made on the Item's own branch");
     Ok(())
+}
+
+/// The commit `branch` of `repo` is at on its origin now, fetched on `host` (none: the first
+/// machine that holds the clone) into the clone's `origin/<branch>`, as [`make_worktree`]
+/// fetches a base. A take over's start reads it to refuse a head pushed after the user's press.
+///
+/// # Errors
+///
+/// Why it did not read: the host is not ready, the fetch failed, or a `git` call failed.
+pub(super) async fn branch_head(
+    hosts: &HostTokens,
+    (repo, host): (&RepoName, Option<&HostName>),
+    branch: &str,
+) -> Result<String, String> {
+    let mut hosts = hosts.clone();
+    let ready = ready(&mut hosts, repo, host).await?;
+    fetch_once(&ready, branch)
+        .await
+        .map_err(|reason| format!("the branch {branch} did not fetch: {reason}"))?;
+    let argv = commit_argv(branch).ok_or_else(|| format!("{branch} is no branch name"))?;
+    let read = run(&ready, &ready.clone, argv).await?;
+    PlanBase::of(branch, &read)
+        .map(|base| base.commit)
+        .ok_or_else(|| format!("origin/{branch} names no commit: {read}"))
 }
 
 /// The default branch of `repo` as GitHub names it (the clone's `origin/HEAD` is what it was at

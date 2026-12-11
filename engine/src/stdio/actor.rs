@@ -5476,6 +5476,7 @@ mod tests {
                 stored: None,
                 orphan: false,
                 kind: StartKind::Branch {
+                    head: None,
                     branch: "fix/7".to_owned(),
                     text: "Rebase it.".to_owned(),
                     doc: Some(doc),

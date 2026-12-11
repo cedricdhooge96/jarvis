@@ -720,7 +720,8 @@ pub(crate) struct WindowCheck<'a> {
 /// The cell a `kind` start of `item` would run on under `bounds` (spec §8.4 to §8.6), as the
 /// start's commit will make it (`worker::routes_committed`): an Agent's role cell (one step up
 /// once its own Worker escalated); the route's pending start (an escalation, a `retry`'s step,
-/// an older store's grant, within the bounds); a fix round's new session on its PR's branch the fix cell; a
+/// an older store's grant, within the bounds); a taken-over review item's start on its PR's branch
+/// its route's cell (the Implement step's); a fix round's new session on its PR's branch the fix cell; a
 /// cherry-pick its own `c2/medium`; else the route's next start, or the rated cell clamped and
 /// never above `c3/high`. None for an Item with no rating and no route.
 #[must_use]
@@ -744,6 +745,11 @@ pub(crate) fn start_cell(item: &Item, kind: &StartKind, bounds: &Bounds) -> Opti
     let rated = item.rating.as_ref().map(|rating| rating.tier);
     match kind {
         StartKind::CherryPick { .. } => Some(routing::Route::cherry_pick(bounds).current()),
+        // A taken-over review item has no rating: its route holds the Implement step's cell
+        // the take over set (`rules::take_over`), the fresh-agent rule, not a fix round's.
+        StartKind::Branch { .. } if super::flow::taken_over(item) => {
+            route.map(|route| routing::limit(route.current(), bounds))
+        }
         StartKind::Branch { .. } if item.pr.is_some() => Some(routing::fix_round(
             route.map_or(rated?, routing::Route::rated),
             bounds,

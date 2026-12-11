@@ -730,3 +730,108 @@ fn the_start_step_reads_no_review_item_as_an_issue() {
         "the board's batch before read its issues so"
     );
 }
+
+/// The bot's branch a take over's Worker starts on (Review desk Task 18a).
+const TAKEN_BRANCH: &str = "dependabot/cargo/serde-1.0.215";
+
+/// A batch settled at its gate, then its acme-demo-17 left by the engine with a Worker start on
+/// [`TAKEN_BRANCH`] pinned to `pinned` (a take over's start, `StartKind::Branch`'s `head`): the
+/// branch is pushed to the clone's origin first, at the commit this returns.
+fn a_start_pinned_to(site: &Site, fake: &FakeGithub, pinned: Option<&str>) -> String {
+    site.publishable();
+    let clone = site.path("code/demo");
+    let git = |args: &[&str]| testkit::proc::git(&clone, args);
+    git(&["checkout", "-q", "-b", TAKEN_BRANCH]);
+    git(&[
+        "-c",
+        "user.name=dependabot",
+        "-c",
+        "user.email=bot@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Bump serde",
+    ]);
+    let pushed = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    git(&[
+        "push",
+        "-q",
+        &site.origin_of("demo").to_string_lossy(),
+        TAKEN_BRANCH,
+    ]);
+    git(&["checkout", "-q", "main"]);
+    let mut engine = in_process::serve(site, fake);
+    engine.start_with(START_ID, 1);
+    engine.settled(START_ID);
+    drop(engine);
+    let path = site.path("data/store.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    stored["hud"]["items"]["acme-demo-17"]["worker"] = json!({
+        "state": "working", "id": null, "port": null,
+        "pending": {"type": "restart", "stop": null, "start": {"type": "branch",
+            "branch": TAKEN_BRANCH, "text": "Make the checks of this PR pass.", "doc": null,
+            "head": pinned.unwrap_or(&pushed)}}
+    });
+    fs::write(&path, stored.to_string()).unwrap();
+    pushed
+}
+
+fn starts_of(site: &Site, name: &str) -> usize {
+    site.bg_calls()
+        .iter()
+        .filter(|call| {
+            call["argv"]
+                .as_array()
+                .unwrap()
+                .windows(2)
+                .any(|pair| pair[0] == "--name" && pair[1] == name)
+        })
+        .count()
+}
+
+/// Review desk Task 18a: a push to the bot's branch between the take over and the start stops
+/// the start before `--bg`, and the item says why.
+#[test]
+fn a_take_overs_start_stops_when_the_branch_moved() {
+    let site = Site::new();
+    let fake = fake();
+    a_start_pinned_to(
+        &site,
+        &fake,
+        Some("0123456789abcdef0123456789abcdef01234567"),
+    );
+
+    let mut engine = in_process::serve(&site, &fake);
+    let stopped = engine.until(|frame| {
+        common::item(frame, "acme-demo-17")["history"]
+            .as_object()
+            .is_some_and(|lines| {
+                lines.values().any(|line| {
+                    line.as_str()
+                        .is_some_and(|line| line.contains("head moved after the take over"))
+                })
+            })
+    });
+
+    assert_ne!(
+        common::item(&stopped, "acme-demo-17")["worker"]["state"],
+        "working"
+    );
+    assert_eq!(starts_of(&site, "gh-17"), 0, "{:#?}", site.bg_calls());
+}
+
+/// Review desk Task 18a: at the head the user took over, the start goes on to its `--bg`.
+#[test]
+fn a_take_overs_start_goes_at_the_head_it_was_pinned_to() {
+    let site = Site::new();
+    let fake = fake();
+    a_start_pinned_to(&site, &fake, None);
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.until(|frame| common::item(frame, "acme-demo-17")["worker"]["id"].is_string());
+
+    assert_eq!(starts_of(&site, "gh-17"), 1, "{:#?}", site.bg_calls());
+}

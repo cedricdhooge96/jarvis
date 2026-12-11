@@ -1161,6 +1161,7 @@ fn a_taken_over_items_merge_clean_up_drops_its_pr_ref() {
         at: now(),
         head: HEAD.to_owned(),
         issue: None,
+        worker_waits: false,
     });
     let mut keeping = inbox.clone();
     keeping.insert(

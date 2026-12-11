@@ -1690,7 +1690,7 @@ fn approved(item: &Item) -> bool {
 }
 
 /// Whether the user took `item`'s PR over (a review item's take over).
-fn taken_over(item: &Item) -> bool {
+pub(crate) fn taken_over(item: &Item) -> bool {
     item.requested_review
         .as_ref()
         .is_some_and(|review| review.taken_over.is_some())

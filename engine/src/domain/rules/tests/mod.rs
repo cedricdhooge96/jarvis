@@ -125,6 +125,8 @@ mod reviews_batch;
 mod start_and_board;
 /// User-flow P3 Task 4a: a batch's start card.
 mod start_card;
+/// Review desk Task 18a: take over a trusted bot's PR on its own branch.
+mod take_over;
 /// Ruling I-8: a Stop while a Worker's start is in flight.
 mod trust;
 mod worker_poll;

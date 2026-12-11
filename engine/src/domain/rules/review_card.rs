@@ -184,7 +184,7 @@ pub(super) fn take_answer(
     let Some(item) = next.items.get_mut(&item_id) else {
         return only(CARD_NOT_OPEN);
     };
-    let work = review_card::take(&item_id, item, (asked, doc), ctx.write_guard);
+    let work = review_card::take(&item_id, item, (asked, doc), (ctx.write_guard, now));
     Taking::Taken(Patch {
         state: Some(next),
         work,

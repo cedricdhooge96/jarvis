@@ -11,7 +11,8 @@
 //!   user wrote comes back on the new card, so it is never lost.
 //! - [`answer_refusal`] is the actor's check before a `reviewAnswer` doc is stored, and
 //!   [`take`] what a taken answer does: a send goes through `review_write::ask_send`, so the
-//!   head and the node id come from the read at the send, never from the answer.
+//!   head and the node id come from the read at the send, never from the answer; a take over
+//!   goes through `take_over::take`, whose read starts the Worker on the bot's branch.
 
 use std::collections::BTreeMap;
 
@@ -383,13 +384,13 @@ pub(crate) fn answer_fault(
 /// (`item`), in an engine whose write guard is `guarded`: the round is answered and the text of
 /// an earlier send that was not sent is cleared (the user wrote anew). A send is stored at the
 /// card's head and reads the PR first (`review_write::ask_send`); a deep review's draft of
-/// that commit keeps its Comment or Request changes there after a push. A take over sends
-/// nothing: Task 18a carries it out, and until then the actor refuses it.
+/// that commit keeps its Comment or Request changes there after a push. A take over sends no
+/// review: `take_over::take` stores it at `now` and reads the PR, whose read starts its Worker.
 pub(crate) fn take(
     id: &ItemId,
     item: &mut Item,
     (card, doc): (&Question, &InboxDoc),
-    guarded: bool,
+    (guarded, now): (bool, &Timestamp),
 ) -> Vec<Work> {
     let (
         Question::Review { head, .. },
@@ -408,8 +409,12 @@ pub(crate) fn take(
         return Vec::new();
     };
     review.unsent = None;
-    let ReviewAnswer::Send(event) = *answer else {
-        return Vec::new();
+    let event = match *answer {
+        ReviewAnswer::Send(event) => event,
+        // `answer_fault` read the same refusal before the answer was taken.
+        ReviewAnswer::TakeOver => {
+            return super::take_over::take(id, item, now).unwrap_or_default();
+        }
     };
     let draft = review
         .deep

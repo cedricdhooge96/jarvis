@@ -87,6 +87,7 @@ fn closing_the_reviews_batch_is_refused_while_a_taken_over_item_runs() {
         at: Timestamp::new(NOW).unwrap(),
         head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
         issue: None,
+        worker_waits: false,
     });
     let patch = taken_patch(&state, &inbox, &id(SETTINGS), &close());
     assert_eq!(note_of(&patch), Some(TAKEN_OVER_RUNS));

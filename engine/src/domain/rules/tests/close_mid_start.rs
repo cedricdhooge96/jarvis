@@ -88,6 +88,7 @@ fn a_stop_takes_back_a_branch_start_keeping_it_pending() {
     let it = state.items.get_mut(&item_id("acme-demo-16")).unwrap();
     it.class = Class::Resume;
     let start = StartKind::Branch {
+        head: None,
         branch: "fix/16".to_owned(),
         text: "Rebase it on main.".to_owned(),
         doc: None,

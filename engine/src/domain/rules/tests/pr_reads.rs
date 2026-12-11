@@ -793,6 +793,7 @@ fn a_fix_without_a_session_starts_a_worker_on_the_prs_branch() {
     assert_eq!(
         branch_start(&patch.work),
         Some(&StartKind::Branch {
+            head: None,
             branch: "gh-12".to_owned(),
             text: red_text(),
             doc: None,
@@ -894,6 +895,7 @@ fn a_fix_held_by_a_down_dev_server_is_read_again_once_it_is_up() {
 fn a_fix_waits_while_the_workers_work_is_pending() {
     let (mut state, inbox) = in_review();
     let message = StartKind::Branch {
+        head: None,
         branch: "gh-15".to_owned(),
         text: "Go on.".to_owned(),
         doc: None,
@@ -5661,6 +5663,7 @@ fn an_escalation_in_a_fix_round_starts_on_the_prs_branch_with_the_fix_text() {
     assert_eq!(
         start_after_the_stop(&work),
         &StartKind::Branch {
+            head: None,
             branch: "gh-15".to_owned(),
             // The reason rides in the fenced hand-over note, never in the message (review I4).
             text: "fix: PR #31: an earlier Worker could not finish this fix round. Finish the \
