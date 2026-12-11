@@ -530,8 +530,9 @@ async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
 
 /// The lines of the PR's diff from `base` to `head` that a review thread may name, read in
 /// `ready`'s clone after a fetch of both; none when the read failed. A diff over the output cap
-/// keeps the hunks read whole: a subset of the diff's lines, so a thread past it goes into the
-/// summary rather than fail the review.
+/// keeps every hunk whose header line was read whole, with the added lines of it that arrived:
+/// a subset of the diff's lines, so a thread past the cut goes into the summary rather than
+/// fail the review.
 pub(super) async fn diff_lines_at(
     ready: &Ready,
     base: &str,

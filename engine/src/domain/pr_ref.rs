@@ -70,11 +70,12 @@ pub(crate) fn diff_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
     })
 }
 
-/// [`diff_argv`] for the lines a review thread may name (`deep_review::diff_lines`): every
-/// value the host user's git config could change is pinned, so the hunks are never wider than
-/// GitHub's own: three lines of context, hunks merged only where they touch, the default
-/// algorithm, renames found (a rename read as a new file would admit every line), the `a/` and
-/// `b/` prefixes the parse reads, and paths unquoted.
+/// [`diff_argv`] for the lines a review thread may name (`deep_review::diff_lines`). Every
+/// value the host user's git config could change is pinned: three lines of context, hunks
+/// merged only where they touch, the default algorithm, renames found with no limit (a rename
+/// read as a new file would admit every line of it; `-l0`, as a small `diff.renameLimit` turns
+/// renames off), the `a/` and `b/` prefixes the parse reads, and paths unquoted. Parity with
+/// GitHub's hunks is not measured: the margin kept is that only added lines admit a thread.
 #[must_use]
 pub(crate) fn hunks_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
     let mut argv = diff_argv(base, head_oid)?;
@@ -86,6 +87,7 @@ pub(crate) fn hunks_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
             "--inter-hunk-context=0",
             "--diff-algorithm=myers",
             "--find-renames",
+            "-l0",
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ]
@@ -128,6 +130,7 @@ mod tests {
         assert_eq!(argv[..3], ["-c", "core.quotepath=false", "diff"]);
         assert!(argv.contains(&"--unified=3".to_owned()));
         assert!(argv.contains(&"--find-renames".to_owned()));
+        assert!(argv.contains(&"-l0".to_owned()));
         assert_eq!(
             argv[argv.len() - 2..],
             [

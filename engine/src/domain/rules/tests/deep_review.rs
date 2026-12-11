@@ -170,17 +170,17 @@ fn run_of(findings: Vec<Finding>) -> DeepRun {
 fn every_finding_in_the_diff() -> DiffLines {
     diff_lines(&format!(
         "{}{}",
-        context_hunk("src/lib.rs", 10, 36),
-        context_hunk("Cargo.toml", 1, 5)
+        added_hunk("src/lib.rs", 10, 36),
+        added_hunk("Cargo.toml", 1, 5)
     ))
 }
 
-/// A diff of `path` with one hunk of `count` context lines from `from`: the lines a thread may
+/// A diff of `path` with one hunk of `count` added lines from `from`: the lines a thread may
 /// name are `from` to `from + count - 1`.
-fn context_hunk(path: &str, from: u32, count: u32) -> String {
+fn added_hunk(path: &str, from: u32, count: u32) -> String {
     format!(
-        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{from},{count} +{from},{count} @@\n{}",
-        " same\n".repeat(usize::try_from(count).unwrap())
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{from},0 +{from},{count} @@\n{}",
+        "+new\n".repeat(usize::try_from(count).unwrap())
     )
 }
 
@@ -1177,6 +1177,11 @@ fn the_draft_always_waits_for_a_press_on_automatic() {
     }))
     .unwrap();
     inbox.insert(id("1793532600000-flows-acmeapi"), doc);
+    assert!(crate::domain::fast_lane::approves_by_itself(
+        &state,
+        &inbox,
+        &state.items[&item_id(REVIEW)]
+    ));
     let running = ask(&state, &inbox).state.unwrap();
 
     let draft = landed(&running, &inbox, HEAD, Ok(run_of(Vec::new())));
@@ -1206,7 +1211,7 @@ fn the_draft_always_waits_for_a_press_on_automatic() {
 #[test]
 fn a_thread_outside_the_diff_moves_into_the_summary() {
     let mut run = run_of(three_findings());
-    run.lines = Some(diff_lines(&context_hunk("src/lib.rs", 10, 11)));
+    run.lines = Some(diff_lines(&added_hunk("src/lib.rs", 10, 11)));
     let (state, inbox, card) = drafted(run);
     let summary = review_of(&state)
         .deep
@@ -1265,4 +1270,30 @@ fn a_deep_review_of_an_old_store_reads_with_no_lines() {
     .unwrap();
 
     assert_eq!(deep.diff_lines, None);
+}
+
+/// A thread on a context line inside a hunk goes into the summary: GitHub's hunk edge may fall
+/// elsewhere there. The thread on the added line stays.
+#[test]
+fn a_thread_on_a_context_line_moves_into_the_summary() {
+    let mut run = run_of(three_findings());
+    // Lines 10 and 11 context, 12 added, 13 to 41 context: finding 40 sits inside the hunk.
+    run.lines = Some(diff_lines(&format!(
+        "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n\
+         @@ -10,31 +10,32 @@\n same\n same\n+new\n{}",
+        " same\n".repeat(29)
+    )));
+    let (state, inbox, card) = drafted(run);
+
+    let (press, inbox) = pressed(&state, &inbox, &card, "requestChanges");
+    let read = read_pr(&press.state.unwrap(), &inbox, read_at(HEAD));
+
+    let sent = submitted(&read.work);
+    assert_eq!(sent.len(), 1, "{:?}", read.work);
+    assert_eq!(sent[0].3, [("src/lib.rs".to_owned(), 12)]);
+    assert!(
+        sent[0].2.contains("src/lib.rs:40: Minor: A long line."),
+        "{}",
+        sent[0].2
+    );
 }

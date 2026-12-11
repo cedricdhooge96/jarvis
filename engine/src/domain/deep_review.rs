@@ -12,10 +12,11 @@
 //!   the draft waits for the user's press on the Review card, Automatic or not.
 //! - The draft's send (Task 17c) is the Review card's, at the commit the deep review read
 //!   (`review_write::at_read`: a stale draft's Comment or Request changes still goes there, an
-//!   Approve only at the head). The run reads which lines of each file the diff holds
+//!   Approve only at the head). The run reads which lines each file of the diff adds
 //!   ([`diff_lines`], kept engine-only on `DeepReview`), and at the send [`fit_threads`] moves
-//!   each thread outside them into the summary: GitHub refuses a whole review over one such
-//!   thread (Task 2, measured). Lines not read admit no thread.
+//!   each other thread into the summary: GitHub refuses a whole review over one thread outside
+//!   its diff (Task 2, measured), and a context line's place in GitHub's hunks is not measured.
+//!   Lines not read admit no thread.
 //! - Its worktree (`gh-<n>-deep`, [`worktree`]) is in the record (`log_purge`) in the commit
 //!   that sends the work, and the item's end cleans it up (`clean_up::others_of`). While the
 //!   deep review runs, the end leaves it out: the worktree may not exist yet, and a clean up
@@ -98,10 +99,16 @@ pub struct DeepRun {
     pub lines: Option<DiffLines>,
 }
 
-/// The lines of each file of a PR's diff that a review thread may name: the new side of each
-/// hunk, its added lines and its context lines, as inclusive ranges by path. GitHub refuses a
-/// whole review when one thread names any other line (Task 2, measured), so only a line in
-/// one of these ranges is sent as a thread ([`fit_threads`]).
+/// The lines of each file of a PR's diff that a review thread may name: the lines it adds, as
+/// inclusive ranges by path. GitHub refuses a whole review when one thread names a line outside
+/// its diff (Task 2, measured), so only a line in one of these ranges is sent as a thread
+/// ([`fit_threads`]).
+///
+/// GitHub would take a context line too, but a context line is where its hunk edge may fall
+/// elsewhere than git's here (another algorithm, another slider, another merge of hunks), and
+/// that parity was never measured. An added line is in GitHub's diff whatever its edges. The
+/// trade-off: a finding on a context line loses its inline place and goes into the summary as
+/// `path:line: text`, but it can never fail the send.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DiffLines(BTreeMap<String, Vec<(u32, u32)>>);
@@ -121,21 +128,29 @@ impl DiffLines {
 /// The [`DiffLines`] of `diff`, a `git diff` with `a/` and `b/` prefixes. Each hunk's body is
 /// counted off its header, so an added line that reads like a file header (`+++ b/x`) is never
 /// taken for one. A path git quotes (a tab, a quote, a newline in it) is left out, and a cut
-/// header names nothing: either leaves its threads to the summary, never a wrong range.
+/// header names nothing: either leaves its threads to the summary, never a wrong line.
 #[must_use]
 pub fn diff_lines(diff: &str) -> DiffLines {
     let mut lines: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
     let mut path: Option<String> = None;
     let (mut old_left, mut new_left) = (0_u32, 0_u32);
+    let mut at = 0_u32;
     for line in diff.lines() {
         if old_left > 0 || new_left > 0 {
             match line.as_bytes().first() {
-                Some(b'+') => new_left = new_left.saturating_sub(1),
+                Some(b'+') => {
+                    new_left = new_left.saturating_sub(1);
+                    if let Some(path) = &path {
+                        add(lines.entry(path.clone()).or_default(), at);
+                    }
+                    at = at.saturating_add(1);
+                }
                 Some(b'-') => old_left = old_left.saturating_sub(1),
                 Some(b'\\') => {}
                 _ => {
                     old_left = old_left.saturating_sub(1);
                     new_left = new_left.saturating_sub(1);
+                    at = at.saturating_add(1);
                 }
             }
             continue;
@@ -143,16 +158,24 @@ pub fn diff_lines(diff: &str) -> DiffLines {
         if line.starts_with("diff --git ") {
             path = None;
         } else if let Some(new) = line.strip_prefix("+++ ") {
+            // Git ends the line with a tab when the path holds a space.
+            let new = new.strip_suffix('\t').unwrap_or(new);
             path = new.strip_prefix("b/").map(str::to_owned);
         } else if let Some((old, new)) = hunk_counts(line) {
             (old_left, new_left) = (old.1, new.1);
-            if let (Some(path), true) = (&path, new.1 > 0) {
-                let to = new.0.saturating_add(new.1 - 1);
-                lines.entry(path.clone()).or_default().push((new.0, to));
-            }
+            at = new.0;
         }
     }
     DiffLines(lines)
+}
+
+/// `line` added to `ranges`, read in ascending order: it extends the last range when it follows
+/// it.
+fn add(ranges: &mut Vec<(u32, u32)>, line: u32) {
+    match ranges.last_mut() {
+        Some((_, to)) if to.checked_add(1) == Some(line) => *to = line,
+        _ => ranges.push((line, line)),
+    }
 }
 
 /// The old and new `(start, count)` of the hunk header `line` (`@@ -a,b +c,d @@`, a count
@@ -678,15 +701,13 @@ deleted file mode 100644
         }
     }
 
-    /// Each hunk's new side, its added and its context lines, is a range of its file; a
-    /// deleted file and a hunk that only deletes give none, and an added line is never read as
-    /// a file's header.
+    /// Each hunk's added lines are lines of its file a thread may name; a deleted file and a
+    /// hunk that only deletes give none, and an added line is never read as a file's header.
     #[test]
-    fn the_lines_a_thread_may_name_are_each_hunks_new_side() {
+    fn the_lines_a_thread_may_name_are_each_hunks_added_lines() {
         let lines = diff_lines(DIFF);
 
-        assert!(lines.holds("src/lib.rs", 10));
-        assert!(lines.holds("src/lib.rs", 16));
+        assert!(lines.holds("src/lib.rs", 13));
         assert!(!lines.holds("src/lib.rs", 17));
         assert!(!lines.holds("src/lib.rs", 41));
         assert!(lines.holds("docs/new.md", 1));
@@ -704,6 +725,36 @@ deleted file mode 100644
         assert!(!lines.holds("a.rs", 1));
     }
 
+    /// A context line is where GitHub's own hunk edge may fall elsewhere (another algorithm,
+    /// another slider, another merge of hunks): a thread there goes into the summary, and one
+    /// on the added line between them stays.
+    #[test]
+    fn a_context_line_admits_no_thread() {
+        let lines = diff_lines(DIFF);
+        let threads = [
+            thread("src/lib.rs", 12, "Minor: Context."),
+            thread("src/lib.rs", 13, "Minor: Added."),
+        ];
+
+        let (body, kept) = fit_threads("2 findings.", &threads, Some(&lines));
+
+        assert!(!lines.holds("src/lib.rs", 10));
+        assert!(!lines.holds("src/lib.rs", 16));
+        assert_eq!(kept, threads[1..]);
+        assert_eq!(body, "2 findings.\n\nsrc/lib.rs:12: Minor: Context.");
+    }
+
+    /// Git ends a `+++` line with a tab when its path holds a space: the path is read without
+    /// it.
+    #[test]
+    fn a_path_with_a_space_is_read_whole() {
+        let lines = diff_lines(
+            "diff --git a/x y.txt b/x y.txt\n--- a/x y.txt\t\n+++ b/x y.txt\t\n@@ -0,0 +1 @@\n+hi\n",
+        );
+
+        assert!(lines.holds("x y.txt", 1));
+    }
+
     /// GitHub refuses a whole review when one thread names a line outside the diff (Task 2,
     /// measured): such a thread goes into the summary with its path and line, and the others
     /// stay threads.
@@ -711,7 +762,7 @@ deleted file mode 100644
     fn a_thread_outside_the_diff_becomes_a_summary_line() {
         let lines = diff_lines(DIFF);
         let threads = [
-            thread("src/lib.rs", 12, "Important: The error is dropped."),
+            thread("src/lib.rs", 13, "Important: The error is dropped."),
             thread("src/lib.rs", 50, "Minor: A long line."),
             thread("README.md", 3, "Minor: A typo."),
         ];
