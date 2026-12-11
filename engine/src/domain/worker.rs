@@ -3496,6 +3496,7 @@ mod tests {
             Some(crate::domain::review_items::TakeOver {
                 at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
                 head: head.clone(),
+                pushed: false,
                 before_push: None,
                 issue: None,
                 worker_waits: false,
@@ -3560,6 +3561,7 @@ mod tests {
                 head: head.clone(),
                 issue: None,
                 worker_waits: false,
+                pushed: false,
                 before_push: None,
             });
         let setup = setup();

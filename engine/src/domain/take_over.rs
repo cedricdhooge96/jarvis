@@ -111,6 +111,7 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
     review.taken_over = Some(TakeOver {
         at: now.clone(),
         head: review.head.clone(),
+        pushed: false,
         before_push: None,
         issue: None,
         worker_waits: true,
@@ -145,7 +146,7 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
     }
     // Jarvis's own push is no bot's commit; the bot's below it were trusted at the press.
     let holds = facts.head_oid == head
-        && (taken.before_push.is_some() || is_trusted_bot(review, &head))
+        && (taken.pushed || is_trusted_bot(review, &head))
         && !facts.is_cross_repository
         && runs_code(item);
     if !holds {
@@ -191,6 +192,7 @@ pub(crate) fn pushed(item: &mut Item, head: &str) {
     };
     let before = std::mem::replace(&mut taken.head, head.to_owned());
     taken.before_push = Some(before);
+    taken.pushed = true;
     item.granted_steps
         .retain(|step| !matches!(step, BuiltInStep::Checks | BuiltInStep::Publish));
 }
@@ -209,27 +211,33 @@ pub(crate) enum ReadHead {
     /// Not taken over, or the read is at the head Jarvis last knew.
     Holds,
     /// The read left before Jarvis's own push landed (it shows the head that push replaced),
-    /// or while a push is in flight: it says nothing of the branch now.
+    /// or it shows the commit whose push is in flight: it says nothing of the branch now.
     Stale,
     /// Someone else pushed: the read is at another head.
     Moved,
 }
 
-/// [`ReadHead`] of a read of `item`'s PR at `head`. A start that waits for its read judges
+/// [`ReadHead`] of a read of `item`'s PR at `head`. A read at the pushed head ends the window
+/// in which the head before the push reads as stale. A start that waits for its read judges
 /// the head itself ([`at_read`]).
-#[must_use]
-pub(crate) fn read_head(item: &Item, head: &str) -> ReadHead {
+pub(crate) fn read_head(item: &mut Item, head: &str) -> ReadHead {
+    let pushing = item.next.as_deref() == Some(super::publish::PUSHES);
+    let in_flight = pushing
+        .then(|| super::checks::result_sha_of(item))
+        .flatten();
     let Some(taken) = item
         .requested_review
-        .as_ref()
-        .and_then(|review| review.taken_over.as_ref())
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
     else {
         return ReadHead::Holds;
     };
     if taken.head == head {
+        taken.before_push = None;
         ReadHead::Holds
     } else if taken.before_push.as_deref() == Some(head)
-        || item.next.as_deref() == Some(super::publish::PUSHES)
+        // The push landed on GitHub before its outcome reached the rules.
+        || in_flight.is_some_and(|sha| !sha.is_empty() && head.starts_with(&sha))
     {
         ReadHead::Stale
     } else if taken.worker_waits {
@@ -267,8 +275,9 @@ pub(crate) fn dropped(item: &mut Item, line: &str, now: &Timestamp) {
     }
     super::step_strip::enter_step(item, None, now);
     // A review item that is not taken over has no Worker. A live one with no session is the
-    // start the head check failed before its `--bg`; a live one with a session is never here,
-    // as a new start of a take over stops it first (`again`).
+    // start the head check failed before its `--bg`. A live one with a session is never here:
+    // every caller stops a live Worker before it drops the take over (`again`, the refused
+    // lease, a read at a moved head).
     if item
         .worker
         .as_ref()

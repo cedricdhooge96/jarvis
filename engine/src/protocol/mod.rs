@@ -344,6 +344,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
         if let Some(taken) = review.taken_over.as_mut() {
             taken.worker_waits = false;
             taken.before_push = None;
+            taken.pushed = false;
         }
         if let Some(deep) = review.deep.as_mut() {
             deep.diff_lines = None;

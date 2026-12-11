@@ -1160,6 +1160,7 @@ fn a_taken_over_items_merge_clean_up_drops_its_pr_ref() {
     review_mut(&mut state).taken_over = Some(crate::domain::review_items::TakeOver {
         at: now(),
         head: HEAD.to_owned(),
+        pushed: false,
         before_push: None,
         issue: None,
         worker_waits: false,

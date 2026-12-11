@@ -412,9 +412,14 @@ pub struct TakeOver {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub worker_waits: bool,
-    /// Engine-only: the head Jarvis's own push replaced, when `head` is that push (Task 18b).
-    /// Such a head is no trusted bot's, yet the take over goes on from it; and a read that
-    /// still shows the head before the push is one that was in flight, not a push of another.
+    /// Engine-only: `head` is Jarvis's own push (Task 18b). Such a head is no trusted bot's,
+    /// yet the take over goes on from it: the bot's commits below it were trusted at the press.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub pushed: bool,
+    /// Engine-only: the head Jarvis's own push replaced, until a read shows the pushed head. A
+    /// read in between that still shows it left before the push landed; once a read showed the
+    /// push, that head on the branch again is someone else's force-push.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub before_push: Option<String>,

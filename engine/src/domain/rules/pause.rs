@@ -680,5 +680,13 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
     {
         return false;
     }
+    // A review item that is not taken over is never pushed to and runs no Checks: a take over
+    // dropped while the pause or the usage hold kept its push leaves that push to no one.
+    if matches!(work, Work::Push { .. } | Work::RunChecks { .. })
+        && super::super::review_items::is_review_item(item)
+        && !super::super::flow::taken_over(item)
+    {
+        return false;
+    }
     item.class != Class::Skipped && (!needs_its_worker || has_live_worker(item))
 }

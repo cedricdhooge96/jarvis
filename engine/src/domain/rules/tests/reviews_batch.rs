@@ -86,6 +86,7 @@ fn closing_the_reviews_batch_is_refused_while_a_taken_over_item_runs() {
     item.requested_review.as_mut().unwrap().taken_over = Some(TakeOver {
         at: Timestamp::new(NOW).unwrap(),
         head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+        pushed: false,
         before_push: None,
         issue: None,
         worker_waits: false,

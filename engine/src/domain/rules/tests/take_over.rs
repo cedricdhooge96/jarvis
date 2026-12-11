@@ -1379,6 +1379,12 @@ fn a_skipped_checks_step_on_a_taken_over_pr_pushes_with_the_lease() {
 fn a_read_at_a_foreign_head_drops_the_take_over() {
     let (mut state, inbox) = first_push_landed();
     in_a_round(&mut state, round_of(None));
+    state
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .granted_steps
+        .extend([BuiltInStep::Checks, BuiltInStep::Publish]);
 
     let moved = read_pr(&state, &inbox, read_at(NEWER));
 
@@ -1402,6 +1408,10 @@ fn a_read_at_a_foreign_head_drops_the_take_over() {
     let item = item_of(&after);
     assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
     assert!(item.history.values().any(|line| line == HEAD_MOVED_LEFT));
+    // A plain review item again: no round to answer, no card, no grant to push.
+    assert!(item.pr.as_ref().unwrap().open_round.is_none());
+    assert!(item.step_ask.is_none(), "{:?}", item.step_ask);
+    assert!(item.granted_steps.is_empty(), "{:?}", item.granted_steps);
 }
 
 /// Fix round 1, finding 2: a read that left before Jarvis's own push landed shows the head
@@ -1458,4 +1468,112 @@ fn a_message_on_a_taken_over_pr_starts_pinned() {
         "{:?}",
         patch.work
     );
+}
+
+/// Fix round 2, finding 1: once a read showed Jarvis's own push, the head before it is no
+/// longer a read in flight: the branch force-pushed back to it is someone else's push.
+#[test]
+fn a_force_push_back_to_the_old_head_drops_the_take_over() {
+    let (state, inbox) = first_push_landed();
+    let seen = read_pr(&state, &inbox, read_at(PUSHED));
+    let seen = seen.state.unwrap_or(state);
+    assert!(
+        item_of(&seen)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_some()
+    );
+
+    let back = read_pr(&seen, &inbox, read_at(HEAD));
+
+    let after = back.state.unwrap();
+    let item = item_of(&after);
+    assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
+    assert!(item.history.values().any(|line| line == HEAD_MOVED_LEFT));
+}
+
+/// Fix round 2, finding 2: while a push is in flight, a read at the commit being pushed left
+/// after the push landed on GitHub and before its outcome came: stale. A read at the head the
+/// push goes onto still holds, and any other head is someone else's push.
+#[test]
+fn a_read_while_a_push_is_in_flight_judges_its_head() {
+    let (mut state, inbox) = first_push_landed();
+    in_a_round(&mut state, round_of(None));
+    let pushing = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
+    assert_eq!(pushes(&pushing.work).len(), 1, "{:?}", pushing.work);
+    let pushing = pushing.state.unwrap();
+
+    let landed_early = read_pr(&pushing, &inbox, read_at(FIXED_AT));
+    assert_eq!(landed_early, Patch::default(), "nothing reads it");
+
+    let onto = read_pr(&pushing, &inbox, read_at(PUSHED));
+    let onto = onto.state.unwrap_or_else(|| pushing.clone());
+    assert!(
+        item_of(&onto)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_some()
+    );
+
+    let foreign = read_pr(&pushing, &inbox, read_at(NEWER));
+    let after = foreign.state.unwrap();
+    assert!(
+        item_of(&after)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_none()
+    );
+    assert!(
+        item_of(&after)
+            .history
+            .values()
+            .any(|line| line == HEAD_MOVED_LEFT)
+    );
+}
+
+/// Fix round 2, finding 3: a push the pause kept goes nowhere once the take over was dropped:
+/// Resume hands out no push for a plain review item.
+#[test]
+fn a_held_push_of_a_dropped_take_over_is_not_sent_at_resume() {
+    let (running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
+    let (pause_id, pause) = command("pause", None);
+    let paused = taken_patch(&running, &inbox, &pause_id, &pause)
+        .state
+        .unwrap();
+    let ready = ended_with(&paused, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    assert!(
+        pushes(&ready.work).is_empty(),
+        "the pause holds it: {:?}",
+        ready.work
+    );
+    let held = ready.state.unwrap();
+    assert!(
+        held.workspace.paused.as_ref().is_some_and(|paused| paused
+            .held
+            .iter()
+            .any(|work| matches!(work, Work::Push { .. }))),
+        "{:?}",
+        held.workspace.paused
+    );
+    let moved = read_pr(&held, &inbox, read_at(NEWER));
+    let dropped = moved.state.unwrap();
+    assert!(
+        item_of(&dropped)
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .taken_over
+            .is_none()
+    );
+
+    let (resume_id, resume) = command("resume", None);
+    let resumed = taken_patch(&dropped, &inbox, &resume_id, &resume);
+
+    assert!(pushes(&resumed.work).is_empty(), "{:?}", resumed.work);
 }
