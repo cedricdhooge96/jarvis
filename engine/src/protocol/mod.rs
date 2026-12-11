@@ -343,7 +343,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.lane_outcome = None;
         if let Some(taken) = review.taken_over.as_mut() {
             taken.worker_waits = false;
-            taken.pushed = false;
+            taken.before_push = None;
         }
         if let Some(deep) = review.deep.as_mut() {
             deep.diff_lines = None;

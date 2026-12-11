@@ -3496,7 +3496,7 @@ mod tests {
             Some(crate::domain::review_items::TakeOver {
                 at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
                 head: head.clone(),
-                pushed: false,
+                before_push: None,
                 issue: None,
                 worker_waits: false,
             });
@@ -3560,7 +3560,7 @@ mod tests {
                 head: head.clone(),
                 issue: None,
                 worker_waits: false,
-                pushed: false,
+                before_push: None,
             });
         let setup = setup();
         let place = FillPlace {
@@ -3573,11 +3573,27 @@ mod tests {
             fence: &FILL_FENCE,
             issue: None,
         };
+        let crate::domain::pr_facts::PrRead::Open(red) =
+            crate::domain::pr_facts::examples::read_of_case("a conflict and two failing checks")
+        else {
+            panic!("an open read");
+        };
+        let fix = |fix: &crate::domain::follow::Fix| {
+            crate::domain::follow::fix_text(
+                fix,
+                482,
+                &red,
+                crate::domain::repo_settings::ConflictWay::Merge,
+                crate::domain::fix_round::BaseFetch::NotFetched,
+            )
+        };
+        let checks = fix(&crate::domain::follow::Fix::Checks(red.failing.clone()));
+        let conflict = fix(&crate::domain::follow::Fix::Conflict);
         for take_over in [true, false] {
             let text = if take_over {
                 crate::domain::take_over::WORKER_TASK
             } else {
-                "fix: the checks of PR #482 fail"
+                checks.as_str()
             };
             let kind = StartKind::Branch {
                 branch: "dependabot/cargo/serde-1.0.215".to_owned(),
@@ -3601,6 +3617,7 @@ mod tests {
             assert!(!prompt.to_lowercase().contains("skip]"), "{prompt}");
             assert_eq!(prompt.contains(super::FIX_START), !take_over, "{prompt}");
         }
+        assert!(!conflict.to_lowercase().contains("skip]"), "{conflict}");
         assert!(!super::PLAIN_COMMITS.to_lowercase().contains("dependabot"));
     }
 

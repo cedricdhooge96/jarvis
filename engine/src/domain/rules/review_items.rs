@@ -33,6 +33,7 @@ use super::super::probe::GONE_CLOSED;
 use super::super::review_card;
 use super::super::review_items::{ReviewEnd, WITHDRAWN, is_review_item, review_end, unlist};
 use super::super::review_write::{self, ReviewEvent, SendError, SendOutcome};
+use super::super::take_over::{HEAD_MOVED_LEFT, ReadHead, dropped, read_head};
 use super::super::{Class, HudState, Timestamp};
 use super::{Patch, Work, WorkContext, merged_line_only, skip_clean_up};
 
@@ -46,6 +47,9 @@ pub(super) enum ReviewRead {
     Took(HudState, Vec<Work>, Vec<QuestionId>),
     /// The item ended.
     Ends(Patch),
+    /// A read of a taken-over PR that left before Jarvis's own push landed: it shows a head
+    /// that is no longer the branch's, so neither the review nor the follow reads it.
+    Stale,
 }
 
 /// The one `Work::ReadPr` of review item `id` (`item`, the commit's) when the rows lack it and
@@ -83,6 +87,16 @@ pub(super) fn read(
     let mut sends = Vec::new();
     let mut on_github = false;
     if let PrRead::Open(facts) = read {
+        // Task 18b: a push by someone else on a running take over is found at the read that
+        // shows it, before the follow could send a fix round onto their commit.
+        match read_head(item, &facts.head_oid) {
+            ReadHead::Holds => {}
+            ReadHead::Stale => return ReviewRead::Stale,
+            ReadHead::Moved => {
+                sends.extend(super::super::commands::stop_live(id, item));
+                dropped(item, HEAD_MOVED_LEFT, now);
+            }
+        }
         // Before the card's ask: the lane reads these checks, and a lane row gets no card.
         if let Some(review) = item.requested_review.as_mut() {
             review.checks = Some(HeadChecks::of(facts));

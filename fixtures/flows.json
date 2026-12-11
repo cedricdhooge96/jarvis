@@ -1125,7 +1125,7 @@
           "options": {
             "kind": "follow",
             "conflict": "merge",
-            "otherPRs": "mergeOnly"
+            "otherPRs": "follow"
           }
         },
         "merge": {

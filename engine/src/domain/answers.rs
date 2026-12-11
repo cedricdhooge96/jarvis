@@ -2928,8 +2928,9 @@ fn message_taken(
             return only(note);
         }
     }
+    // A taken-over PR's new Worker is pinned as every start on its bot's branch is (Task 18b).
     let kind = StartKind::Branch {
-        head: None,
+        head: super::take_over::pinned_head(it),
         take_over: false,
         branch: branch.to_owned(),
         text: text.clone(),

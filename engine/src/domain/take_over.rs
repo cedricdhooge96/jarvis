@@ -41,6 +41,14 @@ pub(crate) const HEAD_IN_A_FORK: &str = "the PR's head is in a fork: Jarvis does
 /// domain at the read and in the work layer before `--bg`.
 pub(crate) const HEAD_MOVED: &str = "head moved after the take over: not started";
 
+/// The line of a take over whose push the lease refused: the bot's branch moved after the head
+/// Jarvis last knew, so nothing was pushed over it.
+pub(crate) const HEAD_MOVED_NOT_PUSHED: &str = "head moved after the take over: not pushed";
+
+/// The line of a take over a read found at a head that is neither Jarvis's last push nor the
+/// head taken over: someone else pushed, so Jarvis follows the branch no more.
+pub(crate) const HEAD_MOVED_LEFT: &str = "head moved after the take over: Jarvis left the branch";
+
 /// What a taken-over item waits for between the press (or a `retry`) and its Worker's start.
 pub(crate) const READS_THE_PR: &str = "reads the PR before its Worker starts";
 
@@ -103,7 +111,7 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
     review.taken_over = Some(TakeOver {
         at: now.clone(),
         head: review.head.clone(),
-        pushed: false,
+        before_push: None,
         issue: None,
         worker_waits: true,
     });
@@ -132,13 +140,16 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
         .as_ref()
         .filter(|taken| taken.worker_waits)?;
     let head = taken.head.clone();
+    if taken.before_push.as_deref() == Some(facts.head_oid.as_str()) {
+        return None;
+    }
     // Jarvis's own push is no bot's commit; the bot's below it were trusted at the press.
     let holds = facts.head_oid == head
-        && (taken.pushed || is_trusted_bot(review, &head))
+        && (taken.before_push.is_some() || is_trusted_bot(review, &head))
         && !facts.is_cross_repository
         && runs_code(item);
     if !holds {
-        dropped(item, now);
+        dropped(item, HEAD_MOVED, now);
         return None;
     }
     // A start an earlier read held blocked the item; this one goes on its PR again.
@@ -178,8 +189,8 @@ pub(crate) fn pushed(item: &mut Item, head: &str) {
     else {
         return;
     };
-    head.clone_into(&mut taken.head);
-    taken.pushed = true;
+    let before = std::mem::replace(&mut taken.head, head.to_owned());
+    taken.before_push = Some(before);
     item.granted_steps
         .retain(|step| !matches!(step, BuiltInStep::Checks | BuiltInStep::Publish));
 }
@@ -190,6 +201,42 @@ pub(crate) fn pushed(item: &mut Item, head: &str) {
 #[must_use]
 pub(crate) fn lease_refused(item: &Item, reason: &str) -> bool {
     taken_over(item) && super::publish::other_commits(reason)
+}
+
+/// What a read of taken-over `item`'s PR at `head` (a full oid) says of the take over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadHead {
+    /// Not taken over, or the read is at the head Jarvis last knew.
+    Holds,
+    /// The read left before Jarvis's own push landed (it shows the head that push replaced),
+    /// or while a push is in flight: it says nothing of the branch now.
+    Stale,
+    /// Someone else pushed: the read is at another head.
+    Moved,
+}
+
+/// [`ReadHead`] of a read of `item`'s PR at `head`. A start that waits for its read judges
+/// the head itself ([`at_read`]).
+#[must_use]
+pub(crate) fn read_head(item: &Item, head: &str) -> ReadHead {
+    let Some(taken) = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.taken_over.as_ref())
+    else {
+        return ReadHead::Holds;
+    };
+    if taken.head == head {
+        ReadHead::Holds
+    } else if taken.before_push.as_deref() == Some(head)
+        || item.next.as_deref() == Some(super::publish::PUSHES)
+    {
+        ReadHead::Stale
+    } else if taken.worker_waits {
+        ReadHead::Holds
+    } else {
+        ReadHead::Moved
+    }
 }
 
 /// `item`'s take over no longer waits for its Worker: its start is written.
@@ -204,12 +251,21 @@ pub(crate) fn started(item: &mut Item) {
 }
 
 /// `item`'s take over dropped at `now` because the head moved: the user took over commits that
-/// are no longer the PR's, so the item goes back to the review, with [`HEAD_MOVED`]. A
-/// Worker with no session goes with it; nothing then keeps the Reviews batch from its close.
-pub(crate) fn dropped(item: &mut Item, now: &Timestamp) {
+/// are no longer the PR's, so the item goes back to the review, with `line` (which says what
+/// the move stopped). A Worker with no session goes with it; nothing then keeps the Reviews
+/// batch from its close. What the take over's steps left goes too: a Run it of a step it
+/// granted, an Ask me card it waits on and its open fix round, so the plain review item it is
+/// again holds no grant to push and no round to answer.
+pub(crate) fn dropped(item: &mut Item, line: &str, now: &Timestamp) {
     if let Some(review) = item.requested_review.as_mut() {
         review.taken_over = None;
     }
+    item.granted_steps.clear();
+    item.step_ask = None;
+    if let Some(pr) = item.pr.as_mut() {
+        pr.open_round = None;
+    }
+    super::step_strip::enter_step(item, None, now);
     // A review item that is not taken over has no Worker. A live one with no session is the
     // start the head check failed before its `--bg`; a live one with a session is never here,
     // as a new start of a take over stops it first (`again`).
@@ -222,7 +278,7 @@ pub(crate) fn dropped(item: &mut Item, now: &Timestamp) {
     }
     item.class = Class::InReview;
     item.next = None;
-    item.add_line(now, HEAD_MOVED.to_owned());
+    item.add_line(now, line.to_owned());
 }
 
 /// What a start of taken-over `item` that failed for `reason` at `now` does to its take over: a
@@ -234,7 +290,7 @@ pub(crate) fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> bo
     if !taken_over(item) || reason != HEAD_MOVED {
         return false;
     }
-    dropped(item, now);
+    dropped(item, HEAD_MOVED, now);
     true
 }
 

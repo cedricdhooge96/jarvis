@@ -6,6 +6,7 @@
 
 use super::*;
 
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::item::Item;
 use crate::domain::pr_facts::examples::read_of_edited_case;
 use crate::domain::pr_facts::{FailingCheck, PrRead, fetched_at};
@@ -14,7 +15,8 @@ use crate::domain::review_items::{RequestedReview, ReviewStart};
 use crate::domain::routing::{Effort, ModelClass, Tier};
 use crate::domain::rules::in_context_guarded;
 use crate::domain::take_over::{
-    HEAD_IN_A_FORK, HEAD_MOVED, READS_THE_PR, TAKE_OVER_REFUSED, WORKER_TASK,
+    HEAD_IN_A_FORK, HEAD_MOVED, HEAD_MOVED_LEFT, HEAD_MOVED_NOT_PUSHED, READS_THE_PR,
+    TAKE_OVER_REFUSED, WORKER_TASK,
 };
 
 const REVIEW: &str = "acme-api-482";
@@ -928,17 +930,17 @@ fn a_fix_rounds_push_on_a_taken_over_pr_asks_on_ask_me() {
     let mut state = push_landed(&run.state.unwrap(), &inbox, PUSHED)
         .state
         .unwrap();
-    // The first push's Run it covers that push only.
     in_a_round(&mut state, round_of(None));
 
+    // Step 12's card before the round asked for it: its push asks no second card.
     let fixed = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
 
-    assert!(pushes(&fixed.work).is_empty(), "{:?}", fixed.work);
+    assert_eq!(pushes(&fixed.work).len(), 1, "{:?}", fixed.work);
     assert!(
-        fixed
+        !fixed
             .asked
             .iter()
-            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-11-")),
+            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-")),
         "{:?}",
         fixed.asked
     );
@@ -1055,22 +1057,66 @@ fn a_taken_over_pr_is_never_closed_and_reopened() {
         !all.iter().any(|work| matches!(work, Work::StartCi { .. })),
         "{all:?}"
     );
+    // The reads took the path where any other PR's CI would be started.
+    let read_twice = twice.state.unwrap_or(after);
+    assert!(
+        item_of(&read_twice)
+            .history
+            .values()
+            .any(|line| line.starts_with("CI did not start on 4f2c1ab00000")),
+        "{:?}",
+        item_of(&read_twice).history
+    );
+}
+
+/// A conflict round on taken-over #482 sent at `sent_at` (the head the follow read) under
+/// `way`, as `rules::fixed` builds it.
+fn conflict_round(
+    sent_at: &str,
+    way: crate::domain::repo_settings::ConflictWay,
+) -> crate::domain::fix_round::OpenRound {
+    let PrRead::Open(facts) = read_of_edited_case("a conflict (DIRTY)", |pr| {
+        pr["headRefOid"] = json!(sent_at);
+    }) else {
+        panic!("an open read");
+    };
+    let text = crate::domain::follow::fix_text(
+        &crate::domain::follow::Fix::Conflict,
+        482,
+        &facts,
+        way,
+        crate::domain::fix_round::BaseFetch::NotFetched,
+    );
+    crate::domain::fix_round::OpenRound::of(
+        &crate::domain::follow::Fix::Conflict,
+        &facts,
+        &text,
+        way,
+    )
 }
 
 #[test]
 fn a_conflict_round_on_a_taken_over_pr_pushes_with_a_lease() {
-    let (mut state, inbox) = first_push_landed();
-    // The Merge way pushes a plain fast-forward on any other PR: no lease of its own.
-    in_a_round(&mut state, round_of(None));
+    use crate::domain::repo_settings::ConflictWay;
+    for way in [ConflictWay::Rebase, ConflictWay::Merge] {
+        let (mut state, inbox) = first_push_landed();
+        // The round's own lease is the head the follow read, the head before Jarvis's push.
+        let round = conflict_round(HEAD, way);
+        assert_eq!(
+            round.lease.as_deref(),
+            (way == ConflictWay::Rebase).then_some(HEAD)
+        );
+        in_a_round(&mut state, round);
 
-    let fixed = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
+        let fixed = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
 
-    assert_eq!(
-        pushes(&fixed.work),
-        [("5b6c7d8", Some(PUSHED), BRANCH)],
-        "{:?}",
-        fixed.work
-    );
+        assert_eq!(
+            pushes(&fixed.work),
+            [("5b6c7d8", Some(PUSHED), BRANCH)],
+            "{way:?}: {:?}",
+            fixed.work
+        );
+    }
 }
 
 #[test]
@@ -1134,7 +1180,7 @@ fn the_take_over_follows_its_own_push() {
 }
 
 /// After its own push the head holds a commit that is not the bot's: the item is still a
-/// taken-over one, never a teammate's PR (no Review card, no lane, no start row).
+/// taken-over one, and a read of that head asks no Review card of it.
 #[test]
 fn the_take_over_stays_taken_over_after_its_own_push() {
     let (state, inbox) = first_push_landed();
@@ -1164,8 +1210,13 @@ fn the_take_over_stays_taken_over_after_its_own_push() {
 /// is overwritten and the take over is dropped, as at any moved head.
 #[test]
 fn a_push_the_lease_refused_drops_the_take_over() {
-    let (running, inbox) = landed_with(&json!({"publish": {"decides": "automatic"}}));
-    let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+    let (mut state, inbox) = first_push_landed();
+    in_a_round(&mut state, round_of(None));
+    let item = state.items.get_mut(&item_id(REVIEW)).unwrap();
+    item.granted_steps
+        .extend([BuiltInStep::Checks, BuiltInStep::Publish]);
+    let ready = ended_with(&state, &inbox, "s0", "FIXED: 5b6c7d8");
+    assert_eq!(pushes(&ready.work).len(), 1, "{:?}", ready.work);
     let outcome = WorkOutcome::Pushed {
         item: item_id(REVIEW),
         outcome: crate::domain::publish::PushOutcome::Refused {
@@ -1184,8 +1235,16 @@ fn a_push_the_lease_refused_drops_the_take_over() {
     let after = refused.state.unwrap();
     let item = item_of(&after);
     assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
-    assert!(item.history.values().any(|line| line == HEAD_MOVED));
+    assert!(
+        item.history
+            .values()
+            .any(|line| line == HEAD_MOVED_NOT_PUSHED)
+    );
     assert!(item.worker.is_none(), "{:?}", item.worker);
+    // A plain review item again: no grant to push, no Ask me card, no round to answer.
+    assert!(item.granted_steps.is_empty(), "{:?}", item.granted_steps);
+    assert!(item.step_ask.is_none(), "{:?}", item.step_ask);
+    assert!(item.pr.as_ref().unwrap().open_round.is_none());
     assert!(
         !refused
             .work
@@ -1200,11 +1259,9 @@ fn a_push_the_lease_refused_drops_the_take_over() {
 /// last pushed, so the executor's head check guards it as it guards the take over's start.
 #[test]
 fn a_fix_rounds_new_session_starts_pinned() {
-    // The Review request flow follows no PR but by its merge until the user says so.
     let (mut state, inbox) = first_push_landed_with(&json!({
         "publish": {"decides": "automatic"},
-        "follow": {"decides": "automatic",
-            "options": {"kind": "follow", "conflict": "merge", "otherPRs": "follow"}}
+        "follow": {"decides": "automatic"}
     }));
     state.items.get_mut(&item_id(REVIEW)).unwrap().worker = None;
     let mut read = read_at(PUSHED);
@@ -1233,4 +1290,172 @@ fn a_fix_rounds_new_session_starts_pinned() {
         panic!("{:?}", patch.work);
     };
     assert_eq!(head, PUSHED);
+}
+
+/// Fix round 1, decision A: the Review request flow follows a taken-over PR up to its merge by
+/// default (its checks and conflict fixes); a review item that is not taken over stays at its
+/// merge only, whatever the flow says.
+#[test]
+fn a_take_over_follows_its_pr_by_default_and_a_review_item_merges_only() {
+    use crate::domain::repo_settings::OtherPrs;
+    let (state, inbox) = first_push_landed();
+    let item = item_of(&state);
+    let flow = crate::domain::flow::of_item(&state, &inbox, item);
+    assert_eq!(
+        crate::domain::review_items::other_prs(&state, item, &flow),
+        OtherPrs::Follow
+    );
+
+    let mut plain = item.clone();
+    plain.requested_review.as_mut().unwrap().taken_over = None;
+    assert_eq!(
+        crate::domain::review_items::other_prs(&state, &plain, &flow),
+        OtherPrs::MergeOnly
+    );
+}
+
+/// Fix round 1, decision C: If it fails' Skip on step 8 of a taken-over PR pushes the commit
+/// the checks failed on (the user chose it), with the lease, and asks Publish on Ask me.
+#[test]
+fn a_skipped_checks_step_on_a_taken_over_pr_pushes_with_the_lease() {
+    let skipped = |publish: &str| {
+        let (mut running, inbox) = landed_with(&json!({
+            "checks": {"ifFails": "skip"}, "publish": {"decides": publish}
+        }));
+        crate::domain::examples::set_up(&mut running, "acme/api", json!({"checks": ["npm test"]}));
+        let ready = ended_with(&running, &inbox, "s0", "Done.\nREADY: 4f2c1ab");
+        assert!(
+            ready
+                .work
+                .iter()
+                .any(|work| matches!(work, Work::RunChecks { .. })),
+            "{:?}",
+            ready.work
+        );
+        let mut checking = ready.state.unwrap();
+        let item = checking.items.get_mut(&item_id(REVIEW)).unwrap();
+        // No escalation left: the fail goes to If it fails.
+        item.route = None;
+        for round in 1..4 {
+            item.add_line(&now(), format!("check failed: npm test (round {round})"));
+        }
+        let outcome = WorkOutcome::ChecksRan {
+            item: item_id(REVIEW),
+            sha: "4f2c1ab".to_owned(),
+            result: crate::domain::checks::ChecksResult::Failed {
+                command: "npm test".to_owned(),
+                code: Some(1),
+                tail: "boom".to_owned(),
+            },
+            ignored: None,
+            changed: None,
+        };
+        apply_at(&checking, &inbox, &result(START, outcome)).unwrap()
+    };
+
+    let pushed = skipped("automatic");
+    assert_eq!(
+        pushes(&pushed.work),
+        [("4f2c1ab", Some(HEAD), BRANCH)],
+        "{:?}",
+        pushed.work
+    );
+
+    let held = skipped("askMe");
+    assert!(pushes(&held.work).is_empty(), "{:?}", held.work);
+    assert!(
+        held.asked
+            .iter()
+            .any(|qid| qid.as_str().starts_with("acme-api-482-ask-11-")),
+        "{:?}",
+        held.asked
+    );
+}
+
+/// Fix round 1, finding 2: a read of a running take over at a head that is neither the one
+/// taken over nor Jarvis's own push is someone else's push: the take over ends there, its
+/// Worker stopped, before the follow could send a round onto their commit.
+#[test]
+fn a_read_at_a_foreign_head_drops_the_take_over() {
+    let (mut state, inbox) = first_push_landed();
+    in_a_round(&mut state, round_of(None));
+
+    let moved = read_pr(&state, &inbox, read_at(NEWER));
+
+    assert!(
+        moved
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Stop { .. })),
+        "{:?}",
+        moved.work
+    );
+    assert!(
+        !moved.work.iter().any(|work| matches!(
+            work,
+            Work::Resume { .. } | Work::Dispatch { .. } | Work::Push { .. }
+        )),
+        "{:?}",
+        moved.work
+    );
+    let after = moved.state.unwrap();
+    let item = item_of(&after);
+    assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
+    assert!(item.history.values().any(|line| line == HEAD_MOVED_LEFT));
+}
+
+/// Fix round 1, finding 2: a read that left before Jarvis's own push landed shows the head
+/// before the push: it is no foreign push, and nothing reads it.
+#[test]
+fn a_read_from_before_its_own_push_keeps_the_take_over() {
+    let (state, inbox) = first_push_landed();
+
+    let from_before = read_pr(&state, &inbox, read_at(HEAD));
+
+    assert_eq!(from_before, Patch::default(), "nothing reads it");
+    assert_eq!(taken_head(&state), PUSHED);
+}
+
+/// Fix round 1, finding 4: the user's message on a taken-over PR starts its new Worker pinned
+/// at the head Jarvis last knew, so the executor's head check guards it too.
+#[test]
+fn a_message_on_a_taken_over_pr_starts_pinned() {
+    let (mut state, mut inbox) = first_push_landed();
+    // The Reviews batch's Start was answered, as before any take over.
+    let mut start: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/samples/question-start.json"
+    ))
+    .unwrap();
+    start["askedAt"] = json!(NOW);
+    start["batch"] = json!("b1");
+    let start: Question = serde_json::from_value(start).unwrap();
+    inbox.insert(
+        id("1793534400101-answer-g"),
+        taken_answer("b1-1", &start, "Start"),
+    );
+    state.questions.insert(qid("b1-1"), start);
+    // A session that ran on the ceiling card's grant is never resumed: a message starts a new
+    // Worker on the PR's branch.
+    state
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .granted = true;
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "message", "item": REVIEW, "text": "Pin the lock file too.",
+        "attachments": [], "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let patch = taken_patch(&state, &inbox, &id("1793534400400-message-a"), &doc);
+
+    let starts = branch_starts(&patch.work);
+    assert!(
+        matches!(starts.as_slice(), [StartKind::Branch { head: Some(head), take_over: false, .. }] if head == PUSHED),
+        "{:?}",
+        patch.work
+    );
 }

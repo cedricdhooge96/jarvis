@@ -4035,6 +4035,7 @@ fn pr_read(
     };
     match review_items::read((state, inbox), id, read, ctx) {
         review_items::ReviewRead::Ends(patch) => Some(patch),
+        review_items::ReviewRead::Stale => None,
         review_items::ReviewRead::Took(taken, sends, asked) => {
             match followed_pr_read(&taken, inbox, id, number, read, ctx) {
                 Some(mut patch) => {
@@ -8080,7 +8081,7 @@ fn not_pushed(
                 }]
             } else if super::take_over::lease_refused(item, reason) {
                 let stop = super::commands::stop_live(id, item);
-                super::take_over::dropped(item, now);
+                super::take_over::dropped(item, super::take_over::HEAD_MOVED_NOT_PUSHED, now);
                 stop.into_iter().collect()
             } else if item.pr.is_some() && pr_branch::has_new_commits(reason) {
                 pr_branch_moved(id, item, (branch, reason), now)
