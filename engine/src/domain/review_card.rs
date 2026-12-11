@@ -133,7 +133,8 @@ impl From<&PendingSend> for UnsentReview {
 }
 
 /// The Review card of review item `id` (`item`) at the head of the PR read `facts`, asked at
-/// `now`: the four answers (take over only on a trusted bot's PR at that head), the quick read
+/// `now`: the four answers (take over only on a trusted bot's PR at that head that may be taken
+/// over, `take_over::refusal`), the quick read
 /// of the head and its proposal (none for a failed read), and the text of a send that was not
 /// sent. None for an Item that is no review item.
 #[must_use]
@@ -148,7 +149,8 @@ pub(crate) fn card(id: &ItemId, item: &Item, facts: &PrFacts, now: &Timestamp) -
     .into_iter()
     .map(ReviewAnswer::Send)
     .collect();
-    if is_trusted_bot(review, &facts.head_oid) {
+    // The card offers only a take over its answer could carry out.
+    if is_trusted_bot(review, &facts.head_oid) && super::take_over::refusal(item).is_none() {
         offered.push(ReviewAnswer::TakeOver);
     }
     let read = read_of_head(review).cloned();
@@ -523,6 +525,17 @@ mod tests {
         assert!(bot.contains(&ReviewAnswer::TakeOver));
         assert!(!teammate.contains(&ReviewAnswer::TakeOver));
         assert_eq!(teammate.len(), 3);
+        for fork in [Some(true), None] {
+            let mut item = bot_item();
+            item.requested_review.as_mut().unwrap().head_in_fork = fork;
+            let Question::Review { answers, .. } = asked(&item) else {
+                panic!("a review card")
+            };
+            assert!(
+                !answers.contains(&ReviewAnswer::TakeOver),
+                "a head in a fork, or not read, runs no code: {fork:?}"
+            );
+        }
     }
 
     #[test]

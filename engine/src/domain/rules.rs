@@ -10658,6 +10658,9 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     if matches!(item.class, Class::Skipped | Class::Done) {
         return None;
     }
+    if super::take_over::start_failed(item, reason, now) {
+        return Some(());
+    }
     let line = format!("{COULD_NOT_START}{reason}");
     let relay = match item
         .worker

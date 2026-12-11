@@ -13,7 +13,9 @@ use crate::domain::review_card::card_id;
 use crate::domain::review_items::{RequestedReview, ReviewStart};
 use crate::domain::routing::{Effort, ModelClass, Tier};
 use crate::domain::rules::in_context_guarded;
-use crate::domain::take_over::{HEAD_IN_A_FORK, HEAD_MOVED, TAKE_OVER_REFUSED, WORKER_TASK};
+use crate::domain::take_over::{
+    HEAD_IN_A_FORK, HEAD_MOVED, READS_THE_PR, TAKE_OVER_REFUSED, WORKER_TASK,
+};
 
 const REVIEW: &str = "acme-api-482";
 /// The head of the shared case "ready to merge", which every read below is made of.
@@ -385,5 +387,208 @@ fn under_the_write_guard_the_take_over_holds_and_its_worker_would_start() {
             .any(|line| line.starts_with("would start")),
         "{:?}",
         item.history
+    );
+}
+
+/// `inbox` with acme/api's Review request flow running its Implement step on `step` and the
+/// repository's highest model at `ceiling`.
+fn implement_on(inbox: &mut BTreeMap<InboxId, InboxDoc>, step: &str, ceiling: &str) {
+    let flows: InboxDoc = serde_json::from_value(json!({
+        "kind": "flows", "repo": "acme/api",
+        "layer": {"flows": {"review-request": {"steps": {
+            "implement": {"model": {"kind": "cell", "step": step}}
+        }}}},
+        "restores": null, "imported": false, "at": "2026-11-01T09:00:00.000Z",
+        "doneAt": "2026-11-01T09:00:00.000Z", "note": null
+    }))
+    .unwrap();
+    inbox.insert(id("1793500000000-flows-acme--api"), flows);
+    inbox.insert(
+        id("1793500000001-settings-api"),
+        serde_json::from_value(json!({"kind": "repoSettings", "repo": "acme/api",
+            "workerCeiling": ceiling, "at": "2026-11-01T09:00:00.000Z",
+            "doneAt": "2026-11-01T09:00:00.000Z", "note": null}))
+        .unwrap(),
+    );
+}
+
+/// Fix round 1, finding 3: the Implement step's cell is clamped to the bounds only, never to a
+/// rated first start's top.
+#[test]
+fn a_c4_implement_step_runs_the_worker_on_c4() {
+    let (state, mut inbox) = carded_from(bot_desk());
+    implement_on(&mut inbox, "c4/high", "c4/high");
+    let (pressed, inbox) = take_over(&state, &inbox);
+    let patch = read_pr(&pressed.state.unwrap(), &inbox, read_at(HEAD));
+
+    let after = patch.state.unwrap();
+    let item = item_of(&after);
+    let cell = Tier::new(ModelClass::C4, Effort::High);
+    let bounds = crate::domain::repo_settings::bounds_of(&inbox, &item.repo);
+    assert_eq!(crate::domain::worker::tier_of(item, &bounds), Some(cell));
+    let kind = branch_starts(&patch.work).pop().unwrap();
+    assert_eq!(
+        crate::domain::dispatch::start_cell(item, &kind, &bounds),
+        Some(cell)
+    );
+}
+
+/// Fix round 1, finding 2(a): a start held for a free place keeps its Worker waiting; the
+/// `retry` once a place freed reads the PR, and that read starts it pinned, with its task.
+#[test]
+fn a_start_held_for_a_place_starts_pinned_after_the_retry() {
+    let (state, inbox) = carded_from(bot_desk());
+    let (pressed, inbox) = take_over(&state, &inbox);
+    let mut full = pressed.state.unwrap();
+    every_slot_taken(&mut full);
+    let on_hold = read_pr(&full, &inbox, read_at(HEAD));
+    assert!(
+        branch_starts(&on_hold.work).is_empty(),
+        "{:?}",
+        on_hold.work
+    );
+    let mut blocked = on_hold.state.unwrap();
+    assert_eq!(
+        item_of(&blocked).next.as_deref(),
+        Some(slot_line().as_str())
+    );
+
+    free_the_slot(&mut blocked);
+    let (retry_id, retry) = command("retry", Some(REVIEW));
+    let retried = taken_patch(&blocked, &inbox, &retry_id, &retry);
+    assert!(
+        matches!(retried.work.as_slice(), [Work::ReadPr { item, .. }] if item.as_str() == REVIEW),
+        "{:?}",
+        retried.work
+    );
+    let waiting = retried.state.unwrap();
+    assert_eq!(item_of(&waiting).next.as_deref(), Some(READS_THE_PR));
+    let patch = read_pr(&waiting, &inbox, read_at(HEAD));
+    let starts = branch_starts(&patch.work);
+    let [
+        StartKind::Branch {
+            head: Some(head),
+            text,
+            ..
+        },
+    ] = starts.as_slice()
+    else {
+        panic!("{:?}", patch.work);
+    };
+    assert_eq!(head, HEAD);
+    assert!(text.starts_with(WORKER_TASK), "{text}");
+}
+
+/// Fix round 1, finding 2(b): the executor's head check failed the start: the take over goes
+/// with its line, a `retry` starts nothing, and nothing keeps the Reviews batch from its close.
+#[test]
+fn a_start_the_executor_found_moved_drops_the_take_over() {
+    let (patch, inbox) = started_at(HEAD);
+    let running = patch.state.unwrap();
+    let failed = worker_result(
+        REVIEW,
+        WorkerEvent::StartFailed {
+            reason: HEAD_MOVED.to_owned(),
+        },
+    );
+
+    let after = apply_at(&running, &inbox, &failed).unwrap().state.unwrap();
+    let item = item_of(&after);
+    assert!(item.requested_review.as_ref().unwrap().taken_over.is_none());
+    assert!(item.history.values().any(|line| line == HEAD_MOVED));
+    assert!(item.worker.is_none(), "{:?}", item.worker);
+    assert_eq!(item.class, Class::InReview);
+
+    let (retry_id, retry) = command("retry", Some(REVIEW));
+    let retried = taken_patch(&after, &inbox, &retry_id, &retry);
+    assert!(
+        branch_starts(&retried.work).is_empty(),
+        "{:?}",
+        retried.work
+    );
+    assert!(
+        !retried
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Dispatch { .. })),
+        "{:?}",
+        retried.work
+    );
+
+    let close: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    let closed = taken_patch(
+        &after,
+        &inbox,
+        &id("1793534400500-batch-settings-a"),
+        &close,
+    );
+    assert_eq!(
+        closed.state.unwrap().workspace.batches[&first_batch()].state,
+        BatchState::Closed
+    );
+}
+
+/// Fix round 1, finding 2(b): any other failed start keeps the take over and pins the next
+/// start: a `retry` reads the PR again, never an escalation's unpinned start.
+#[test]
+fn a_retry_after_a_failed_start_reads_the_pr_again() {
+    let (patch, inbox) = started_at(HEAD);
+    let running = patch.state.unwrap();
+    let failed = worker_result(
+        REVIEW,
+        WorkerEvent::StartFailed {
+            reason: "the branch did not fetch: no route".to_owned(),
+        },
+    );
+    let after = apply_at(&running, &inbox, &failed).unwrap().state.unwrap();
+
+    let (retry_id, retry) = command("retry", Some(REVIEW));
+    let retried = taken_patch(&after, &inbox, &retry_id, &retry);
+    assert!(
+        matches!(retried.work.as_slice(), [Work::ReadPr { item, .. }] if item.as_str() == REVIEW),
+        "{:?}",
+        retried.work
+    );
+    let patch = read_pr(&retried.state.unwrap(), &inbox, read_at(HEAD));
+    assert!(
+        matches!(branch_starts(&patch.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == HEAD),
+        "{:?}",
+        patch.work
+    );
+}
+
+/// Fix round 1, finding 8: between the press and its read the item says it waits for the read;
+/// a read that failed leaves that wait, and the next read starts the pinned Worker.
+#[test]
+fn a_failed_read_after_the_press_waits_for_the_next() {
+    let (state, inbox) = carded_from(bot_desk());
+    let (pressed, inbox) = take_over(&state, &inbox);
+    let waiting = pressed.state.unwrap();
+    assert_eq!(item_of(&waiting).next.as_deref(), Some(READS_THE_PR));
+
+    let outcome = WorkOutcome::PrRead {
+        item: item_id(REVIEW),
+        number: 482,
+        read: Err("GitHub did not answer".to_owned()),
+    };
+    let failed = apply_at(&waiting, &inbox, &result(START, outcome)).unwrap_or_default();
+    let after = failed.state.unwrap_or(waiting);
+    assert_eq!(branch_starts(&failed.work), Vec::<StartKind>::new());
+    assert_eq!(item_of(&after).next.as_deref(), Some(READS_THE_PR));
+
+    let patch = read_pr(&after, &inbox, read_at(HEAD));
+    assert!(
+        matches!(branch_starts(&patch.work).as_slice(), [StartKind::Branch { head: Some(head), .. }] if head == HEAD),
+        "{:?}",
+        patch.work
+    );
+    assert_ne!(
+        item_of(patch.state.as_ref().unwrap()).next.as_deref(),
+        Some(READS_THE_PR),
+        "the start clears the wait"
     );
 }

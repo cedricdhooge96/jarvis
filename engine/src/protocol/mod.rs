@@ -329,7 +329,8 @@ fn scrub_item(item: &mut crate::domain::Item) {
     // the card's listing tie the item to its cards, and the connect step is the rules' own
     // sequencing: none is the HUD's, nor a paired device's. The lane's checks reach the HUD as
     // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
-    // the send; its machine and its QA's login only route its QA's calls.
+    // the send; its machine and its QA's login only route its QA's calls. A take over's wait for its
+    // Worker is the rules' own sequencing too.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
@@ -340,6 +341,9 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.unlisted = false;
         review.checks = None;
         review.lane_outcome = None;
+        if let Some(taken) = review.taken_over.as_mut() {
+            taken.worker_waits = false;
+        }
         if let Some(deep) = review.deep.as_mut() {
             deep.diff_lines = None;
             deep.machine = None;

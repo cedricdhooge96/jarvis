@@ -51,6 +51,10 @@ use super::{FlowId, HudState, InboxDoc, InboxId, Item, ItemId, Timestamp};
 /// Why a press on an Item that is no review item Start opened is noted.
 pub(crate) const NOT_ON_THE_DESK: &str = super::fast_lane::NOT_ON_THE_DESK;
 
+/// Why a press on a taken-over PR is noted (Task 18a): its Worker changes the bot's branch, so
+/// a review or a QA of the bot's head would judge a change that is not the one going in.
+pub(crate) const TAKEN_OVER: &str = "the PR is taken over: its Worker works on it";
+
 /// Why a press while one runs is noted: a second run would share its worktree.
 pub(crate) const RUNS_ALREADY: &str = "a deep review of this PR runs already";
 
@@ -521,6 +525,9 @@ pub(crate) fn take(
     let review = item.requested_review.as_ref().ok_or(NOT_ON_THE_DESK)?;
     if !(opened(item) || stale(item)) || ended(item) {
         return Err(NOT_ON_THE_DESK);
+    }
+    if review.taken_over.is_some() {
+        return Err(TAKEN_OVER);
     }
     if review.connect.is_some() {
         return Err(NOT_CONNECTED);

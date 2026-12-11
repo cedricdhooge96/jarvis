@@ -158,6 +158,9 @@ pub(crate) fn take(
         return Err(NOT_ON_THE_DESK);
     }
     let review = item.requested_review.as_ref().ok_or(NOT_ON_THE_DESK)?;
+    if review.taken_over.is_some() {
+        return Err(super::TAKEN_OVER);
+    }
     let deep = review
         .deep
         .as_ref()

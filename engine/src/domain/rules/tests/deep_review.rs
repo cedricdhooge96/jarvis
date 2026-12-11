@@ -256,6 +256,33 @@ fn a_second_press_while_one_runs_is_noted() {
     assert_eq!(deep_reviews(&patch.work), []);
 }
 
+/// A take over of the PR (Task 18a): its Worker works on the bot's branch, so no deep review
+/// of the bot's head starts beside it.
+#[test]
+fn a_taken_over_pr_gets_no_deep_review() {
+    let (mut state, inbox) = opened(&[claude()]);
+    review_mut(&mut state).taken_over = Some(taken_over());
+
+    let patch = ask(&state, &inbox);
+
+    let (doc_id, _) = command("deepReview", Some(REVIEW));
+    assert_eq!(
+        note_of_any(&patch.inbox[&doc_id]),
+        Some(crate::domain::deep_review::TAKEN_OVER)
+    );
+    assert_eq!(deep_reviews(&patch.work), []);
+}
+
+/// The take over of #482 at [`HEAD`].
+fn taken_over() -> crate::domain::review_items::TakeOver {
+    crate::domain::review_items::TakeOver {
+        at: Timestamp::new("2026-11-01T11:30:00.000Z").unwrap(),
+        head: HEAD.to_owned(),
+        issue: None,
+        worker_waits: false,
+    }
+}
+
 /// The findings become the draft: a summary and one line comment per finding at its path and
 /// line, on the head's side. Nothing goes to a Worker.
 #[test]
@@ -1891,6 +1918,12 @@ mod qa {
         assert_eq!(
             note(&press(&ended, &inbox, REVIEW), "deepReviewQa"),
             Some(crate::domain::deep_review::NOT_ON_THE_DESK)
+        );
+        let mut taken = state.clone();
+        review_mut(&mut taken).taken_over = Some(taken_over());
+        assert_eq!(
+            note(&press(&taken, &inbox, REVIEW), "deepReviewQa"),
+            Some(crate::domain::deep_review::TAKEN_OVER)
         );
     }
 

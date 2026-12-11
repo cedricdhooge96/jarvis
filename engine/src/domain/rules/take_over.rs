@@ -3,7 +3,8 @@
 //! starts on a PR's branch (`answers::start_on_branch`), on the Implement step's model. A start
 //! that cannot go now (no free place, the write guard) is held as an escalation's is
 //! (`commands::restart`): the write guard's "would start" line, else the item `blocked` with
-//! why, for a `retry`.
+//! why. Its Worker still waits for a read then: the next read, or a `retry`'s
+//! (`take_over::again`), starts it at the same pinned head.
 
 use std::collections::BTreeMap;
 
@@ -45,11 +46,16 @@ pub(super) fn at_read(
     let cell = take_over::implement_cell(model.as_ref(), &bounds);
     // The route stands for the rating a review item never had: the fill runs on its cell, and
     // an escalation of this Worker steps up from it.
-    let route = Route::new(cell, &bounds);
+    let route = Route::of_step(cell, &bounds);
     item.tier = Some(route.current());
     item.route = Some(route);
     match start_on_branch(&next, inbox, id, kind.clone(), ctx) {
-        Ok((started, work)) => (started, work.into_iter().collect()),
+        Ok((mut started, work)) => {
+            if let Some(item) = started.items.get_mut(id) {
+                take_over::started(item);
+            }
+            (started, work.into_iter().collect())
+        }
         Err(held) => {
             let when = plan_rule_for(&next, inbox, id);
             let work = next

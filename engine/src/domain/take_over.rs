@@ -12,14 +12,14 @@
 
 use super::Item;
 use super::deep_review::runs_code;
-use super::flow::ModelChoice;
+use super::flow::{ModelChoice, taken_over};
 use super::follow::{LOG_LINES, with_data};
 use super::pr_facts::PrFacts;
 use super::review_items::{TakeOver, is_trusted_bot};
-use super::routing::{self, Bounds, Effort, ModelClass, Tier};
+use super::routing::{Bounds, Tier};
 use super::rules::Work;
 use super::worker::StartKind;
-use super::{ItemId, Timestamp};
+use super::{Class, ItemId, Timestamp};
 
 /// Why a take over of a PR that is not a trusted bot's is refused: a teammate's PR, or a bot's
 /// with a commit that is not the bot's, gets no push of Jarvis's.
@@ -33,6 +33,9 @@ pub(crate) const HEAD_IN_A_FORK: &str = "the PR's head is in a fork: Jarvis does
 /// The line of a take over whose head moved before its Worker started: nothing starts, in the
 /// domain at the read and in the work layer before `--bg`.
 pub(crate) const HEAD_MOVED: &str = "head moved after the take over: not started";
+
+/// What a taken-over item waits for between the press (or a `retry`) and its Worker's start.
+pub(crate) const READS_THE_PR: &str = "reads the PR before its Worker starts";
 
 /// What the item panel warns of a taken-over PR: the bot's own recreate force-pushes its
 /// branch, which drops the Worker's commits.
@@ -49,10 +52,6 @@ pub(crate) const RECREATE_WARNING: &str = "`@dependabot recreate` would overwrit
 /// bot's PR, and the PR's own words come after it as data.
 pub(crate) const WORKER_TASK: &str = "Make the checks of this PR pass. Keep the change the PR \
      makes. Change only what that change needs.";
-
-/// The cell the Implement step runs on when it names none: the fresh agent's default, so a
-/// take over with no rating runs as an own step's fresh agent would.
-const IMPLEMENT_DEFAULT: Tier = Tier::new(ModelClass::C2, Effort::Medium);
 
 /// The most of the PR's description the Worker's text carries: a fix round's comment cap.
 const BODY_CAP: usize = super::fix_round::MAX_BODY;
@@ -76,8 +75,9 @@ pub(crate) fn refusal(item: &Item) -> Option<&'static str> {
 }
 
 /// The user's take over of review item `id` (`item`) at `now`: [`TakeOver`] at the head its
-/// change facts were read at, its Worker waiting for the read of the PR this returns, and the
-/// item's line. It claims nothing: a review item has no issue to assign or card to move.
+/// change facts were read at, its Worker waiting for the read of the PR this returns
+/// ([`READS_THE_PR`]), and the item's line. It claims nothing: a review item has no issue to
+/// assign or card to move.
 ///
 /// # Errors
 ///
@@ -104,6 +104,7 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
         key.number, item.title
     );
     item.add_line(now, line);
+    item.next = Some(READS_THE_PR.to_owned());
     Ok(vec![Work::ReadPr {
         item: id.clone(),
         key,
@@ -111,9 +112,11 @@ pub(crate) fn take(id: &ItemId, item: &mut Item, now: &Timestamp) -> Result<Vec<
 }
 
 /// The Worker's start a take over of `item` waits for, at the read `facts` of its PR at `now`:
-/// on the bot's branch, pinned to the head taken over, with [`worker_text`]. None when no
-/// Worker waits; none too, with the take over dropped and [`HEAD_MOVED`] written, when the
-/// read's head is another, or that head is no longer a trusted bot's in the repository itself.
+/// on the bot's branch, pinned to the head taken over, with [`worker_text`]. It still waits
+/// until [`started`] says the start was written, so a start held for room is made again at a
+/// later read, at the same head. None when no Worker waits; none too, the take over
+/// [`dropped`], when the read's head is another, or that head is no longer a trusted bot's in
+/// the repository itself.
 pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Option<StartKind> {
     let review = item.requested_review.as_ref()?;
     let taken = review
@@ -126,19 +129,11 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
         && !facts.is_cross_repository
         && runs_code(item);
     if !holds {
-        if let Some(review) = item.requested_review.as_mut() {
-            review.taken_over = None;
-        }
-        item.add_line(now, HEAD_MOVED.to_owned());
+        dropped(item, now);
         return None;
     }
-    if let Some(taken) = item
-        .requested_review
-        .as_mut()
-        .and_then(|review| review.taken_over.as_mut())
-    {
-        taken.worker_waits = false;
-    }
+    // A start an earlier read held blocked the item; this one goes on its PR again.
+    item.class = Class::InReview;
     Some(StartKind::Branch {
         branch: facts.head_ref_name.clone(),
         text: worker_text(facts),
@@ -146,6 +141,82 @@ pub(crate) fn at_read(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> Opti
         fork: None,
         head: Some(head),
     })
+}
+
+/// `item`'s take over no longer waits for its Worker: its start is written.
+pub(crate) fn started(item: &mut Item) {
+    if let Some(taken) = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
+    {
+        taken.worker_waits = false;
+    }
+}
+
+/// `item`'s take over dropped at `now` because the head moved: the user took over commits that
+/// are no longer the PR's, so the item goes back to the review, with [`HEAD_MOVED`]. A
+/// Worker with no session goes with it; nothing then keeps the Reviews batch from its close.
+pub(crate) fn dropped(item: &mut Item, now: &Timestamp) {
+    if let Some(review) = item.requested_review.as_mut() {
+        review.taken_over = None;
+    }
+    // Only a start that failed before its `--bg` (the head check) is here with no session.
+    if item
+        .worker
+        .as_ref()
+        .is_some_and(|worker| worker.session_id.is_none())
+    {
+        item.worker = None;
+    }
+    item.class = Class::InReview;
+    item.next = None;
+    item.add_line(now, HEAD_MOVED.to_owned());
+}
+
+/// What a start of taken-over `item` that failed for `reason` at `now` does to its take over:
+/// a moved head drops it ([`dropped`]), and whether it did; any other failure makes the
+/// Worker wait for a read again, so the start that follows is pinned as the first was.
+pub(crate) fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> bool {
+    if !taken_over(item) {
+        return false;
+    }
+    if reason == HEAD_MOVED {
+        dropped(item, now);
+        return true;
+    }
+    if let Some(taken) = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.taken_over.as_mut())
+    {
+        taken.worker_waits = true;
+    }
+    false
+}
+
+/// A new Worker of taken-over review item `id` (`item`), whose Worker does not run: the read
+/// its start needs ([`at_read`]), the item waiting for it. Every new start of a take over goes
+/// so, a `retry` and an escalation too: an escalation's own start would be on the bot's branch
+/// at whatever head it has then, with a fix round's text. None for any other item.
+pub(crate) fn again(id: &ItemId, item: &mut Item) -> Option<Vec<Work>> {
+    if !taken_over(item)
+        || item
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.state.is_live())
+    {
+        return None;
+    }
+    let key = item.pr_key(id)?;
+    let taken = item.requested_review.as_mut()?.taken_over.as_mut()?;
+    taken.worker_waits = true;
+    item.class = Class::InReview;
+    item.next = Some(READS_THE_PR.to_owned());
+    Some(vec![Work::ReadPr {
+        item: id.clone(),
+        key,
+    }])
 }
 
 /// What the Worker of a take over is told: [`WORKER_TASK`], then, fenced as data (the PR's
@@ -178,15 +249,11 @@ pub(crate) fn worker_text(facts: &PrFacts) -> String {
     with_data(WORKER_TASK.to_owned(), &lines)
 }
 
-/// The cell a take over's Worker runs on: the Implement step's `model` clamped to `bounds`,
-/// else [`IMPLEMENT_DEFAULT`] within them; the rule of an own step's fresh agent
-/// (`own_step::fresh_tier`), as a review item has no rating to route from.
+/// The cell a take over's Worker runs on: the Implement step's `model` by the fresh-agent rule
+/// (`own_step::step_cell`), as a review item has no rating to route from.
 #[must_use]
 pub(crate) fn implement_cell(model: Option<&ModelChoice>, bounds: &Bounds) -> Tier {
-    match model {
-        Some(ModelChoice::Cell { step }) => routing::clamp(step.tier(), bounds).0,
-        _ => routing::limit(IMPLEMENT_DEFAULT, bounds),
-    }
+    super::own_step::step_cell(model, None, bounds)
 }
 
 #[cfg(test)]

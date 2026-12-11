@@ -360,6 +360,12 @@ pub(super) fn escalate(
     now: &Timestamp,
     when: PlanRule,
 ) -> Vec<Work> {
+    // A take over's Worker starts again only pinned to the head taken over (Task 18a).
+    if super::flow::taken_over(item) {
+        let stop = stop_live(id, item);
+        let again = super::take_over::again(id, item).unwrap_or_default();
+        return stop.into_iter().chain(again).collect();
+    }
     if room.is_some() {
         let kind = StartKind::Escalation {
             reason: reason.to_owned(),
@@ -878,6 +884,16 @@ fn take_a_command(
                 }
                 Some(Err(note)) => return only(note),
                 None => {}
+            }
+            // A take over's Worker starts again through the read that pins it (Task 18a),
+            // never as an escalation's unpinned start on the bot's branch.
+            if let Some(work) = super::take_over::again(item_id, item) {
+                return Some(Taking::Taken(Patch {
+                    state: Some(next),
+                    inbox: notes,
+                    work,
+                    ..Patch::default()
+                }));
             }
             // The whole state: a review item of another batch may hold the PR.
             if waits_to_escalate(item) && may_escalate(ctx.workspace.unwrap_or(state), inbox, item)

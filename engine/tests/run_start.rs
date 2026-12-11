@@ -835,3 +835,94 @@ fn a_take_overs_start_goes_at_the_head_it_was_pinned_to() {
 
     assert_eq!(starts_of(&site, "gh-17"), 1, "{:#?}", site.bg_calls());
 }
+
+/// Fix round 1 of Task 18a: a real review item, Dependabot's acme/api#482 in the Reviews batch
+/// with its Review card open, is taken over: the press reads the PR, the read starts the Worker
+/// pinned to the head, and the start fills with no rating and goes out as a `--bg` start.
+#[test]
+fn a_taken_over_review_item_starts_its_worker() {
+    let site = Site::new();
+    let fake = fake();
+    common::serve_reviews(&site, &fake);
+    site.publishable();
+    let clone = site.path("code/api");
+    let git = |args: &[&str]| testkit::proc::git(&clone, args);
+    let branch = "dependabot/cargo/serde-1.0.215";
+    git(&["checkout", "-q", "-b", branch]);
+    git(&[
+        "-c",
+        "user.name=dependabot",
+        "-c",
+        "user.email=bot@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Bump serde",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    git(&[
+        "push",
+        "-q",
+        &site.origin_of("api").to_string_lossy(),
+        branch,
+    ]);
+    git(&["checkout", "-q", "main"]);
+    common::change_review(&site, &fake, 482, |pr| {
+        pr["headRefOid"] = json!(head);
+        pr["headRefName"] = json!(branch);
+        pr["author"] = json!({"__typename": "Bot", "login": "dependabot"});
+        // A red check keeps the bump out of the fast lane, so its Review card stays open.
+        let rollup = &mut pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+        rollup["state"] = json!("FAILURE");
+        rollup["contexts"]["nodes"][0]["conclusion"] = json!("FAILURE");
+    });
+    let mut engine = in_process::serve(&site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(&site);
+
+    let card_id = format!("review-acme-api-482-{}", &head[..12]);
+    let path = site.path("data/store.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut item: Value = serde_json::from_str(include_str!(
+        "../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    item["batch"] = json!("b1");
+    item["pr"]["number"] = json!(482);
+    let review = &mut item["requestedReview"];
+    review["head"] = json!(head);
+    review["changes"]["head"] = json!(head);
+    review["read"]["head"] = json!(head);
+    review["started"] = json!({"head": head, "request": 0, "card": "b1-1",
+        "at": "2026-12-07T09:00:00.000Z", "automatic": false, "answered": false});
+    let mut card: Value =
+        serde_json::from_str(include_str!("../../fixtures/samples/question-review.json")).unwrap();
+    card["head"] = json!(head);
+    card["read"]["head"] = json!(head);
+    stored["hud"]["items"] = json!({"acme-api-482": item});
+    stored["hud"]["questions"] = json!({card_id.clone(): card});
+    fs::write(&path, stored.to_string()).unwrap();
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.send(
+        &json!({"type": "inbox.add", "req": "t", "id": "1793534400900-reviewAnswer-t",
+        "doc": {"kind": "reviewAnswer", "question": card_id,
+            "questionAskedAt": "2026-12-07T09:31:00.000Z", "answer": "takeOver", "body": null,
+            "threads": [], "at": "2026-12-07T09:40:00.000Z", "doneAt": null, "note": null}}),
+    );
+    let reply = engine.reply_to("t");
+    assert!(reply["error"].is_null(), "{reply}");
+    let started = engine.until(|frame| {
+        common::item(frame, "acme-api-482")["worker"]["id"].is_string()
+            || common::item(frame, "acme-api-482")["class"] == "blocked"
+    });
+
+    let item = common::item(&started, "acme-api-482");
+    assert!(item["worker"]["id"].is_string(), "{item}");
+    assert_eq!(starts_of(&site, "gh-482"), 1, "{:#?}", site.bg_calls());
+}
