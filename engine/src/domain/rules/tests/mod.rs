@@ -117,6 +117,7 @@ mod review_connect;
 /// Review desk Task 4: a review item lives by its PR, not by the search.
 mod review_items;
 /// Review desk Task 6a: the Reviews start card.
+mod review_round;
 mod review_start;
 /// Review desk Task 10: the review write, sent once at the commit Jarvis read.
 mod review_write;

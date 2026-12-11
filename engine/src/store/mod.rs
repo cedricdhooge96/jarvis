@@ -61,6 +61,7 @@ use ts_rs::TS;
 use crate::domain::archive::{self as domain_archive, Due};
 use crate::domain::batch_report::{self, BatchCounts, BatchReport};
 use crate::domain::repo_settings::{RaterAccess, RaterEffort};
+use crate::domain::review_round::{ReviewRound, review_round_of};
 use crate::domain::routing::{LadderStep, ModelClass};
 use crate::domain::{
     AssetId, Device, DeviceId, Gateway, GatewaySettings, HostList, HudState, InboxDoc, InboxId,
@@ -230,6 +231,8 @@ pub struct BatchFacts {
     pub counts: BTreeMap<BatchId, BatchCounts>,
     /// The report of each done batch and of each batch all done for now.
     pub reports: BTreeMap<BatchId, BatchReport>,
+    /// The newest round of each Reviews batch that had a Start.
+    pub rounds: BTreeMap<BatchId, ReviewRound>,
 }
 
 impl BatchFacts {
@@ -244,6 +247,12 @@ impl BatchFacts {
                 .map(|id| (id.clone(), batch_report::counts(state, inbox, id)))
                 .collect(),
             reports: batch_report::reports(state, inbox),
+            rounds: state
+                .workspace
+                .batches
+                .keys()
+                .filter_map(|id| Some((id.clone(), review_round_of(state, inbox, id)?)))
+                .collect(),
         }
     }
 }

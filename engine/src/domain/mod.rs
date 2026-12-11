@@ -107,6 +107,7 @@ pub mod review_card;
 pub(crate) mod review_connect;
 pub mod review_decisions;
 pub mod review_items;
+pub mod review_round;
 pub(crate) mod review_start;
 pub mod review_write;
 pub mod room;

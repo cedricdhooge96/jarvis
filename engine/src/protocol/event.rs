@@ -234,7 +234,8 @@ pub struct PrReadView {
 #[ts(export, rename_all = "camelCase")]
 pub struct BatchView {
     /// Every Item of a growing source's open batch ended, with nothing of it in flight: "all
-    /// done for now" (P3 Task 6, `batch_report::all_done_for_now`).
+    /// done for now" (P3 Task 6, `batch_report::all_done_for_now`); for the Reviews batch, its
+    /// newest round ended.
     pub all_done: bool,
     /// Its Items, the epic's own left out (the chip's second number, Ruling R41).
     pub items: u32,
@@ -243,6 +244,24 @@ pub struct BatchView {
     pub ended: u32,
     /// Its Items left blocked (the user's "Leave it blocked" on the end card).
     pub left_blocked: u32,
+    /// The Reviews batch's newest round (the Review desk, `review_round`); absent for any other
+    /// batch and before its first Start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub round: Option<RoundView>,
+}
+
+/// A Reviews batch's newest round: from its Start until nothing of it waits on the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct RoundView {
+    /// When its Start was pressed.
+    pub started_at: Timestamp,
+    /// Nothing of it waits on the user any more: the batch is all done for now.
+    pub ended: bool,
+    /// Its review items.
+    pub count: u32,
 }
 
 /// One open issue `issues.list` found.

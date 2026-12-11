@@ -1113,6 +1113,8 @@ fn started(state: &mut HudState) {
         at: now(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
 }
 

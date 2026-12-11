@@ -23,10 +23,22 @@ import { historyTime } from "./time";
  */
 export type Tally = { count: number; word: string; tone: "success" | "idle" | "danger" };
 
-/** An outcome in the report's words: its own name, but `noPr`, which reads "no PR" (issue #90). */
+/** An outcome in the report's words: its own name, but the ones of two words (`noPr` "no PR", issue #90). */
 export function outcomeWord(outcome: ReportOutcome): string {
-  return outcome === "noPr" ? "no PR" : outcome;
+  return OUTCOME_WORDS[outcome];
 }
+
+const OUTCOME_WORDS: Record<ReportOutcome, string> = {
+  merged: "merged",
+  skipped: "skipped",
+  blocked: "blocked",
+  closed: "closed",
+  noPr: "no PR",
+  approved: "approved",
+  changesAsked: "changes asked",
+  commented: "commented",
+  takenOver: "taken over",
+};
 
 /**
  * One Item's row: its number, its title, its PR's link (none without a PR), what it came to and, blocked, why; done

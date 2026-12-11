@@ -83,6 +83,8 @@ fn reviewed(started: bool, read: Option<QuickRead>) -> (HudState, BTreeMap<Inbox
         at: Timestamp::new("2026-11-01T11:00:00.000Z").unwrap(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     state.items.insert(item_id(REVIEW), item);
     (state, inbox)
@@ -320,6 +322,8 @@ fn started_again(state: &mut HudState) {
         at: now(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     review.changes.as_mut().unwrap().head = head.clone();
     review.read = Some(read_at(&head, ReviewEvent::Comment));

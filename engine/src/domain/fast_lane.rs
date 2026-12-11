@@ -350,6 +350,8 @@ mod tests {
             at: Timestamp::new("2026-12-07T09:00:00.000Z").unwrap(),
             automatic: false,
             answered: false,
+            kept: false,
+            by_rule: false,
         });
         review.checks = Some(HeadChecks {
             head: HEAD.to_owned(),

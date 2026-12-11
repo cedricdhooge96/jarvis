@@ -3,6 +3,7 @@ import type { BatchId } from "./BatchId";
 import type { ByHand } from "./ByHand";
 import type { Decisions } from "./Decisions";
 import type { ReportRow } from "./ReportRow";
+import type { RoundReport } from "./RoundReport";
 import type { UsagePeak } from "./UsagePeak";
 
 /**
@@ -74,4 +75,9 @@ leftBehind: Array<string>,
  * What a person did by hand while it ran, oldest first (issue #154: the "Done by hand"
  * section, one row per step to give a root cause).
  */
-byHand: Array<ByHand>, };
+byHand: Array<ByHand>, 
+/**
+ * The Reviews batch's round this report is of (the Review desk, design §5.13); absent for
+ * any other batch.
+ */
+round?: RoundReport, };

@@ -50,6 +50,8 @@ fn lane_row(repo: &str, n: u32, automatic: bool) -> Item {
         at: Timestamp::new("2026-11-01T11:00:00.000Z").unwrap(),
         automatic,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     review.checks = Some(HeadChecks {
         head: HEAD.to_owned(),

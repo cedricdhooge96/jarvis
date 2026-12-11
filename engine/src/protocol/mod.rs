@@ -50,8 +50,8 @@ pub use event::{
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
     LaneView, MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice,
     RepoView, ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
-    ResourceWorktree, ReviewItemView, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview,
-    TailscaleView, UnnamedResource,
+    ResourceWorktree, ReviewItemView, RoomLow, RoomView, RoundView, ServeView, SnapshotFrame,
+    SourcePreview, TailscaleView, UnnamedResource,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -510,11 +510,17 @@ fn batch_views(snapshot: &Snapshot) -> BTreeMap<BatchId, BatchView> {
                 .get(&batch.id)
                 .copied()
                 .unwrap_or_default();
+            let round = snapshot.batches.rounds.get(&batch.id);
             let view = BatchView {
-                all_done: batch_report::all_done_for_now(batch, counts),
+                all_done: batch_report::all_done_for_now(batch, counts, round),
                 items: counts.items,
                 ended: counts.ended,
                 left_blocked: counts.left_blocked,
+                round: round.map(|round| RoundView {
+                    started_at: round.started_at.clone(),
+                    ended: round.ended,
+                    count: u32::try_from(round.items.len()).unwrap_or(u32::MAX),
+                }),
             };
             (batch.id.clone(), view)
         })
@@ -2032,6 +2038,8 @@ mod tests {
                 at: Timestamp::new("2026-12-07T09:00:00.000Z")?,
                 automatic: true,
                 answered: false,
+                kept: false,
+                by_rule: false,
             });
             review.checks = Some(HeadChecks {
                 head: review.head.clone(),
@@ -3820,9 +3828,12 @@ mod tests {
         // and `DeepQaState`; fix round 1: `DeepQaState`'s doc.
         // Task 17e: `DeepQa.port`, the Worker port of a QA with no fixed QA port.
         // Task 18c: the `draft` Question's `item` and `request` docs, a taken-over PR's draft.
+        // Task 19a: `ReportOutcome`'s `approved`, `changesAsked`, `commented` and `takenOver`,
+        // `BatchReport.round` (`RoundReport`), `BatchView.round` (`RoundView`) and its
+        // `allDone` doc.
         (
             50,
-            "0a6b1eda02c4f504b57a2602d742748dd0dae7e9752d397bc3c3c43938a523a7",
+            "c6a9dda7b2a31a06b5a5a3e5348e6817f96672c1b6498b078281114d811e63d5",
         ),
     ];
 

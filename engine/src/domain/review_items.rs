@@ -174,6 +174,11 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub unlisted: bool,
+    /// Engine-only: Jarvis's own Merge step merged the PR. The round's report counts the bot
+    /// PRs it merged, and the later read says only "merged", which a person's merge says too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub merged_by_merge_step: bool,
 }
 
 impl RequestedReview {
@@ -204,6 +209,7 @@ impl RequestedReview {
             deep: None,
             taken_over: None,
             unlisted: false,
+            merged_by_merge_step: false,
         }
     }
 
@@ -218,6 +224,10 @@ impl RequestedReview {
 }
 
 /// The Start that listed a review item: it ties the item to its review round.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one press, read on their own paths, not states of one machine"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStart {
@@ -237,6 +247,14 @@ pub struct ReviewStart {
     /// (`RequestedReview.unsent`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
+    /// The quick read the start card counted as kept at the press. Stored, not derived again:
+    /// the round's report must show the counts the user saw before Start (design §5.13), and a
+    /// later head would change what a fresh derivation says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+    /// The read the start card counted as by rule at the press (see `kept`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_rule: bool,
 }
 
 /// Where an answered Reviews start card listed a review item: its head and request round then.

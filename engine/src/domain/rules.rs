@@ -6631,7 +6631,8 @@ fn umbrella_read(
 
 /// What a [`Work::Merge`] commits on Item `id` (Task 12), while it follows PR #`number`
 /// (whatever head a later read wrote: the line names its own). Merged: the PR read again
-/// ([`Work::ReadPr`]), whose `MERGED` drives the follow-up (spec "Failures and restarts").
+/// ([`Work::ReadPr`]), whose `MERGED` drives the follow-up (spec "Failures and restarts"); a
+/// review item keeps that its Merge step merged it (`review_round`'s report).
 /// Held by the write guard: [`pr_merge::would_merge`]. Refused: one
 /// [`pr_merge::merge_refused`] line per head (again after a `retry`), and no merge is tried
 /// on that head again but by `retry`. Not tried (the job's read found it no longer ready, or
@@ -6653,7 +6654,13 @@ fn merge_tried(state: &HudState, tried: &WorkOutcome, now: &Timestamp) -> Option
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     let read = match outcome.as_ref() {
-        Some(MergeOutcome::Merged) | None => true,
+        Some(MergeOutcome::Merged) => {
+            if let Some(review) = item.requested_review.as_mut() {
+                review.merged_by_merge_step = true;
+            }
+            true
+        }
+        None => true,
         Some(MergeOutcome::Guarded) => {
             item.add_once(now, pr_merge::would_merge(number, &head12), None);
             false

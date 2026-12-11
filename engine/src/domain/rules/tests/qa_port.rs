@@ -339,6 +339,8 @@ fn with_review(mut state: HudState) -> HudState {
         at: now(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     review.deep = Some(DeepReview {
         head,

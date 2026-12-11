@@ -125,6 +125,8 @@ fn closing_the_reviews_batch_drops_a_started_items_pr_ref() {
         at: Timestamp::new(NOW).unwrap(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     let patch = taken_patch(&state, &inbox, &id(SETTINGS), &close());
     assert_eq!(

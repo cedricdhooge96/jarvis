@@ -197,6 +197,8 @@ fn a_guarded_lane_confirm_is_not_sent_at_the_next_run_without_the_guard() {
         at: left(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     let read = read_pr(&state, &inbox, read_with_mine(None));
     assert_eq!(submits(&read.work), 1);

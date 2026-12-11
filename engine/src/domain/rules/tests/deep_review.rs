@@ -65,6 +65,8 @@ fn opened(reviewers: &[ReviewerSpec]) -> (HudState, BTreeMap<InboxId, InboxDoc>)
         at: Timestamp::new("2026-11-01T11:00:00.000Z").unwrap(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     state.items.insert(item_id(REVIEW), item);
     review_by(&mut inbox, reviewers);

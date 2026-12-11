@@ -170,6 +170,8 @@ fn started_with(event: ReviewEvent) -> HudState {
         at: now(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     review.verdict = Some(SentVerdict {
         event,
@@ -442,11 +444,39 @@ fn start_stores_the_head_the_request_and_the_card() {
             at: now(),
             automatic: false,
             answered: false,
+            kept: false,
+            by_rule: false,
         })
     );
     assert!(crate::domain::review_start::opened(
         &next.items[&item_id("acme-api-1")]
     ));
+}
+
+/// Start keeps on each row the read its card's note counted, so the round's report shows the
+/// counts the user saw before the press.
+#[test]
+fn start_keeps_the_read_the_note_counted() {
+    let (card, mut state, inbox) = carded();
+    review_mut(&mut state, "acme-api-1").read = Some(
+        serde_json::from_value(json!({
+            "head": HEAD, "summary": "A small change.", "risk": "low",
+            "proposed": "approve", "at": NOW
+        }))
+        .unwrap(),
+    );
+    let (patch, _) = answered(&state, &inbox, &card, "Start", &[]);
+    let next = patch.state.unwrap();
+    let start = |item: &str| {
+        let review = next.items[&item_id(item)]
+            .requested_review
+            .as_ref()
+            .unwrap();
+        let start = review.started.as_ref().unwrap();
+        (start.kept, start.by_rule)
+    };
+    assert_eq!(start("acme-api-1"), (true, false));
+    assert_eq!(start("acme-api-2"), (false, false));
 }
 
 /// The note counts the reads kept, the reads by rule and the quick reads to come.

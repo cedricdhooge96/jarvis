@@ -47,6 +47,8 @@ fn opened_by(author: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         at: Timestamp::new("2026-11-01T11:00:00.000Z").unwrap(),
         automatic: false,
         answered: false,
+        kept: false,
+        by_rule: false,
     });
     state.items.insert(item_id(REVIEW), item);
     (state, inbox)

@@ -820,6 +820,8 @@ mod tests {
             at: now(),
             automatic: false,
             answered: false,
+            kept: false,
+            by_rule: false,
         });
         state.items.insert(id.clone(), item.clone());
         assert!(reading(&state, &id));
@@ -869,6 +871,8 @@ mod tests {
             at: now(),
             automatic: false,
             answered: false,
+            kept: false,
+            by_rule: false,
         });
         let head = review.head.clone();
         let id = ItemId::new("acme-api-482").unwrap();
@@ -956,6 +960,8 @@ mod tests {
             at: now(),
             automatic: false,
             answered: false,
+            kept: false,
+            by_rule: false,
         });
         let id = ItemId::new("acme-api-482").unwrap();
         let mut state = HudState::default();

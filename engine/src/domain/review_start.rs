@@ -352,7 +352,8 @@ pub(crate) fn card(
 /// What an answer to the Reviews start card `card` (`asked`) does to `state` at `now`: each
 /// review item it lists that still waits on the user (a row since the ask may have gone back
 /// to draft, ended or been taken over) is listed at its head and request round; Start
-/// (`start`) opens each one not `left_out`, which takes its Start record. Nothing else moves:
+/// (`start`) opens each one not `left_out`, which takes its Start record with the read the
+/// card's note counted for it, kept or by rule. Nothing else moves:
 /// Not now and a row left out keep the item as it was, for the next card.
 pub(crate) fn answered(
     state: &mut HudState,
@@ -376,6 +377,10 @@ pub(crate) fn answered(
             continue;
         };
         let repo = item.repo_name();
+        // The counts the card's note showed before the press: the round's report shows them
+        // after, and a later read or head would count otherwise.
+        let kept = quick_read::kept(item);
+        let by_rule = !kept && quick_read::by_rule(item, now).is_some();
         let Some(review) = item.requested_review.as_mut() else {
             continue;
         };
@@ -391,6 +396,8 @@ pub(crate) fn answered(
                 at: now.clone(),
                 automatic: repo.is_some_and(|repo| approves_in(note.as_deref(), &repo)),
                 answered: false,
+                kept,
+                by_rule,
             });
         }
     }
