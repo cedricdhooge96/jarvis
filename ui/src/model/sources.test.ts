@@ -204,11 +204,20 @@ describe("the Reviews preview (board R.1)", () => {
     expect(preview).toEqual({
       line: "27 PRs request your review, in 4 repositories",
       rows: [
-        { pr: "api #482", title: "Change 482", author: "dependabot" },
-        { pr: "web-app #415", title: "Change 415", author: "teammate-a" },
+        { key: "acme/api#482", pr: "api #482", title: "Change 482", author: "dependabot" },
+        { key: "acme/web-app#415", pr: "web-app #415", title: "Change 415", author: "teammate-a" },
       ],
       more: "+ 25 more. 2 draft PRs get no row until they are marked ready.",
     });
+  });
+
+  test("a phone lists fewer PRs, as board R.1's phone does, and counts the rest", () => {
+    const preview = { understood: "27 PRs request your review", count: 27, repo: null, error: null, repos: 4, drafts: 2, rows: [1, 2, 3, 4, 5].map((n) => row("acme/api", n, "teammate-a")) };
+
+    const shown = reviewsPreviewOf(preview, 3);
+
+    expect(shown?.rows.map((each) => each.pr)).toEqual(["api #1", "api #2", "api #3"]);
+    expect(shown?.more).toBe("+ 24 more. 2 draft PRs get no row until they are marked ready.");
   });
 
   test("one repository, no more and one draft read in the singular; none says nothing more", () => {

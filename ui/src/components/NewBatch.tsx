@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { useSendLock } from "../hooks/useSendLock";
+import { useWide } from "../hooks/useWide";
 import { inboxNewBatch } from "../model/inboxDocs";
 import { parseSource, reviewsPreviewOf, sourceCards, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
 import type { Source } from "../protocol/generated/Source";
@@ -266,7 +267,9 @@ function ReadBack({ id, parsedError, hasSource, read }: ReadBackProps) {
 
 /** Board R.1's PRs under the Read line: the first ones the search found, then how many more and the drafts. */
 function ReviewsRead({ read }: { read: Read }) {
-  const reviews = read.state === "read" && read.preview.error === null ? reviewsPreviewOf(read.preview) : null;
+  // Board R.1's phone lists 3 PRs: 5 would push the name and Create below the fold.
+  const shown = useWide() ? Infinity : 3;
+  const reviews = read.state === "read" && read.preview.error === null ? reviewsPreviewOf(read.preview, shown) : null;
   if (reviews === null) {
     return null;
   }

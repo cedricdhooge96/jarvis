@@ -7,8 +7,8 @@ import { PrList } from "./PrList";
 afterEach(unmountAll);
 
 const LINES = [
-  { pr: "api #482", title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot" },
-  { pr: "engine-core #324", title: "Add a timeout to the example runner", author: "teammate-a" },
+  { key: "acme/api#482", pr: "api #482", title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot" },
+  { key: "acme/engine-core#324", pr: "engine-core #324", title: "Add a timeout to the example runner", author: "teammate-a" },
 ];
 
 test("PrList is board R.1's PR lines: the PR in the muted mono face, its title, its author; the titles line up", () => {

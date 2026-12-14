@@ -349,8 +349,8 @@ rows: Array<StartRow>,
  */
 note: string | null, 
 /**
- * On the Reviews start card, the repositories whose Send review step is Automatic now;
- * absent on any other card and when none is.
+ * On the Reviews start card, the repositories whose Send review or Merge step is
+ * Automatic now; absent on any other card and when neither is.
  */
 automatic?: StartAutomatic, 
 /**

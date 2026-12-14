@@ -724,8 +724,8 @@ pub enum Question {
         rows: Vec<StartRow>,
         /// A line under the rows, such as how near a usage rule the week is.
         note: Option<String>,
-        /// On the Reviews start card, the repositories whose Send review step is Automatic now;
-        /// absent on any other card and when none is.
+        /// On the Reviews start card, the repositories whose Send review or Merge step is
+        /// Automatic now; absent on any other card and when neither is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         automatic: Option<StartAutomatic>,

@@ -304,8 +304,8 @@ export function sourceName(source: Source): string {
   }
 }
 
-/** One PR of the Reviews preview as board R.1 lists it. */
-export type ReviewsPreviewRow = { pr: string; title: string; author: string };
+/** One PR of the Reviews preview as board R.1 lists it; `key` is its full `owner/repo#n`, as `pr` drops the owner. */
+export type ReviewsPreviewRow = { key: string; pr: string; title: string; author: string };
 
 /** The Reviews source's preview as board R.1 shows it under its Read caption. */
 export type ReviewsPreview = {
@@ -323,14 +323,15 @@ function counted(n: number, one: string, many: string): string {
 
 /**
  * The Reviews preview of `preview` (the engine's `repos`, `drafts` and `rows`), or null for another source's, which
- * has none of them. A PR is named by its repository's short name, as on the Reviews start card: the list spans
+ * has none of them; `shown` cuts its rows (board R.1's phone shows 3), the rest counted. A PR is named by its repository's short name, as on the Reviews start card: the list spans
  * repositories, and the owner is the same on each line.
  */
-export function reviewsPreviewOf(preview: SourcePreview): ReviewsPreview | null {
+export function reviewsPreviewOf(preview: SourcePreview, shown = Infinity): ReviewsPreview | null {
   if (preview.repos === undefined || preview.drafts === undefined) {
     return null;
   }
-  const rows = (preview.rows ?? []).map(({ repo, number, title, author }) => ({
+  const rows = (preview.rows ?? []).slice(0, shown).map(({ repo, number, title, author }) => ({
+    key: `${repo}#${number}`,
     pr: `${repo.split("/").at(-1) ?? repo} #${number}`,
     title,
     author: author.replace(/\[bot\]$/, ""),

@@ -97,14 +97,13 @@ describe("the Reviews source card (board R.1)", () => {
     await waitFor(() => expect(readBack().textContent).toBe("Read6 PRs request your review, in 4 repositories"));
     expect(previews(app.transport.sent)).toEqual([expect.objectContaining({ source: { type: "reviews" } })]);
     const rows = [...dialog().querySelectorAll<HTMLElement>("[data-part=review-request]")];
+    // The phone lists three, as board R.1's phone does.
     expect(rows.map((row) => [...row.children].map((part) => part.textContent))).toEqual([
       ["api #482", "Bump spring-boot from 3.4 to 3.5", "dependabot"],
       ["web-app #415", "Bump vite from 7.1 to 7.2", "dependabot"],
       ["engine-core #324", "Add a timeout to the example runner", "teammate-a"],
-      ["docs-site #88", "Fix two broken links in the setup guide", "teammate-b"],
-      ["api #497", "Validate the import header", "teammate-a"],
     ]);
-    expect(dialog().querySelector("[data-part=reviews-more]")?.textContent).toBe("+ 1 more. 2 draft PRs get no row until they are marked ready.");
+    expect(dialog().querySelector("[data-part=reviews-more]")?.textContent).toBe("+ 3 more. 2 draft PRs get no row until they are marked ready.");
     expect(dialog().querySelector("[data-part=reviews-terms]")?.textContent).toBe("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
     expect(dialog().querySelector("[data-part=reviews-terms] .font-mono")?.textContent).toBe("review-requested:@me");
     expect(nameField().value).toBe("Reviews");

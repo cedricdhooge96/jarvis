@@ -3836,10 +3836,11 @@ mod tests {
         // `allDone` doc; fix round 1: `RoundView.endedCount`.
         // Task 6b fix round 1: `StartRow.read` (`StartRead`), the `start` Question's
         // `automatic` (`StartAutomatic`), and `SourcePreview`'s `repos`, `drafts` and `rows`
-        // (`ReviewRequestRow`); fix round 2: `StartRow.newRow` and the `start` Question's `since`.
+        // (`ReviewRequestRow`); fix round 2: `StartRow.newRow` and the `start` Question's `since`; fix round 3:
+        // the `automatic` doc names the Merge step too.
         (
             50,
-            "6b4adcd13b25eb9d1dc4af3d49d6aee5701f9761f8ca2287b740f9119b069a72",
+            "2842dac1a91248cb9ed0fa7b0038b6dfd42d50a3d2ffb573142ea43373df7581",
         ),
     ];
 

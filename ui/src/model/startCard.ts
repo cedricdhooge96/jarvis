@@ -206,7 +206,7 @@ export type StartCardView = {
   others: number;
   /** The Reviews start card (board R.2): every row is a read of a PR, none a start. */
   reads: boolean;
-  /** Board R.2's banner: what Start approves by itself where Send review is Automatic; null when no repository is. */
+  /** Board R.2's banner: the repositories whose Send review or Merge step is Automatic; null when neither is. */
   automatic: string | null;
 };
 

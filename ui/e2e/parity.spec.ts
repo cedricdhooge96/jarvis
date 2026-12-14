@@ -2609,8 +2609,10 @@ for (const viewport of PARITY_VIEWPORTS) {
       const read = dialog.locator("[data-part=source-read]");
       await expect(read).toHaveText("Read27 PRs request your review, in 4 repositories");
       await expect(read.getByText("Read", { exact: true })).toHaveCSS("color", GREEN);
-      await expect(dialog.locator("[data-part=review-request] > :first-child")).toHaveText(["api #482", "web-app #415", "engine-core #324", "docs-site #88", "api #497"]);
-      await expect(dialog.locator("[data-part=reviews-more]")).toHaveText("+ 22 more. 2 draft PRs get no row until they are marked ready.");
+      // Board R.1's phone lists 3 PRs, a desktop 5.
+      const listed = narrow ? 3 : 5;
+      await expect(dialog.locator("[data-part=review-request] > :first-child")).toHaveText(["api #482", "web-app #415", "engine-core #324", "docs-site #88", "api #497"].slice(0, listed));
+      await expect(dialog.locator("[data-part=reviews-more]")).toHaveText(`+ ${27 - listed} more. 2 draft PRs get no row until they are marked ready.`);
       await expect(dialog.locator("[data-part=reviews-terms]")).toHaveText("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
       await expect(dialog.locator("[data-part=reviews-terms]").getByText("review-requested:@me")).toHaveCSS("font-family", /Mono/);
       await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Reviews");

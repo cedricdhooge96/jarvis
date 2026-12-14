@@ -11,7 +11,8 @@ const pr = recipe({ base: "font-mono text-xs text-fg-muted", variants: {}, defau
 const title = recipe({ base: "min-w-0 [overflow-wrap:anywhere]", variants: {}, defaults: {} });
 const author = recipe({ base: "text-fg-muted", variants: {}, defaults: {} });
 
-export type PrLine = { pr: string; title: string; author: string };
+/** `key` names the PR uniquely (`owner/repo#n`): two owners may each have an `api #482`. */
+export type PrLine = { key: string; pr: string; title: string; author: string };
 
 export type PrListProps = Omit<ComponentProps<"ul">, "className" | "style" | "children"> & {
   /** Its PRs, in order: "api #482", its title, its author. */
@@ -20,12 +21,11 @@ export type PrListProps = Omit<ComponentProps<"ul">, "className" | "style" | "ch
   linePart?: string;
 };
 
-/** The list of PRs. */
 export function PrList({ lines, linePart, ...ul }: PrListProps) {
   return (
     <ul {...ul} className={list()}>
       {lines.map((each) => (
-        <li key={each.pr} data-part={linePart} className={line()}>
+        <li key={each.key} data-part={linePart} className={line()}>
           <span className={pr()}>{each.pr}</span>
           <span className={title()}>{each.title}</span>
           <span className={author()}>{each.author}</span>
