@@ -4,7 +4,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RequestedReview } from "../protocol/generated/RequestedReview";
 import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
-import { desk, deskWords, type DeskItem, type DeskQuestion } from "./desk";
+import { desk, deskRowsShown, deskWords, type DeskItem, type DeskQuestion } from "./desk";
 
 const HEAD = "4f1c2a9b7e3d4f1c2a9b7e3d4f1c2a9b7e3d4f1c";
 const OLDER = "9e8d7c6b5a49382716059f8e7d6c5b4a39281706";
@@ -182,5 +182,13 @@ describe("deskWords", () => {
     expect(deskWords(state("REVIEW?")).look).toBe("review");
     expect(deskWords(state("BLOCKED")).look).toBe("blocked");
     expect(deskWords(state("TODO")).look).toBe("idle");
+  });
+});
+
+describe("deskRowsShown", () => {
+  it("shows two rows one at a time while the answered part is open on a desktop (board R.4)", () => {
+    expect(deskRowsShown({ wide: true, answeredOpen: false })).toEqual({ lane: 7, oneAtATime: 4, answered: 7 });
+    expect(deskRowsShown({ wide: true, answeredOpen: true })).toEqual({ lane: 7, oneAtATime: 2, answered: 7 });
+    expect(deskRowsShown({ wide: false, answeredOpen: true })).toEqual({ lane: 3, oneAtATime: 2, answered: 3 });
   });
 });

@@ -294,3 +294,11 @@ function batchOfCard(id: QuestionId, batches: Readonly<Partial<Record<BatchId, u
   const head = /^(b\d+|run)-/.exec(id)?.[1] as BatchId | undefined;
   return head !== undefined && batches[head] !== undefined ? head : undefined;
 }
+
+/**
+ * How many rows of each part show before "+ n more" (boards R.3 and R.4). While AFTER YOUR ANSWER is open, a desktop
+ * shows two rows one at a time, as R.4 does, so the answered rows and the keys line fit a 900 px window.
+ */
+export function deskRowsShown({ wide, answeredOpen }: { wide: boolean; answeredOpen: boolean }): { lane: number; oneAtATime: number; answered: number } {
+  return wide ? { lane: 7, oneAtATime: answeredOpen ? 2 : 4, answered: 7 } : { lane: 3, oneAtATime: 2, answered: 3 };
+}

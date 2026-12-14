@@ -6478,7 +6478,15 @@ for (const viewport of PARITY_VIEWPORTS) {
         await expect(desk.locator("[data-item=acme-engine-core-324] [data-part=desk-word]")).toHaveText("WAITING FOR · @teammate-a");
         await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveText("MERGE?");
         await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveCSS("color", GREEN);
-        await expect(desk.getByRole("button", { name: "+ 3 more: web-app #415 Merged, engine-core #233 Merged, web-app #502 Merged" })).toBeVisible();
+        // Board R.4: with the answered part open, one at a time shows two rows, so the answered rows and the keys line fit.
+        await expect(desk.locator("[data-part=desk-row]")).toHaveCount(2 + 7);
+        const more = desk.getByRole("button", { name: "+ 3 more: web-app #415 Merged, engine-core #233 Merged, web-app #502 Merged" });
+        await expect(more).toBeVisible();
+        // R.4 is drawn at 1440×900; a 1280×800 window scrolls the desk.
+        if (viewport.name === "wide") {
+          await expect(more).toBeInViewport({ ratio: 1 });
+          await expect(desk.getByText(/^Arrows move/)).toBeInViewport({ ratio: 1 });
+        }
       }
       await calm(page);
       await checkAndSave(page, "the desk after answers, open", `${shots}desk-after-open.png`, { part: desk });

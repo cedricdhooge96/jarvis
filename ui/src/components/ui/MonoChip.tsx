@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 import { outcomeWord } from "../../model/batchReport";
 import type { SetupChip } from "../../model/setupCard";
 import type { ReportOutcome } from "../../protocol/generated/ReportOutcome";
-import type { DeskLook } from "../../model/desk";
 import { chipBox } from "./chipBox";
 import { recipe } from "./recipe";
 
@@ -163,6 +162,9 @@ function MonoChipOwn(span: SpanProps) {
   return <span data-part="yours" {...span} className={chipBox({ look: "own", size: "inline" })} />;
 }
 
+/** Who acts on a desk row's words (board R.0): you, Jarvis, another person or CI, done, nobody yet, a problem. */
+export type MonoChipWordLook = "review" | "merge" | "working" | "others" | "merged" | "idle" | "blocked";
+
 /**
  * Board R.0's desk row words (the Review desk, Task 14): the colour says who acts, as on a cell; a row's word does not
  * move. Its own recipe: the chip box's field ground would cover the tints of REVIEW? and MERGE?.
@@ -178,14 +180,14 @@ const wordBox = recipe({
       merged: "border-state-merge-edge bg-transparent text-state-merged",
       idle: "border-edge bg-transparent text-fg-muted",
       blocked: "border-state-blocked bg-transparent text-state-blocked",
-    } satisfies Record<DeskLook, string>,
+    } satisfies Record<MonoChipWordLook, string>,
   },
   defaults: { look: "idle" },
 });
 
 export type MonoChipWordProps = Omit<SpanProps, "children"> & {
   /** Who acts (board R.0): its edge and words. */
-  look: DeskLook;
+  look: MonoChipWordLook;
   word: string;
   /** The second word after " · "; on a word nobody acts on yet, in the accent (board R.0's TODO · READING: Jarvis reads). */
   sub?: string | null;

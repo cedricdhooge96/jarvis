@@ -131,3 +131,24 @@ test("after your answer is folded until its line is pressed", async () => {
   await userEvent.click(fold);
   expect(screen.getByText("Answered 4")).toBeTruthy();
 });
+
+test("space on a lane row's Skip sends skip, not out of the lane", async () => {
+  const props = renderDesk();
+  const skip = document.querySelector<HTMLElement>("[data-item=acme-web-app-1] [data-action=desk-skip]")!;
+  skip.focus();
+  await userEvent.keyboard(" ");
+  expect(props.onSkip).toHaveBeenCalledExactlyOnceWith("acme-web-app-1");
+  expect(props.onOutOfLane).not.toHaveBeenCalled();
+});
+
+test("the arrows pass a row with no control", async () => {
+  const merged = { ...heldRow(4), title: "Merged 4", hold: null, proposed: null, word: { word: "MERGED" as const, sub: null, look: "merged" as const }, question: null, skip: false };
+  const after = { ...heldRow(5), title: "Waiting 5", hold: null, proposed: null, word: { word: "WAITING FOR" as const, sub: "CI", look: "others" as const }, question: null };
+  renderDesk({ view: { ...VIEW, oneAtATime: [merged, after] } });
+  const lastLane = screen.getAllByRole("button", { name: "Not in the lane" })[1]!;
+  lastLane.focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(document.querySelector("[data-item=acme-web-app-5] button"));
+  await userEvent.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(lastLane);
+});

@@ -4689,7 +4689,7 @@ fn opened_in_the_lane(site: &Site, item: &str, head: &str) {
     review["headInFork"] = json!(false);
     review["started"] = json!({"head": head, "request": 0, "card": "b1-1",
         "at": "2026-12-07T09:00:00.000Z", "automatic": false});
-    review["changes"] = json!({"head": head, "kind": "docs", "lines": 12,
+    review["changes"] = json!({"head": head, "kind": "docs", "additions": 12, "deletions": 0, "files": 1,
         "filesComplete": true, "botCommitsOnly": false});
     review["read"] = json!({"head": head, "summary": "It fixes a typo in the README.",
         "risk": "low", "proposed": "approve", "byRule": false,

@@ -1,6 +1,6 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWide } from "../hooks/useWide";
-import type { DeskRow, DeskView } from "../model/desk";
+import { deskRowsShown, type DeskRow, type DeskView } from "../model/desk";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import { Button } from "./ui/Button";
@@ -27,14 +27,16 @@ export type DeskProps = {
   elsewhere: ReactNode;
 };
 
-/** How many rows of each part show before "+ n more" (boards R.3 and R.4). */
-const SHOWN = { wide: { lane: 7, oneAtATime: 4, answeredRows: 7 }, narrow: { lane: 3, oneAtATime: 2, answeredRows: 3 } } as const;
 
-/** The first control of the row after (`step` 1) or before (-1) the row that holds `from`, in `list`. */
+/**
+ * The first control of the nearest row after (`step` 1) or before (-1) the row that holds `from`, in `list`: a row with
+ * no control (a merged one with no card) is passed, so every row after it stays in reach of the keys.
+ */
 function rowControl(list: HTMLElement, from: Element, step: 1 | -1): HTMLElement | null {
   const rows = [...list.querySelectorAll<HTMLElement>("[data-part=desk-row]")];
   const at = rows.findIndex((row) => row.contains(from));
-  return rows[at + step]?.querySelector<HTMLElement>("button") ?? null;
+  const ahead = step === 1 ? rows.slice(at + 1) : rows.slice(0, Math.max(at, 0)).reverse();
+  return ahead.map((row) => row.querySelector<HTMLElement>("button")).find((control) => control !== null) ?? null;
 }
 
 /**
@@ -44,8 +46,9 @@ function rowControl(list: HTMLElement, from: Element, step: 1 | -1): HTMLElement
  */
 export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane, onSkip, onApprove, elsewhere }: DeskProps) {
   const wide = useWide();
-  const shown = wide ? SHOWN.wide : SHOWN.narrow;
   const [open, setOpen] = useState({ lane: false, oneAtATime: false, answered: false, answeredRows: false });
+  const caps = deskRowsShown({ wide, answeredOpen: open.answered });
+  const shown = { lane: caps.lane, oneAtATime: caps.oneAtATime, answeredRows: caps.answered };
   const answeredId = useId();
   const toggle = (part: keyof typeof open) => setOpen((was) => ({ ...was, [part]: !was[part] }));
 
@@ -90,7 +93,8 @@ export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane
         onKeyDown={
           each.outOfLane
             ? (event) => {
-                if (event.key === " ") {
+                // Space on Skip stays Skip's own press.
+                if (event.key === " " && (event.target as HTMLElement).dataset["action"] !== "desk-skip") {
                   event.preventDefault();
                   if (!locked) {
                     onOutOfLane(each.id);
