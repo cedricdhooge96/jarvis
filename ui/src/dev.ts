@@ -8,6 +8,7 @@ import type { HostCandidate } from "./protocol/generated/HostCandidate";
 import type { HostState } from "./protocol/generated/HostState";
 import type { HostView } from "./protocol/generated/HostView";
 import type { AssetMeta } from "./protocol/generated/AssetMeta";
+import type { ReviewItemView } from "./protocol/generated/ReviewItemView";
 import type { InboxEntry } from "./protocol/generated/InboxEntry";
 import type { MachineResources } from "./protocol/generated/MachineResources";
 import { fixedClock } from "./store/clock";
@@ -69,6 +70,8 @@ export type DevHook = {
   setCallHolds(holds: CallHold[]): void;
   /** The Items whose start is in flight (`FixtureTransport.setStartsInFlight`, Ruling R14): a start that landed leaves it. */
   setStartsInFlight(items: string[]): void;
+  /** Review items' views as the engine derives them (`FixtureTransport.setReviewViews`, the Review desk): the desk's parts read them. */
+  setReviewViews(views: Record<string, Partial<ReviewItemView>>): void;
   /** The Items whose rating is sent (`FixtureTransport.setRatingsInFlight`, Ruling R48): an answer that landed leaves it. */
   setRatingsInFlight(items: string[]): void;
   /** Sets Items' step strips as the engine derives them (`FixtureTransport.setStrips`): board 5.14's strip of a flow reads them. */
@@ -187,6 +190,7 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     setReply: ({ kind, outcome, match }) => transport.setReply(kind, outcome, match),
     setFlowCase: (name) => transport.setFlows(flowCase(name)),
     setStartsInFlight: (items) => transport.setStartsInFlight(items),
+    setReviewViews: (views) => transport.setReviewViews(views),
     setRatingsInFlight: (items) => transport.setRatingsInFlight(items),
     putAsset: ({ meta, base64 }) => {
       void transport.putAsset(meta, base64ToBytes(base64), `dev-asset-${meta.id}`);

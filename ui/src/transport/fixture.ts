@@ -67,6 +67,7 @@ import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import type { Source } from "../protocol/generated/Source";
+import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
@@ -154,6 +155,12 @@ export type StripFixture = Fixture & {
    * reads it; a fixture says which. Shown only while the Item has a Worker; an Item left out is not read.
    */
   sessions?: Record<string, SessionActivity>;
+  /**
+   * The Review desk's view of review items, by Item, over the fake engine's own (Start opened it, its read done): what
+   * the engine's lane, quick read and change request rules derive (`fast_lane::lane`, `quick_read::reading`), which this
+   * fake engine runs none of.
+   */
+  reviewViews?: Record<string, Partial<ReviewItemView>>;
   /**
    * The flows and My defaults the snapshot shows, as the engine computed them (`fixtures/flow-views.json`); none: the
    * case of the fixture's `flows` and `myDefaults` docs (`fixtureViews.ts`). A doc sent later changes no view.
@@ -435,6 +442,8 @@ export class FixtureTransport implements Transport {
   /** The Items whose rating is sent: the fixture's, or a driver's (`setRatingsInFlight`); this fake engine runs no rater. */
   #ratingsInFlight: ReadonlySet<string>;
   #sessions: Readonly<Record<string, SessionActivity>>;
+  /** The review views a fixture or a driver set (`setReviewViews`), over the fake engine's own. */
+  #reviewViews: Readonly<Record<string, Partial<ReviewItemView>>>;
   /** What the sweep found: the fixture's, or a driver's (`setResources`); null leaves the snapshot's `resources` out. */
   #resources: MachineResources[] | null;
   /** The model calls that wait for a model place: the fixture's, or a driver's (`setCallHolds`); left out while none. */
@@ -454,6 +463,7 @@ export class FixtureTransport implements Transport {
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
     this.#ratingsInFlight = new Set(fixture.ratingsInFlight ?? []);
     this.#sessions = { ...fixture.sessions };
+    this.#reviewViews = structuredClone(fixture.reviewViews ?? {});
     this.#resources = fixture.resources === undefined ? null : structuredClone(fixture.resources);
     this.#callHolds = structuredClone(fixture.callHolds ?? []);
     this.#hud = structuredClone(fixture.hud);
@@ -640,6 +650,12 @@ export class FixtureTransport implements Transport {
   /** Sets whether each Item's session runs a turn, as the engine's agents poll last read it (issue #102), at a new rev. */
   setSessions(sessions: Readonly<Record<string, SessionActivity>>): void {
     this.#sessions = { ...sessions };
+    this.#commit();
+  }
+
+  /** Sets review items' views as the engine derives them (the lane, a read that runs, whose move), at a new rev; the others keep the fake engine's own. */
+  setReviewViews(views: Readonly<Record<string, Partial<ReviewItemView>>>): void {
+    this.#reviewViews = structuredClone({ ...views });
     this.#commit();
   }
 
@@ -1539,7 +1555,7 @@ export class FixtureTransport implements Transport {
               ...(item?.worker && this.#sessions[id] !== undefined ? { session: this.#sessions[id] } : {}),
               // The Review desk: the fake engine runs no quick read and no Start, so a review item reads as one Start
               // opened, its read done; a head whose fork state the fixture did not say runs no code, as the engine's.
-              ...(item?.requestedReview ? { review: { opened: true, reading: false, draftStale: false, headInFork: item.requestedReview.headInFork ?? true } } : {}),
+              ...(item?.requestedReview ? { review: { opened: true, reading: false, draftStale: false, headInFork: item.requestedReview.headInFork ?? true, ...this.#reviewViews[id] } } : {}),
             },
           ];
         }),

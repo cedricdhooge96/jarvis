@@ -79,21 +79,32 @@ export function focusOf<Q extends Pick<Queued, "item">>(queue: readonly Q[], sel
  * the hive's cells under it), a batch's own start and rate cards when the chip is that batch, and the cards of no
  * Item and no batch (a setup card, a request's "Which repository?"). A Question of an Item on the board under
  * another chip, or of another batch, is left out. A Review card shows only under the Reviews chip (`reviews`, the open
- * Reviews batch), never under All: the desk is where the user reviews, one card at a time (board R.5).
+ * Reviews batch), never under All: the desk is where the user reviews, one card at a time (board R.5). A review item's
+ * other cards (`reviewItems`: a MERGE?, a setup card) show under All and the Reviews chip, never under another batch's:
+ * a review item has no cell, so the desk takes them over (Task 14).
  */
 export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(
   questions: readonly Q[],
-  { shown, cells, board, reviews = null }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId>; reviews?: BatchId | null },
+  {
+    shown,
+    cells,
+    board,
+    reviews = null,
+    reviewItems = NO_ITEMS,
+  }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId>; reviews?: BatchId | null; reviewItems?: ReadonlySet<ItemId> },
 ): Q[] {
   const others = questions.filter((question) => question.kind !== "review");
   if (shown === ALL) {
     return others;
   }
+  const ofReviewItem = (question: Q) => question.item !== null && reviewItems.has(question.item);
   if (shown === reviews) {
-    return questions.filter((question) => question.kind === "review" || underBatch(question, { shown, cells, board }));
+    return questions.filter((question) => question.kind === "review" || ofReviewItem(question) || underBatch(question, { shown, cells, board }));
   }
-  return others.filter((question) => underBatch(question, { shown, cells, board }));
+  return others.filter((question) => !ofReviewItem(question) && underBatch(question, { shown, cells, board }));
 }
+
+const NO_ITEMS: ReadonlySet<ItemId> = new Set();
 
 /** Whether a Question that is no Review card shows under a batch's chip. */
 function underBatch<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(

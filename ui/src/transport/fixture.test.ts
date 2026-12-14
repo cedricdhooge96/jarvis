@@ -1166,6 +1166,16 @@ describe("ratings and the usage rules on the fake engine (final fix wave I2, Rul
     expect(lastSnapshot(frames).itemViews["acme-demo-7"]?.session).toBe("busy");
   });
 
+  test("a review item's view is the fake engine's own, under what a fixture or a driver sets", () => {
+    const transport = new FixtureTransport({ ...loadFixture("reviews"), reviewViews: { "acme-api-482": { reading: true } } });
+    const frames = recorder(transport);
+    expect(lastSnapshot(frames).itemViews["acme-api-482"]?.review).toMatchObject({ opened: true, reading: true });
+    expect(lastSnapshot(frames).itemViews["acme-api-497"]?.review).toMatchObject({ opened: true, reading: false });
+    transport.setReviewViews({ "acme-api-497": { lane: { inLane: true, approvesByItself: false, sending: false } } });
+    expect(lastSnapshot(frames).itemViews["acme-api-482"]?.review?.reading).toBe(false);
+    expect(lastSnapshot(frames).itemViews["acme-api-497"]?.review?.lane?.inLane).toBe(true);
+  });
+
   test("an unrated Item whose rating the fixture sends is ratingInFlight; a rated one is not, nor one the driver takes out", () => {
     const transport = new FixtureTransport(state(40));
     const frames = recorder(transport);

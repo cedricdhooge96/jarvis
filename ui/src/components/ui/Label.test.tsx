@@ -51,3 +51,8 @@ test("Label's plain tone is board 6.3's Batches caption, in the text colour", ()
   render(<Label tone="plain">Batches</Label>);
   expect(getComputedStyle(screen.getByText("Batches")).color).toBe("rgb(220, 234, 245)");
 });
+
+test("Label's attention tone is board R.3's gold Needs you caption", () => {
+  render(<Label tone="attention">Needs you (20)</Label>);
+  expect(getComputedStyle(screen.getByText("Needs you (20)")).color).toBe("rgb(242, 184, 75)");
+});

@@ -4,6 +4,8 @@ import type { Locator, Page } from "@playwright/test";
 import type { GatewayView } from "../src/protocol/generated/GatewayView";
 import type { HostView } from "../src/protocol/generated/HostView";
 import type { InboxEntry } from "../src/protocol/generated/InboxEntry";
+import type { LaneHold } from "../src/protocol/generated/LaneHold";
+import type { ReviewItemView } from "../src/protocol/generated/ReviewItemView";
 import type { StepStrip } from "../src/protocol/generated/StepStrip";
 import { LOCAL_HOST } from "../src/transport/localHost";
 import { REPORTS_SHOWN_KEY } from "../src/model/batchMenu";
@@ -6255,6 +6257,232 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
       await calm(page);
       await checkAndSave(page, "the Review card of a failed read", `${shots}review-card-failed-read.png`, { part: failed! });
+    });
+  });
+}
+
+/** One review item of the desk's boards: its PR, title, author, age in minutes, change facts and read. */
+type DeskFacts = {
+  repo: string;
+  n: number;
+  title: string;
+  author: string;
+  age: number;
+  changes?: Record<string, unknown>;
+  read?: Record<string, unknown>;
+  extra?: Record<string, unknown>;
+};
+
+const deskId = (repo: string, n: number) => `${repo.replace("/", "-")}-${n}`;
+
+/** A bump's change facts, read whole and every commit the bot's. */
+const bumpFacts = (bumpFiles: string, extra: Record<string, unknown> = {}) => ({ head: REVIEW_HEAD, kind: "bump", additions: 6, deletions: 6, files: 2, filesComplete: true, botCommitsOnly: true, major: false, security: false, bumpFiles, devDependencies: false, ...extra });
+const byRule = { head: REVIEW_HEAD, summary: "A patch bump.", risk: "low", proposed: "approve", byRule: true, at: START_ASKED };
+const readOf = (summary: string, proposed = "approve", risk = "low") => ({ head: REVIEW_HEAD, summary, risk, proposed, at: START_ASKED });
+
+/** The desk's review items as Items of the Reviews batch `b7`, each at `REVIEW_HEAD`, the oldest first by age. */
+function deskItems(rows: readonly DeskFacts[]): Record<string, unknown> {
+  return Object.fromEntries(
+    rows.map(({ repo, n, title, author, age, changes, read, extra }) => {
+      const base = reviewItem(repo, n, title, author);
+      return [
+        deskId(repo, n),
+        {
+          ...base,
+          ...extra,
+          requestedReview: {
+            ...base.requestedReview,
+            head: REVIEW_HEAD,
+            createdAt: new Date(Date.parse(START_ASKED) - age * 60_000).toISOString(),
+            ...(changes && { changes }),
+            ...(read && { read }),
+            ...((extra?.["requestedReview"] as object | undefined) ?? {}),
+          },
+        },
+      ];
+    }),
+  );
+}
+
+/** A Review card of `row`, proposing `proposed`. */
+const deskCard = ({ repo, n, author }: DeskFacts, proposed: string, summary: string) => [
+  reviewCardId(repo, n),
+  {
+    kind: "review",
+    item: deskId(repo, n),
+    repo,
+    head: REVIEW_HEAD,
+    author,
+    size: { files: 6, additions: 41, deletions: 12 },
+    checks: { pass: 10, fail: proposed === "takeOver" ? 2 : 0, pending: 0, skipping: 0, cancel: 0 },
+    read: readOf(summary, proposed === "takeOver" ? "approve" : proposed, "medium"),
+    answers: author.endsWith("[bot]") ? ["approve", "requestChanges", "comment", "takeOver"] : ["approve", "requestChanges", "comment"],
+    proposed,
+    askedAt: START_ASKED,
+  },
+];
+
+/** Board R.3's seven lane rows, oldest first. */
+const LANE_ROWS: DeskFacts[] = [
+  { repo: "acme/web-app", n: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]", age: 600, changes: bumpFacts("lock"), read: byRule },
+  { repo: "acme/engine-core", n: 233, title: "Bump serde from 1.0.215 to 1.0.217", author: "dependabot[bot]", age: 590, changes: bumpFacts("manifestAndLock"), read: byRule },
+  { repo: "acme/web-app", n: 502, title: "Bump eslint-plugin-react to 7.37.2", author: "dependabot[bot]", age: 580, changes: bumpFacts("lock"), read: byRule },
+  { repo: "acme/api", n: 490, title: "Bump junit from 5.11 to 5.12", author: "dependabot[bot]", age: 570, changes: bumpFacts("lock", { devDependencies: true }), read: byRule },
+  { repo: "acme/docs-site", n: 88, title: "Fix two broken links in the setup guide", author: "teammate-b", age: 560, changes: { head: REVIEW_HEAD, kind: "docs", additions: 2, deletions: 2, files: 1, filesComplete: true, botCommitsOnly: false }, read: readOf("Fixes two dead links.") },
+  { repo: "acme/docs-site", n: 90, title: "Add the 2.4 notes to the changelog", author: "teammate-c", age: 550, changes: { head: REVIEW_HEAD, kind: "docs", additions: 18, deletions: 0, files: 1, filesComplete: true, botCommitsOnly: false }, read: readOf("Release notes, no code.") },
+  { repo: "acme/engine-core", n: 318, title: "Rename a test helper", author: "teammate-a", age: 540, changes: { head: REVIEW_HEAD, kind: "tests", additions: 9, deletions: 9, files: 3, filesComplete: true, botCommitsOnly: false }, read: readOf("A rename.") },
+];
+
+/** Board R.3's first held rows, oldest first, with their holds and proposals; then 16 more of a teammate. */
+const HELD_ROWS: (DeskFacts & { hold?: LaneHold; proposed?: string; summary?: string })[] = [
+  { repo: "acme/web-app", n: 91, title: "Bump actions/checkout from 4 to 5", author: "dependabot[bot]", age: 500, changes: bumpFacts("manifest", { major: true }), hold: "majorBump", proposed: "approve", summary: "A major bump of the checkout action." },
+  { repo: "acme/api", n: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]", age: 490, changes: bumpFacts("manifestAndLock"), hold: "checksNotGreen", proposed: "takeOver", summary: "A minor bump. Two tests fail because 3.5 removes a deprecated mapper option. The fix is small, but the bot cannot make it." },
+  { repo: "acme/engine-core", n: 324, title: "Add a timeout to the example runner", author: "teammate-a", age: 480, hold: "notABumpOrDocsOrTests", proposed: "approve", summary: "Adds a timeout option." },
+  { repo: "acme/web-app", n: 507, title: "Bump react-router from 7 to 8", author: "dependabot[bot]", age: 470 },
+  ...Array.from({ length: 16 }, (_, k) => ({ repo: "acme/api", n: 700 + k, title: `Change ${700 + k}`, author: "teammate-a", age: 400 - k, hold: "notABumpOrDocsOrTests" as const, proposed: "approve", summary: "A small change." })),
+];
+
+/** Board R.3: 7 rows in the lane, 20 one at a time, #507 still read. */
+function deskBoardR3() {
+  const held = HELD_ROWS.filter((row) => row.hold !== undefined);
+  return {
+    patch: {
+      workspace: { batches: { b7: REVIEWS_BATCH } },
+      items: deskItems([...LANE_ROWS, ...HELD_ROWS.map((row) => (row.proposed ? { ...row, read: readOf(row.summary!, row.proposed === "takeOver" ? "approve" : row.proposed, "medium") } : row))]),
+      questions: Object.fromEntries(held.map((row) => deskCard(row, row.proposed!, row.summary!))),
+    },
+    views: <Record<string, Partial<ReviewItemView>>>{
+      ...Object.fromEntries(LANE_ROWS.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: true, approvesByItself: false, sending: false } }])),
+      ...Object.fromEntries(held.map(({ repo, n, hold }) => [deskId(repo, n), { lane: { inLane: false, hold, approvesByItself: false, sending: false } }])),
+      [deskId("acme/web-app", 507)]: { reading: true, lane: { inLane: false, approvesByItself: false, sending: false } },
+    },
+  };
+}
+
+/** Board R.4: no lane row; a deep review and #507's card one at a time; ten rows after the answers. */
+function deskBoardR4() {
+  const verdict = (event: string) => ({ verdict: { event, commit: REVIEW_HEAD } });
+  const approved = { ...verdict("approve"), approvedHead: REVIEW_HEAD };
+  const answered: DeskFacts[] = [
+    { repo: "acme/api", n: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]", age: 490, extra: { worker: { state: "working", port: 3482, host: LOCAL_HOST.name }, pr: { number: 482, review: null, gates: ["ok", "red", "wait", "na"] }, requestedReview: { takenOver: { at: START_ASKED, head: REVIEW_HEAD } } } },
+    { repo: "acme/engine-core", n: 324, title: "Add a timeout to the example runner", author: "teammate-a", age: 480, extra: { requestedReview: verdict("requestChanges") } },
+    { repo: "acme/web-app", n: 91, title: "Bump actions/checkout from 4 to 5", author: "dependabot[bot]", age: 500, extra: { pr: { number: 91, review: "APPROVED", gates: ["ok", "run", "ok", "na"], wait: { owner: "ci", who: null, text: "Checks are running" } }, requestedReview: approved } },
+    { repo: "acme/docs-site", n: 88, title: "Fix two broken links in the setup guide", author: "teammate-b", age: 560, extra: { pr: { number: 88, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+    ...LANE_ROWS.filter(({ n }) => [415, 233, 502].includes(n)).map((row) => ({ ...row, extra: { class: "done", pr: { number: row.n, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } })),
+    { ...LANE_ROWS[3]!, extra: { pr: { number: 490, review: "APPROVED", gates: ["ok", "run", "ok", "na"], wait: { owner: "ci", who: null, text: "Checks are running" } }, requestedReview: approved } },
+    { ...LANE_ROWS[5]!, extra: { pr: { number: 90, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+    { ...LANE_ROWS[6]!, extra: { pr: { number: 318, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+  ];
+  const deep: DeskFacts = { repo: "acme/api", n: 497, title: "Validate the import header", author: "teammate-a", age: 700, read: readOf("Checks the header."), extra: { requestedReview: { deep: { head: REVIEW_HEAD, state: "running", worktree: "/home/dev/code/api/.claude/worktrees/gh-497-deep" } } } };
+  const router: DeskFacts = { repo: "acme/web-app", n: 507, title: "Bump react-router from 7 to 8", author: "dependabot[bot]", age: 470, changes: bumpFacts("manifestAndLock", { major: true }) };
+  const rest = Array.from({ length: 15 }, (_, k): DeskFacts => ({ repo: "acme/api", n: 700 + k, title: `Change ${700 + k}`, author: "teammate-a", age: 400 - k }));
+  const merges = [88, 90, 318].map((n) => {
+    const row = answered.find((each) => each.n === n)!;
+    return [`merge-${deskId(row.repo, n)}-${REVIEW_HEAD.slice(0, 12)}`, { ...state.questions["merge-acme-demo-206-a1b2c3d4e5f6"]!, item: deskId(row.repo, n), question: `Merge #${n}?` }];
+  });
+  return {
+    patch: {
+      workspace: { batches: { b7: REVIEWS_BATCH } },
+      items: deskItems([...answered, deep, router, ...rest]),
+      questions: Object.fromEntries([
+        deskCard(router, "requestChanges", "A major bump. Two routes are renamed in 8, and the PR does not change their callers."),
+        ...rest.map((row) => deskCard(row, "approve", "A small change.")),
+        ...merges,
+      ]),
+    },
+    views: <Record<string, Partial<ReviewItemView>>>{
+      ...Object.fromEntries([...answered, deep, router, ...rest].map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, approvesByItself: false, sending: false } }])),
+      [deskId("acme/web-app", 507)]: { lane: { inLane: false, hold: "majorBump", approvesByItself: false, sending: false } },
+      [deskId("acme/engine-core", 324)]: { waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } },
+      ...Object.fromEntries(rest.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, hold: "notABumpOrDocsOrTests", approvesByItself: false, sending: false } }])),
+    },
+  };
+}
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 14: boards R.3 and R.4.
+  test.describe(`the desk of boards R.3 and R.4 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the desk under the Reviews chip: the lane, one at a time, a row's card", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR3();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await expect(desk).toBeVisible();
+      await expect(page.getByTestId("hive")).toHaveCount(0);
+      await expect(page.getByText("Reading 26 of 27").filter({ visible: true })).toHaveCSS("color", CYAN);
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText("Fast lane · 7");
+      const approve = desk.getByRole("button", { name: "Approve 7" });
+      // Task 16 wires APPROVE n with its confirm card; until then it shows, locked.
+      await expect(approve).toBeDisabled();
+      const vite = desk.locator("[data-item=acme-web-app-415]");
+      if (narrow) {
+        await expect(vite.getByText("web-app #415 · dependabot · Bump, lock file only")).toBeVisible();
+        await expect(desk.getByRole("button", { name: "+ 4 more in the lane" })).toBeVisible();
+      } else {
+        await expect(vite.getByText("dependabot · Bump, lock file only · checks green · read by rule")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-api-490]").getByText("dependabot · Bump, dev dependencies, lock file only · checks green · read by rule")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-docs-site-88]").getByText("teammate-b · Docs only, +2 −2 · checks green · read: fixes two dead links")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-engine-core-318]").getByText("teammate-a · Tests only, 3 files, +9 −9 · checks green · read: a rename")).toBeVisible();
+        await expect(desk.getByRole("button", { name: "+ 16 more, oldest first" })).toBeVisible();
+      }
+      await expect(vite.getByRole("button", { name: "Not in the lane" })).toBeVisible();
+      await expect(desk.locator("[data-item=acme-web-app-91]").getByText("Major-version bump", { exact: false }).filter({ visible: true })).toHaveCSS("color", GOLD);
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveText("REVIEW?");
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveCSS("border-top-color", GOLD);
+      if (!narrow) {
+        await expect(desk.locator("[data-item=acme-web-app-507] [data-part=desk-word]")).toHaveText("TODO · READING");
+        await expect(page.getByRole("button", { name: /^Open cards on:/ }).first()).toBeVisible();
+      }
+      // A row's press brings its card up in Needs you, and marks the row.
+      await desk.getByRole("button", { name: "Show the card of api #482" }).click();
+      const card = page.getByTestId(`question-${reviewCardId("acme/api", 482)}`);
+      await expect(card).toBeVisible();
+      await expect(desk.locator("[data-item=acme-api-482]")).toHaveCSS("background-color", GOLD_TINT);
+      if (!narrow) {
+        await expect(page.getByText(/^Needs you \(\d+\)$/).filter({ visible: true })).toHaveCSS("color", GOLD);
+      }
+      await calm(page);
+      await checkAndSave(page, "the desk", `${shots}desk.png`, { part: desk });
+      await checkAndSave(page, "the desk over the HUD", `${shots}desk-screen.png`);
+    });
+
+    test("the desk after answers: after your answer, folded and open", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR4();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await expect(desk.locator("[data-item=acme-api-497] [data-part=desk-word]")).toHaveText("WORKING · DEEP REVIEW");
+      await expect(desk.locator("[data-item=acme-web-app-507] [data-part=desk-word]")).toHaveText("REVIEW?");
+      const fold = desk.getByRole("button", { name: /After your answer · 10/ });
+      await expect(fold).toHaveAttribute("aria-expanded", "false");
+      await calm(page);
+      await checkAndSave(page, "the desk after answers, folded", `${shots}desk-after-folded.png`, { part: desk });
+      await fold.click();
+      await expect(desk.locator("[data-item=acme-api-482] [data-part=desk-word]")).toHaveText("WORKING · FIXING");
+      await expect(desk.locator("[data-item=acme-api-482]").getByRole("button", { name: "Skip" })).toHaveCount(0);
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveText("WAITING FOR · CI");
+      if (!narrow) {
+        await expect(desk.locator("[data-item=acme-engine-core-324] [data-part=desk-word]")).toHaveText("WAITING FOR · @teammate-a");
+        await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveText("MERGE?");
+        await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveCSS("color", GREEN);
+        await expect(desk.getByRole("button", { name: "+ 3 more: web-app #415 Merged, engine-core #233 Merged, web-app #502 Merged" })).toBeVisible();
+      }
+      await calm(page);
+      await checkAndSave(page, "the desk after answers, open", `${shots}desk-after-open.png`, { part: desk });
+      await checkAndSave(page, "the desk after answers over the HUD", `${shots}desk-after-screen.png`);
     });
   });
 }

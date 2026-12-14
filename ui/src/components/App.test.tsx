@@ -237,3 +237,44 @@ test("no_start_view_exists", async () => {
   }
   expect(FIXTURE_NAMES).not.toContain("start");
 });
+
+// The Review desk (boards R.3, R.4): the Reviews chip draws the desk in the hive's and the reactor's columns.
+describe("the desk", () => {
+  async function onDesk() {
+    const app = mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^Reviews/ }));
+    return { app, desk: await screen.findByRole("region", { name: "Review desk" }) };
+  }
+
+  test("the Reviews chip draws the desk, not the hive and the reactor", async () => {
+    const { desk } = await onDesk();
+    expect(screen.queryByTestId("hive")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Reactor" })).toBeNull();
+    expect(within(desk).getByText("One at a time · 3")).toBeTruthy();
+    expect(desk.querySelectorAll("[data-part=desk-row]").length).toBeGreaterThan(0);
+  });
+
+  test("a row press brings its card up in Needs you", async () => {
+    const { desk } = await onDesk();
+    fireEvent.click(within(desk).getByRole("button", { name: "Show the card of api #497" }));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-review-acme-api-497-4f1c2a9b7e3d")).toBeTruthy());
+    expect(desk.querySelector("[data-item=acme-api-497]")!.hasAttribute("data-focused")).toBe(true);
+  });
+
+  test("skip on a row writes the skip command", async () => {
+    const { app, desk } = await onDesk();
+    fireEvent.click(within(desk.querySelector<HTMLElement>("[data-item=acme-api-497]")!).getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "command" && entry.type === "skip" && entry.item === "acme-api-497")).toBe(true));
+  });
+
+  test("under another chip, Open cards on names the Review cards it holds back", async () => {
+    mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^All/ }));
+    const link = await screen.findByRole("button", { name: "Open cards on: Reviews · 3" });
+    fireEvent.click(link);
+    expect(await screen.findByRole("region", { name: "Review desk" })).toBeTruthy();
+  });
+});

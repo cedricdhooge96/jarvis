@@ -140,3 +140,24 @@ test("MonoChip.State in green says a state that holds by itself: Tailscale found
   const chip = screen.getByText("paired by itself");
   expect([getComputedStyle(chip).color, getComputedStyle(chip).borderTopColor, getComputedStyle(chip).textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
 });
+
+test("MonoChip.Word draws a desk row's words in the colour of who acts (board R.0)", () => {
+  render(
+    <>
+      <MonoChip.Word look="review" word="REVIEW?" />
+      <MonoChip.Word look="others" word="WAITING FOR" sub="CI" />
+      <MonoChip.Word look="idle" word="TODO" sub="READING" />
+      <MonoChip.Word look="merge" word="MERGE?" />
+      <MonoChip.Word look="merged" word="MERGED" />
+    </>,
+  );
+  const review = screen.getByText("REVIEW?");
+  expect([getComputedStyle(review).borderColor, getComputedStyle(review).color, getComputedStyle(review).backgroundColor]).toEqual(["rgb(242, 184, 75)", "rgb(242, 184, 75)", "rgb(23, 19, 10)"]);
+  const others = screen.getByText(/WAITING FOR/);
+  expect(others.textContent).toBe("WAITING FOR · CI");
+  expect([getComputedStyle(others).borderColor, getComputedStyle(others).color]).toEqual(["rgb(42, 143, 176)", "rgb(79, 216, 255)"]);
+  expect(getComputedStyle(screen.getByText("READING")).color).toBe("rgb(79, 216, 255)");
+  expect(getComputedStyle(screen.getByText(/^TODO/)).color).toBe("rgb(143, 166, 186)");
+  expect(getComputedStyle(screen.getByText("MERGE?")).backgroundColor).toBe("rgb(12, 31, 22)");
+  expect(getComputedStyle(screen.getByText("MERGED")).color).toBe("rgb(127, 211, 165)");
+});

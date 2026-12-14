@@ -2,7 +2,9 @@ import type { ComponentProps } from "react";
 import { outcomeWord } from "../../model/batchReport";
 import type { SetupChip } from "../../model/setupCard";
 import type { ReportOutcome } from "../../protocol/generated/ReportOutcome";
+import type { DeskLook } from "../../model/desk";
 import { chipBox } from "./chipBox";
+import { recipe } from "./recipe";
 
 type SpanProps = Omit<ComponentProps<"span">, "className" | "style">;
 
@@ -161,4 +163,50 @@ function MonoChipOwn(span: SpanProps) {
   return <span data-part="yours" {...span} className={chipBox({ look: "own", size: "inline" })} />;
 }
 
-export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome });
+/**
+ * Board R.0's desk row words (the Review desk, Task 14): the colour says who acts, as on a cell; a row's word does not
+ * move. Its own recipe: the chip box's field ground would cover the tints of REVIEW? and MERGE?.
+ */
+const wordBox = recipe({
+  base: "inline-block max-w-full border px-1.5 py-0.5 font-mono text-xs tracking-wider whitespace-nowrap uppercase",
+  variants: {
+    look: {
+      review: "border-state-review bg-state-review-tint text-state-review",
+      merge: "border-state-merge bg-state-merge-tint text-state-merge",
+      working: "border-state-working bg-transparent text-state-working",
+      others: "border-state-others-ring bg-transparent text-state-working",
+      merged: "border-state-merge-edge bg-transparent text-state-merged",
+      idle: "border-edge bg-transparent text-fg-muted",
+      blocked: "border-state-blocked bg-transparent text-state-blocked",
+    } satisfies Record<DeskLook, string>,
+  },
+  defaults: { look: "idle" },
+});
+
+export type MonoChipWordProps = Omit<SpanProps, "children"> & {
+  /** Who acts (board R.0): its edge and words. */
+  look: DeskLook;
+  word: string;
+  /** The second word after " · "; on a word nobody acts on yet, in the accent (board R.0's TODO · READING: Jarvis reads). */
+  sub?: string | null;
+};
+
+/**
+ * A desk row's state words (board R.0's `.wd`): the cell's word and second word in a square box at its line's height,
+ * edge and words in the colour of who acts. It is no touch target and does not move: the row's card breathes, not it.
+ */
+function MonoChipWord({ look, word, sub = null, ...span }: MonoChipWordProps) {
+  return (
+    <span data-part="desk-word" data-look={look} {...span} className={wordBox({ look })}>
+      {word}
+      {sub === null ? null : (
+        <>
+          {" · "}
+          <span className={look === "idle" ? "text-accent" : undefined}>{sub}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome, Word: MonoChipWord });

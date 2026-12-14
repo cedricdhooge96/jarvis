@@ -142,6 +142,17 @@ describe("the Review cards (the Review desk)", () => {
     expect(questionsUnderChip(questions, { shown: "b2", cells: board, board, reviews }).map((question) => question.id)).toEqual(["acme-demo-2-1"]);
   });
 
+  // The desk takes a review item's other cards (a MERGE?, a setup card) over under the Reviews chip (Task 14).
+  test("a review item's other card passes the Reviews chip and All, never another chip", () => {
+    const merge = ask("acme-api-482-merge-1", "acme-api-482", { kind: "choice" });
+    const withMerge = [...questions, merge];
+    const reviewIds = new Set(["acme-api-482"] as ItemId[]);
+    const under = (shown: string) => questionsUnderChip(withMerge, { shown, cells: shown === reviews ? new Set() : board, board, reviews, reviewItems: reviewIds }).map((question) => question.id);
+    expect(under(reviews)).toEqual(["review-acme-api-482-4f1c2a9b7e3d", "acme-api-482-merge-1"]);
+    expect(under(ALL)).toEqual(["acme-demo-2-1", "acme-api-482-merge-1"]);
+    expect(under("b2")).toEqual(["acme-demo-2-1"]);
+  });
+
   test("a review card does not pass the All chip", () => {
     expect(questionsUnderChip(questions, { shown: ALL, cells: board, board, reviews }).map((question) => question.id)).toEqual(["acme-demo-2-1"]);
   });
