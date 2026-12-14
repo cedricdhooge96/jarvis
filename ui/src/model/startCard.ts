@@ -36,6 +36,7 @@ import { flowPlanOf, planFirstOf, type Flows } from "./planFirst";
 import { repoSettingsOf } from "./repoSettings";
 import { sourceAssignees } from "./sources";
 import { failedClonesOf } from "./ties";
+import { clockTime } from "./time";
 import { startTierWords, STEPS, tierWords } from "./tiers";
 import type { StoredCommand, StoredItem, StoredQuestion } from "./types";
 
@@ -173,6 +174,8 @@ export type StartRowView = {
   read: StartRead | null;
   /** Board R.2's Read column: "new read", "by rule", "kept"; null on any other row. */
   readWords: string | null;
+  /** A review row no answered card listed in its request round (the engine's `StartRow.newRow`): the head counts it. */
+  newRow: boolean;
 };
 
 /** A start card, as the user reads it. */
@@ -273,6 +276,7 @@ function rowView(row: StartRow, facts: StartFacts): StartRowView {
     author: review ? (item?.requestedReview?.author.replace(/\[bot\]$/, "") ?? null) : null,
     read: row.read ?? null,
     readWords: row.read === undefined ? null : READ_WORDS[row.read],
+    newRow: row.newRow === true,
   };
 }
 
@@ -310,6 +314,7 @@ function legacyRowView(id: ItemId, item: StartItem, facts: StartFacts): StartRow
     author: null,
     read: null,
     readWords: null,
+    newRow: false,
   };
 }
 
@@ -323,14 +328,20 @@ function listed(words: readonly string[]): string {
   return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
 }
 
-/** Board R.2's banner for `automatic` over `reads` rows; null with none. */
+/** "web-app": board R.2's banner names a merge's repository by its short name. */
+const shortName = (repo: string) => repo.split("/").at(-1) ?? repo;
+
+/** Board R.2's banner for `automatic` over `reads` rows, in its words; null with none. */
 function automaticLine(automatic: StartAutomatic | undefined, reads: number): string | null {
-  if (automatic === undefined || automatic.approvesIn.length === 0) {
+  if (automatic === undefined || (automatic.approvesIn.length === 0 && automatic.mergesIn.length === 0)) {
     return null;
   }
+  const merges = automatic.mergesIn.length === 0 ? null : `bot PRs you approve in ${listed(automatic.mergesIn.map(shortName))} merge by their Merge step.`;
+  if (automatic.approvesIn.length === 0) {
+    return `The ${merges ?? ""}`;
+  }
   const approves = listed(automatic.approvesIn);
-  const merges = automatic.mergesIn.length === 0 ? "" : ` Then the bot PRs you approve in ${listed(automatic.mergesIn)} merge by their Merge step.`;
-  return `Send review is Automatic in ${approves}. Start reads ${reads} and approves the lane in ${approves}.${merges}`;
+  return `Send review is Automatic in ${approves}. Start reads ${reads} and approves the lane in ${approves}.${merges === null ? "" : ` Then the ${merges}`}`;
 }
 
 /** "Filter: all assignees": whose issues a batch's board source takes (issue #12); null for another source or no batch. */
@@ -353,7 +364,7 @@ function batchCard(
   rows: StartRowView[],
   batchId: BatchId | null,
   legacy: boolean,
-  { note, plan, automatic }: { note: string | null; plan: string | null; automatic?: StartAutomatic },
+  { note, plan, automatic, since }: { note: string | null; plan: string | null; automatic?: StartAutomatic; since?: string },
   facts: StartFacts,
 ): StartCardView {
   const batch = batchId === null ? null : (facts.batches[batchId] ?? null);
@@ -361,11 +372,15 @@ function batchCard(
   const repos = batch?.repos ?? [...new Set(rows.flatMap((row) => facts.items.get(row.item)?.repo ?? []))];
   const reads = rows.length > 0 && rows.every((row) => row.review);
   const name = batch?.name ?? batchId ?? "";
-  const fresh = rows.filter((row) => row.read === "new").length;
-  // Board R.2: the head counts the new reads, and the time it was asked stands in the place: a Reviews batch's
+  const fresh = rows.filter((row) => row.newRow).length;
+  // Board R.2: the head counts the new rows, and the time of the last Start stands in the place: a Reviews batch's
   // repositories grow with every PR, and the header's run line names them already.
   const what = reads
-    ? { head: `START? · ${name}${fresh > 0 ? ` · ${fresh} NEW` : ""}`, place: null, title: counted === 1 ? "Read this PR?" : `Read these ${counted} PRs?` }
+    ? {
+        head: `START? · ${name}${fresh > 0 ? ` · ${fresh} NEW` : ""}`,
+        place: since === undefined ? null : `since ${clockTime(since)}`,
+        title: counted === 1 ? "Read this PR?" : `Read these ${counted} PRs?`,
+      }
     : { head: `START? · BATCH ${name} · ${itemCount(counted)}`, place: repos.join(" · "), title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?` };
   return {
     shape: "batch",
@@ -392,7 +407,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
   if (question.kind === "start") {
     const rows = question.rows.map((row) => rowView(row, facts));
     if (question.batch !== null || question.item === null) {
-      return batchCard(rows, question.batch, false, { note: question.note, plan: null, ...(question.automatic ? { automatic: question.automatic } : {}) }, facts);
+      return batchCard(rows, question.batch, false, { note: question.note, plan: null, ...(question.automatic ? { automatic: question.automatic } : {}), ...(question.since ? { since: question.since } : {}) }, facts);
     }
     const item = facts.items.get(question.item);
     const [first] = question.rows;

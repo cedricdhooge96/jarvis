@@ -2986,10 +2986,12 @@ const reviewsPatch = (extra: Record<string, unknown> = {}) => ({
       batch: "b7",
       item: null,
       rows: REVIEW_ROWS.map(([repo, n, title, , read]) => ({
-        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true, read }),
+        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true, read, newRow: true }),
         item: `${repo.replace("/", "-")}-${n}`,
       })),
       note: "27 new: 6 reads kept, 4 by rule, 17 quick reads",
+      // The batch's last Start, the morning before (board R.2's "since 08:12").
+      since: "2026-10-30T08:12:00.000Z",
       askedAt: START_ASKED,
       ...extra,
     },
@@ -3008,17 +3010,33 @@ for (const viewport of PARITY_VIEWPORTS) {
       mkdirSync(shots, { recursive: true });
     });
 
+    /** The card that holds the rows: the column's on a phone, board R.2's wide card on a desktop (as board 4.4's). */
+    async function rowsCard(page: Page): Promise<Locator> {
+      const column = page.getByTestId("question-b7-1");
+      if (narrow) {
+        return column;
+      }
+      await column.getByRole("button", { name: "Open" }).click();
+      const wide = page.locator("[data-part=start-card-wide]");
+      await expect(wide).toBeVisible();
+      return wide.locator("article");
+    }
+
     test("Read these 27 PRs?: the note above the rows, a row per PR with its read and no tier or machine, the reads counted", async ({ page, hud }) => {
       await openParity(page, hud, narrow);
       await devHook(page, "apply", reviewsPatch());
-      const card = page.getByTestId("question-b7-1");
+      const column = page.getByTestId("question-b7-1");
       const grew = await showCard(page, "b7-1");
-      // Board R.2's head: the new reads, and the time it was asked where a batch's repositories would stand.
-      await expect(card.locator("> div").first()).toHaveText("START? · Reviews · 17 NEWasked 09:59");
-      await expect(card).toHaveCSS("border-top-color", GOLD);
-      await expect(card.getByRole("heading")).toHaveText("Read these 27 PRs?");
-      // The rows stay in the column on a desktop too: five columns fit it.
-      await expect(card.getByRole("button", { name: "Open" })).toHaveCount(0);
+      // Board R.2's head: the new rows, and the time of the batch's last Start.
+      await expect(column.locator("> div").first()).toHaveText("START? · Reviews · 27 NEWsince 08:12");
+      await expect(column).toHaveCSS("border-top-color", GOLD);
+      if (!narrow) {
+        await expect(column.getByRole("button")).toHaveText(["Open", "Not now"]);
+        await calm(page);
+        await checkAndSave(page, "the Reviews start card in the column", `${shots}start-card-reviews-column.png`, { part: column });
+      }
+      const card = await rowsCard(page);
+      await expect(card.getByRole("heading", { name: "Read these 27 PRs?" })).toBeVisible();
       const rows = card.locator("li[data-item]");
       const shown = narrow ? 4 : 6;
       await expect(rows).toHaveCount(shown);
@@ -3028,6 +3046,11 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(rows.nth(1).locator("[data-part=read]")).toHaveCSS("color", MUTED);
       if (!narrow) {
         await expect(rows.locator("[data-part=author]")).toHaveText(["dependabot", "dependabot", "dependabot", "teammate-b", "teammate-a", "teammate-a"]);
+        // Board R.2 holds each title on one line.
+        for (const row of await rows.all()) {
+          const [title, number] = await Promise.all([row.locator("[data-part=title]").boundingBox(), row.locator("[data-part=number]").boundingBox()]);
+          expect(title!.height, "one line per title").toBeLessThan(number!.height * 1.8);
+        }
       }
       await expect(card.locator("[data-part=flow], [data-part=model], [data-part=machine], [data-part=size]")).toHaveCount(0);
       await expect(card.getByRole("combobox")).toHaveCount(0);
@@ -3052,12 +3075,13 @@ for (const viewport of PARITY_VIEWPORTS) {
 
     test("Send review on Automatic: the banner names the lane it approves and the bot PRs that then merge", async ({ page, hud }) => {
       await openParity(page, hud, narrow);
-      await devHook(page, "apply", reviewsPatch({ automatic: { approvesIn: ["acme/api"], mergesIn: ["acme/api"] } }));
-      const card = page.getByTestId("question-b7-1");
+      // Board R.2's variant: Send review Automatic in acme/api; the Merge step Automatic in web-app and engine-core.
+      await devHook(page, "apply", reviewsPatch({ automatic: { approvesIn: ["acme/api"], mergesIn: ["acme/web-app", "acme/engine-core"] } }));
       const grew = await showCard(page, "b7-1");
+      const card = await rowsCard(page);
       const banner = card.locator("[data-part=automatic]");
       await expect(banner).toHaveText(
-        "Send review is Automatic in acme/api. Start reads 27 and approves the lane in acme/api. Then the bot PRs you approve in acme/api merge by their Merge step.",
+        "Send review is Automatic in acme/api. Start reads 27 and approves the lane in acme/api. Then the bot PRs you approve in web-app and engine-core merge by their Merge step.",
       );
       expect((await banner.boundingBox())!.y).toBeLessThan((await card.locator("li[data-item]").first().boundingBox())!.y);
       await calm(page);

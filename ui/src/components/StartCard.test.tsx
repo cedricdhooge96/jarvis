@@ -412,6 +412,7 @@ const reviewRow = (n: number, title: string, read: StartRow["read"] = "new"): St
   flow: "review-request",
   review: true,
   read,
+  newRow: true,
 });
 
 /** Board R.2's card: two PRs that request the user's review, and the engine's note of their reads. */
@@ -460,13 +461,21 @@ describe("the Reviews start card (board R.2)", () => {
     expect(within(card).queryByRole("combobox")).toBeNull();
   });
 
-  test("on a desktop the rows stay in the column, each with its author", async () => {
+  test("on a desktop the card opens board R.2's wide card, a row per PR on one line with its author", async () => {
     await resizeWindow(DESKTOP_WINDOW);
     try {
-      const { card } = await mountReviews();
-      // Four columns fit the column: no Open, no wide card.
-      expect(within(card).queryByRole("button", { name: "Open" })).toBeNull();
-      expect(rowsOf(card).map((each) => each.querySelector("[data-part=author]")?.textContent)).toEqual(["dependabot", "teammate-a"]);
+      const { app, card } = await mountReviews();
+      // In the column: the head, the title, the footer, Open and Not now, as board 4.4's start cards.
+      expect(within(card).queryByRole("list", { name: "Start rows" })).toBeNull();
+      expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Not now"]);
+      await userEvent.click(within(card).getByRole("button", { name: "Open" }));
+      const wide = screen.getByRole("dialog", { name: "Read these 2 PRs?" });
+      const rows = within(within(wide).getByRole("list", { name: "Start rows" })).getAllByRole("listitem").filter((each) => each.dataset["item"] !== undefined);
+      expect(rows.map((each) => each.querySelector("[data-part=author]")?.textContent)).toEqual(["dependabot", "teammate-a"]);
+      const title = rows[0]!.querySelector("[data-part=title]")!.getBoundingClientRect();
+      expect(title.height).toBeLessThan(30);
+      await act(async () => fireEvent.click(within(wide).getByRole("button", { name: "Start 2" })));
+      expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-1", answer: "Start" });
     } finally {
       await resizeWindow(PHONE_WINDOW);
     }
@@ -476,7 +485,8 @@ describe("the Reviews start card (board R.2)", () => {
     const { card } = await mountReviews();
 
     expect(rowsOf(card).map((each) => each.querySelector("[data-part=read]")?.textContent)).toEqual(["by rule", "new read"]);
-    expect(card.textContent).toMatch(/^START\? · My iteration · 1 NEWasked /);
+    // No Start before this card: the head names no time.
+    expect(card.textContent).toMatch(/^START\? · My iteration · 2 NEWRead these/);
   });
 
   test("Send review on Automatic is the card's banner, above the rows", async () => {

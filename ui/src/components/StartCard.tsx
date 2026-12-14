@@ -340,11 +340,11 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
   // as it honours the switches (with none left out it is the plain Yes), Not now its No.
   const actionOf = (action: string, option: number) =>
     card.legacy ? { "data-action": "answer", "data-option": String(option), "data-question": question.id } : { "data-action": action, "data-question": question.id };
-  // The Reviews start card's four columns fit the column (board R.2): only board 4.4's seven are held wide.
-  const holdsWide = isWide && isBatch && !card.legacy && !card.reads;
+  const holdsWide = isWide && isBatch && !card.legacy;
   const head = (
     <>
-      <Card.Head label={card.head} time={card.place || `asked ${clockTime(question.askedAt)}`} />
+      {/* Board R.2 names the time of the last Start, or none before the first: never the time it was asked. */}
+      <Card.Head label={card.head} time={card.reads ? (card.place ?? "") : card.place || `asked ${clockTime(question.askedAt)}`} />
       <Card.Title>{card.title}</Card.Title>
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
     </>
@@ -444,7 +444,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
     return (
       <Card kind="start" entering={isEntering} waits={isOpen} data-testid={`question-${question.id}`}>
         {head}
-        {body(card.reads ? (isWide ? "reads" : "reads-stacked") : "stacked")}
+        {body(card.reads ? "reads-stacked" : "stacked")}
       </Card>
     );
   }
@@ -472,7 +472,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
         {isHeldWide ? (
           <Card kind="start" entering={false} waits={isOpen} titleId={wideTitleId}>
             {head}
-            {body("table")}
+            {body(card.reads ? "reads" : "table")}
           </Card>
         ) : null}
       </Dialog>
