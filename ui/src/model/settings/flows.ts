@@ -61,6 +61,7 @@ import {
   NEEDS,
   newestFlowsDoc,
   ownAllowed,
+  resolveFlow,
   reviewWrite,
   scrubPrompts,
   takesIfFails,
@@ -723,13 +724,14 @@ export function flowDescriptorOf(key: SettingKey): Descriptor | null {
     return null;
   }
   const { scope, flow, step, field } = named;
-  const words = STEP_WORDS[step];
+  // With no view only a built-in flow's kind is known; the Review request flow is built in alone (no user copy).
+  const name = stepName(resolveFlow(flow, [])?.kind ?? "code", step);
   const where = flow === SHARED ? "every flow" : flow;
   return {
     section: sectionOf(scope),
     crumb: crumbOf(scope, where),
-    label: `Step ${words.number} ${words.name}: ${FIELD_LABELS[field]}`,
-    keywords: ["flow", "step", words.name, field],
+    label: `Step ${STEP_WORDS[step].number} ${name}: ${FIELD_LABELS[field]}`,
+    keywords: ["flow", "step", name, field],
     fallback: null,
     show: (value) => (value === null ? "back one layer" : String(value)),
   };
@@ -1476,11 +1478,11 @@ export function flowLayerRefusals(view: SettingsView, scope: FlowScope, staged: 
       }
       if (!on(key)) {
         for (const why of neededBy(flow, key, on)) {
-          reasons.push(`${flow.name}: ${why}: switch ${STEP_WORDS[key].name} on, or the step that needs it off`);
+          reasons.push(`${flow.name}: ${why}: switch ${stepName(flow.kind, key)} on, or the step that needs it off`);
         }
       }
       if (valueOf(key, "ifFails") === "skip" && !maySkip(flow, key, on)) {
-        reasons.push(`${flow.name}: ${STEP_WORDS[key].name} cannot be skipped when it fails: it is Required or an on step needs it`);
+        reasons.push(`${flow.name}: ${stepName(flow.kind, key)} cannot be skipped when it fails: it is Required or an on step needs it`);
       }
     }
   }

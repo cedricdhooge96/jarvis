@@ -8,6 +8,7 @@ import {
   changedHere,
   flowKey,
   flowKeyOf,
+  flowDescriptorOf,
   flowLayerRefusals,
   flowRefusal,
   flowSettingsOf,
@@ -115,6 +116,19 @@ describe("the Review request flow (board R.9)", () => {
     const settings = flowSettingsOf(viewWith(), REPO);
     expect(settings.find((setting) => setting.key === `flow:${REPO}:review-request:publish:decides`)?.label).toBe("Review request step 11 Publish: Who decides");
     expect(neededBy(flow, "publish", () => true)).toEqual(["Follow CI needs Publish", "Merge needs Publish"]);
+  });
+
+  test("a key's words and the Apply reasons name this flow's steps by board R.9's names too", () => {
+    expect(flowDescriptorOf(flowKey(REPO, "review-request", "publish", "decides"))?.label).toBe("Step 11 Publish: Who decides");
+    expect(flowDescriptorOf(flowKey(REPO, "feature", "publish", "decides"))?.label).toBe("Step 11 Open the PR: Who decides");
+    const view = viewWith();
+    const off = [{ kind: "step" as const, flow: "review-request", step: "publish" as const, field: "on" as const, value: "false" }];
+    expect(flowLayerRefusals(view, REPO, off, repoLayerWith(view, REPO, off))).toEqual([
+      "Review request: Follow CI needs Publish: switch Publish on, or the step that needs it off",
+      "Review request: Merge needs Publish: switch Publish on, or the step that needs it off",
+    ]);
+    const skip = [{ kind: "step" as const, flow: "review-request", step: "publish" as const, field: "ifFails" as const, value: stagedSetup("skip") }];
+    expect(flowLayerRefusals(view, REPO, skip, repoLayerWith(view, REPO, skip))).toEqual(["Review request: Publish cannot be skipped when it fails: it is Required or an on step needs it"]);
   });
 
   test("each step's Run when in board R.9's short words", () => {
