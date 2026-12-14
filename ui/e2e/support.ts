@@ -3,7 +3,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import type { DevHook } from "../src/dev";
 import type { Fixture } from "../src/protocol/generated/Fixture";
 
-export const FIXTURES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity"] as const;
+export const FIXTURES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity", "reviews"] as const;
 
 export type FixtureName = (typeof FIXTURES)[number];
 

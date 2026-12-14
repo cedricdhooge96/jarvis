@@ -806,11 +806,21 @@ describe("cellState: a review item", () => {
 
   test("after an approval it reads the followed PR's words (WAITING FOR · CI, MERGE?, MERGED)", () => {
     const approved = { ...review, requestedReview: { ...requested, approvedHead: HEAD }, pr: pr(["ok", "run", "ok", "na"], "ci") };
-    expect(cellState({ ...approved, pr: pr(["ok", "ok", "ok", "na"], "ci") }, facts({ review: view() }))).toEqual(state("WAITING FOR", "CI"));
+    // The checks run: CI's own wait, whoever the engine names.
+    expect(cellState({ ...approved, pr: pr(["ok", "run", "ok", "na"]) }, facts({ review: view() }))).toEqual(state("WAITING FOR", "CI"));
     // Jarvis runs nothing on a review item's CI: its checks that run are CI's wait too, never PR · CI.
     expect(cellState(approved, facts({ review: view() }))).toEqual(state("WAITING FOR", "CI"));
     expect(cellState(approved, facts({ asks: ["merge"], review: view() }))).toEqual(state("MERGE?"));
     expect(cellState({ ...approved, class: "done" }, facts({ review: view() }))).toEqual(state("MERGED"));
+  });
+
+  test("after an approval, red checks are the author's move, not CI's wait", () => {
+    const red = { ...review, requestedReview: { ...requested, approvedHead: HEAD }, pr: pr(["ok", "red", "ok", "na"], "you") };
+    expect(cellState(red, facts({ review: view() }))).toEqual(state("WAITING FOR", "@teammate-a"));
+    const bot = { ...red, requestedReview: { ...red.requestedReview, author: "dependabot[bot]" } };
+    expect(cellState(bot, facts({ review: view() }))).toEqual(state("WAITING FOR", "@dependabot"));
+    // The user's own move with the checks passed keeps the followed PR's word, never CI's wait.
+    expect(cellState({ ...red, pr: pr(["ok", "ok", "ok", "na"], "you") }, facts({ review: view() })).sub).not.toBe("CI");
   });
 
   test("a review item that waits on no one reads TODO", () => {

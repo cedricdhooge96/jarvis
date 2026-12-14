@@ -28,7 +28,8 @@ const SKIP_WORDS = "Skip ends the item. It writes nothing to GitHub.";
  * field that starts from the read's draft (or the user's words of a send that was not sent), sent by its own button.
  * See the diff and Open the PR open GitHub; Deep review is drawn and waits for its own task (19b). Skip for now is the
  * focus queue's (it shows the next card and sends nothing); Skip ends the item with a `skip` command and writes nothing
- * to GitHub. On a phone the card shows the proposed answer and More answers, See the diff, Deep review and the skips.
+ * to GitHub. On a phone the card shows what board R.5's phone card shows: no files count, the proposed answer and More
+ * answers, See the diff, Deep review and the skips, no skip line.
  * Closed, it says the answer taken.
  */
 export function ReviewCard(props: ReviewCardProps) {
@@ -39,7 +40,7 @@ export function ReviewCard(props: ReviewCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
   const isOpen = awaitsAnswer(question);
   const isLocked = isSending || !writable;
-  const card = reviewCard(question, { repo: item?.repo ?? question.repo, n: item?.n ?? 0, title: item?.title ?? question.repo }, { position, total });
+  const card = reviewCard(question, item, { position, total });
   const threadsOf = (answer: ReviewAnswer) => (question.unsent?.event === answer ? question.unsent.threads : []);
   const textOf = (answer: ReviewAnswer) => drafts.get(textKey(question, answer)) ?? reviewText(question, answer);
 
@@ -81,7 +82,8 @@ export function ReviewCard(props: ReviewCardProps) {
       <Card.Head label={card.head} time={card.repo} />
       <Card.Title>{card.title}</Card.Title>
       <Card.Size>
-        {card.facts.line} · {card.facts.checksFail ? <Ink tone="blocked">{card.facts.checks}</Ink> : card.facts.checks}
+        {wide ? `${card.facts.line} · ${card.facts.files} · ` : `${card.facts.line} · `}
+        {card.facts.checksFail ? <Ink tone="blocked">{card.facts.checks}</Ink> : card.facts.checks}
       </Card.Size>
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
       {card.failure !== null ? (
@@ -91,10 +93,9 @@ export function ReviewCard(props: ReviewCardProps) {
       ) : card.summary !== null ? (
         <Card.Draft>{card.summary}</Card.Draft>
       ) : null}
-      <Card.Size>
-        <Ink tone={card.failure === null ? "review" : "idle"} face="mono">
-          {card.risk} · {card.proposal}
-        </Ink>
+      <Card.Size look="spaced">
+        <Ink tone={card.failure === null ? "review" : "idle"}>{card.risk}</Ink>
+        <Ink tone={card.failure === null ? "review" : "idle"}>{card.proposal}</Ink>
       </Card.Size>
       {isOpen && editing !== null ? (
         <Card.AnswerForm
@@ -135,10 +136,12 @@ export function ReviewCard(props: ReviewCardProps) {
         </Card.Answers>
       ) : null}
       <Card.Links>
-        <TextLink look="label" href={card.diffUrl}>
-          See the diff
-        </TextLink>
-        {wide ? (
+        {card.diffUrl !== null ? (
+          <TextLink look="label" href={card.diffUrl}>
+            See the diff
+          </TextLink>
+        ) : null}
+        {wide && card.prUrl !== null ? (
           <TextLink look="label" href={card.prUrl}>
             Open the PR
           </TextLink>
@@ -165,7 +168,7 @@ export function ReviewCard(props: ReviewCardProps) {
               Skip
             </Button>
           </Card.Spread>
-          <Card.Evidence>{SKIP_WORDS}</Card.Evidence>
+          {wide ? <Card.Evidence align="end">{SKIP_WORDS}</Card.Evidence> : null}
         </>
       ) : question.answer ? (
         <Card.Note>{`You answered: ${question.answer}`}</Card.Note>

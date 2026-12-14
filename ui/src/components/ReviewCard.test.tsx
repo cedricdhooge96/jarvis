@@ -110,6 +110,9 @@ test("the phone shows more answers", async () => {
     const answers = () => within(card).queryAllByRole("button", { name: /^(Approve|Request changes|Comment)$/ }).map((button) => button.textContent);
     expect(answers()).toEqual(["Approve"]);
     expect(within(card).queryByRole("link", { name: "Open the PR" })).toBeNull();
+    // Board R.5's phone card: no files count and no skip line.
+    expect(within(card).getByText(/teammate-a · \+64 −8 ·/).textContent).not.toContain("files");
+    expect(within(card).queryByText("Skip ends the item. It writes nothing to GitHub.")).toBeNull();
     const more = within(card).getByRole("button", { name: "More answers" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
@@ -126,5 +129,25 @@ test("a closed card says the answer taken", async () => {
     expect(within(card).queryAllByRole("button", { name: /^(Approve|Request changes|Comment)$/ })).toEqual([]);
     expect(within(card).getByText("You answered: Request changes: Please add a test.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Add a timeout to the example runner" })).toBeTruthy();
+  });
+});
+
+test("the risk and the proposal are two words apart with no dot, and the skip line sits at the card's end", async () => {
+  await atWindow(DESKTOP_WINDOW, () => {
+    const { card } = renderQuestionCard(question(), ITEM, NOW);
+    const [risk, proposal] = [within(card).getByText("Risk low"), within(card).getByText("Proposed: approve")];
+    expect(risk.parentElement).toBe(proposal.parentElement);
+    expect(risk.parentElement?.textContent).toBe("Risk lowProposed: approve");
+    expect(proposal.getBoundingClientRect().left - risk.getBoundingClientRect().right).toBeGreaterThanOrEqual(8);
+    expect(getComputedStyle(within(card).getByText("Skip ends the item. It writes nothing to GitHub.")).textAlign).toBe("right");
+    expect(within(card).getByText(/teammate-a · \+64 −8 · 4 files ·/)).toBeTruthy();
+  });
+});
+
+test("a card whose Item has not come shows no number and no links", async () => {
+  await atWindow(DESKTOP_WINDOW, () => {
+    const { card } = renderQuestionCard(question(), undefined, NOW);
+    expect(card.textContent).not.toContain("#0");
+    expect(within(card).queryByRole("link")).toBeNull();
   });
 });

@@ -211,9 +211,12 @@ function CardDraftList({ lines }: { lines: readonly string[] }) {
   );
 }
 
+/** `.evidence`'s alignment: `start` (default), or `end` (board R.5's skip line, under the Skip at the row's end). */
+const evidence = recipe({ base: textLine({ tone: "muted" }), variants: { align: { start: "", end: "text-right" } }, defaults: { align: "start" } });
+
 /** `.evidence`: why Jarvis asks, in muted small text. */
-function CardEvidence({ children }: { children: ReactNode }) {
-  return <p className={textLine({ tone: "muted" })}>{children}</p>;
+function CardEvidence({ align = "start", children }: { align?: "start" | "end"; children: ReactNode }) {
+  return <p className={evidence({ align })}>{children}</p>;
 }
 
 /** `.perm-decision`: what the user decided on a closed permission prompt, in the permission card's mono. */
@@ -242,9 +245,14 @@ function CardReason({ children }: { children: ReactNode }) {
   );
 }
 
-/** The MERGE? card's size line (board 6.1): "5 files · +182 −12 · squash", muted mono. */
-function CardSize({ children }: { children: ReactNode }) {
-  return <p className="font-mono text-xs text-fg-muted">{children}</p>;
+/**
+ * The MERGE? card's size line (board 6.1): "5 files · +182 −12 · squash", muted mono. `spaced`: its parts apart with a
+ * gap and no separator (board R.5's "Risk medium   Proposed: take over").
+ */
+const size = recipe({ base: "font-mono text-xs text-fg-muted", variants: { look: { line: "", spaced: "flex flex-wrap gap-x-2.5" } }, defaults: { look: "line" } });
+
+function CardSize({ look = "line", children }: { look?: "line" | "spaced"; children: ReactNode }) {
+  return <p className={size({ look })}>{children}</p>;
 }
 
 /** A row of links under the card's facts (board 6.1's Open the PR and See the diff), wrapping on a narrow card. */

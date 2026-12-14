@@ -4,6 +4,7 @@ import agentNone from "../../../fixtures/agent-none.json";
 import agentReset from "../../../fixtures/agent-reset.json";
 import empty from "../../../fixtures/empty.json";
 import parity from "../../../fixtures/parity.json";
+import reviews from "../../../fixtures/reviews.json";
 import paused from "../../../fixtures/paused.json";
 import starting from "../../../fixtures/starting.json";
 import stopped from "../../../fixtures/stopped.json";
@@ -83,7 +84,7 @@ import { mergePatch } from "./merge";
 import type { Transport } from "./transport";
 import type { PairingPort, PairingView } from "./web";
 
-export const FIXTURE_NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity"] as const;
+export const FIXTURE_NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity", "reviews"] as const;
 
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -100,6 +101,7 @@ const FIXTURES = {
   "agent-reset": agentReset,
   starting,
   parity,
+  reviews,
 } as unknown as Record<FixtureName, Fixture>;
 
 /**
@@ -1535,6 +1537,9 @@ export class FixtureTransport implements Transport {
               ...(ratings.inFlight.has(id) ? { ratingInFlight: true } : {}),
               ...(wait === undefined ? {} : { waits: wait }),
               ...(item?.worker && this.#sessions[id] !== undefined ? { session: this.#sessions[id] } : {}),
+              // The Review desk: the fake engine runs no quick read and no Start, so a review item reads as one Start
+              // opened, its read done; a head whose fork state the fixture did not say runs no code, as the engine's.
+              ...(item?.requestedReview ? { review: { opened: true, reading: false, draftStale: false, headInFork: item.requestedReview.headInFork ?? true } } : {}),
             },
           ];
         }),

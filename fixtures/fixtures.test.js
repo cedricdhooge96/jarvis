@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { STATES } from "./build.mjs";
 
-const NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity"];
+const NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity", "reviews"];
 const NOW = "2026-10-30T10:00:00.000Z";
 const GATE_WORDS = ["ok", "conflict", "run", "red", "na", "wait", "stale", "changes", "differs"];
 
@@ -19,14 +19,14 @@ for (const name of NAMES) {
         // starts in flight (`startsInFlight`, Ruling R14), which the engine knows and the Items do not say; the parity state
         // also says which Workers' sessions run a turn (`sessions`, issue #102), the agents poll's live fact.
         // The parity state also carries what the sweep found on each machine (`resources`, board 3.13, bounded resources).
-        const keys = { parity: ["hud", "inbox", "now", "reports", "resources", "sessions", "startsInFlight", "strips"], starting: ["hud", "inbox", "now", "startsInFlight"] };
+        const keys = { parity: ["hud", "inbox", "now", "reports", "resources", "sessions", "startsInFlight", "strips"], reviews: ["hud", "inbox", "now", "reports", "resources", "sessions", "startsInFlight", "strips"], starting: ["hud", "inbox", "now", "startsInFlight"] };
         assert.deepEqual(Object.keys(state).sort(), keys[name] ?? ["hud", "inbox", "now"]);
         assert.equal(state.now, NOW);
     });
 }
 
 test("every state has passed the first launch (user-flow P5, D1): it opens on the HUD", () => {
-    for (const name of ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity"]) {
+    for (const name of ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity", "reviews"]) {
         assert.equal(typeof load(name).hud.workspace.setupPassed, "string", name);
     }
 });
@@ -283,4 +283,15 @@ test("the golden Quick task strip is board 5.8's", () => {
     assert.deepEqual(golden.marks.map(({ key }) => key), order);
     assert.deepEqual(golden.marks.filter(({ mark }) => mark === "skipped").map(({ number }) => number), ["1", "4", "4b", "5", "10", "14"]);
     assert.deepEqual(golden.marks.filter(({ mark }) => mark === "current").map(({ key }) => key), ["implement"]);
+});
+
+test("reviews: the Reviews batch with three open Review cards of board R.5, a review item each", () => {
+    const { hud } = load("reviews");
+    assert.equal(hud.workspace.batches.b7.source.type, "reviews");
+    const cards = Object.entries(hud.questions).filter(([, question]) => question.kind === "review");
+    assert.equal(cards.length, 3);
+    for (const [id, question] of cards) {
+        assert.equal(hud.items[question.item].batch, "b7", id);
+        assert.ok(id.startsWith(`review-${question.item}-`), id);
+    }
 });

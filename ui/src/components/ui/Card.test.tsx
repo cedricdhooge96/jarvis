@@ -435,3 +435,23 @@ test("Card.Answers puts its answers two abreast, or one under the other; Card.Sp
   expect(card.right - box("Skip").right).toBeLessThan(card.right - box("Skip for now").right);
   expect(box("Skip").right).toBeGreaterThan(card.right - 30);
 });
+
+// The Review desk Task 12 fix round 1 (board R.5): the skip line at the card's end, and risk and proposal apart.
+test("Card.Evidence aligns to the end, and Card.Size spaced puts its parts apart with no separator", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout</Card.Title>
+      <Card.Size look="spaced">
+        <span>Risk low</span>
+        <span>Proposed: approve</span>
+      </Card.Size>
+      <Card.Evidence align="end">Skip ends the item.</Card.Evidence>
+      <Card.Evidence>Why Jarvis asks.</Card.Evidence>
+    </Card>,
+  );
+  expect(getComputedStyle(screen.getByText("Skip ends the item.")).textAlign).toBe("right");
+  expect(getComputedStyle(screen.getByText("Why Jarvis asks.")).textAlign).not.toBe("right");
+  const [risk, proposal] = [screen.getByText("Risk low").getBoundingClientRect(), screen.getByText("Proposed: approve").getBoundingClientRect()];
+  expect(proposal.top).toBe(risk.top);
+  expect(proposal.left - risk.right).toBe(10);
+});

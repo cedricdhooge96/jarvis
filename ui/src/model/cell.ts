@@ -175,9 +175,9 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
 
 /**
  * A review item's state (board R.0), for one that is not taken over: a taken-over one runs a Worker on the bot's branch
- * and reads as any Item (WORKING · FIXING). Jarvis runs only the quick read and a deep review on it, never a fix, so its
- * PR's checks are CI's wait whatever runs them: WAITING FOR · CI, never PR · CI nor ON OTHERS · CI. Null for an Item that
- * is no review item, or a taken-over one.
+ * and reads as any Item (WORKING · FIXING). Jarvis runs no fix on it, so after the user's approval its running checks
+ * are CI's wait (WAITING FOR · CI, never PR · CI) and its red checks the author's move (WAITING FOR · @author); any
+ * other move keeps the followed PR's word. Null for an Item that is no review item, or a taken-over one.
  */
 function reviewState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step" | "requestedReview">, review: CellFacts["review"]): CellState | null {
   const requested = item.requestedReview;
@@ -200,7 +200,14 @@ function reviewState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step
     return plain("TODO");
   }
   const followed = prState(item);
-  return followed.word === "PR · CI" || (followed.word === "ON OTHERS" && followed.sub === "CI") ? plain("WAITING FOR", "CI") : plain(followed.word, followed.sub);
+  const checks = gateWordsOf(item.pr)[1];
+  if ((followed.word === "PR · CI" && checks === "run") || (followed.word === "ON OTHERS" && followed.sub === "CI")) {
+    return plain("WAITING FOR", "CI");
+  }
+  if (followed.word === "PR · CI" && checks === "red") {
+    return plain("WAITING FOR", `@${requested.author.replace(/\[bot\]$/, "")}`);
+  }
+  return plain(followed.word, followed.sub);
 }
 
 /**

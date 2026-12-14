@@ -29,8 +29,8 @@ export type ReviewCardView = {
   /** The repository's short name, at the head's end ("api"). */
   repo: string;
   title: string;
-  /** "dependabot · +41 −12 · 6 files", and the checks apart: a failing check is red. */
-  facts: { line: string; checks: string; checksFail: boolean };
+  /** "dependabot · +41 −12", the files apart ("6 files": board R.5's phone leaves them out), and the checks: a failing check is red. */
+  facts: { line: string; files: string; checks: string; checksFail: boolean };
   /** The read's summary; null when the read failed or none came. */
   summary: string | null;
   /** "The read failed: <why>."; null when it did not fail. */
@@ -43,8 +43,9 @@ export type ReviewCardView = {
   answers: ReviewAnswerView[];
   /** The same answers, the proposed one first: the phone's order under More answers. */
   byProposal: ReviewAnswerView[];
-  diffUrl: string;
-  prUrl: string;
+  /** GitHub's pages of the PR; null while its Item has not come, so no link names a PR the card cannot number. */
+  diffUrl: string | null;
+  prUrl: string | null;
 };
 
 /** A change request and a comment need the review's text; an approval and a take over go with none. */
@@ -74,11 +75,12 @@ function proposalWords(answer: ReviewAnswer): string {
 
 /**
  * The card of a `review` Question about `item`, the `position`-th of the focus queue's `total` cards. A lone card names
- * no count. The proposed answer is primary only when the read did not fail and the card offers it.
+ * no count. The proposed answer is primary only when the read did not fail and the card offers it. An Item that has not
+ * reached the page yet gives no PR number and no links, and the repository stands for the title.
  */
 export function reviewCard(
   question: ReviewQuestion,
-  item: Pick<Item, "repo" | "n" | "title">,
+  item: Pick<Item, "n" | "title"> | undefined,
   { position, total }: { position: number; total: number },
 ): ReviewCardView {
   const { read } = question;
@@ -86,19 +88,19 @@ export function reviewCard(
   const proposed = !failed && question.proposed !== null && question.answers.includes(question.proposed) ? question.proposed : null;
   const answers = question.answers.map((answer) => ({ answer, label: REVIEW_ANSWER_WORDS[answer], primary: answer === proposed, opensText: OPENS_TEXT.has(answer) }));
   const { additions, deletions, files } = question.size;
-  const prUrl = `https://github.com/${question.repo}/pull/${item.n}`;
+  const prUrl = item === undefined ? null : `https://github.com/${question.repo}/pull/${item.n}`;
   return {
-    head: `REVIEW?${total > 1 ? ` ${position} of ${total}` : ""} · PR #${item.n}`,
+    head: `REVIEW?${total > 1 ? ` ${position} of ${total}` : ""}${item === undefined ? "" : ` · PR #${item.n}`}`,
     repo: question.repo.split("/").at(-1) ?? question.repo,
-    title: item.title,
-    facts: { line: `${authorWords(question.author)} · +${additions} −${deletions} · ${files} ${files === 1 ? "file" : "files"}`, ...checksWords(question.checks) },
+    title: item?.title ?? question.repo,
+    facts: { line: `${authorWords(question.author)} · +${additions} −${deletions}`, files: `${files} ${files === 1 ? "file" : "files"}`, ...checksWords(question.checks) },
     summary: read === null || failed || read.summary === "" ? null : read.summary,
     failure: failed ? `The read failed: ${read.error!.replace(/\.$/, "")}.` : null,
     risk: read === null || failed ? "Risk unknown" : `Risk ${read.risk}`,
     proposal: proposed === null ? "No proposal" : `Proposed: ${proposalWords(proposed)}`,
     answers,
     byProposal: answers.toSorted((left, right) => Number(right.primary) - Number(left.primary)),
-    diffUrl: `${prUrl}/files`,
+    diffUrl: prUrl === null ? null : `${prUrl}/files`,
     prUrl,
   };
 }

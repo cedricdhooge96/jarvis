@@ -48,7 +48,7 @@ describe("reviewCard (board R.5)", () => {
     expect(card.head).toBe("REVIEW? 2 of 20 · PR #482");
     expect(card.repo).toBe("api");
     expect(card.title).toBe("Bump spring-boot from 3.4 to 3.5");
-    expect(card.facts).toEqual({ line: "dependabot · +41 −12 · 6 files", checks: "2 checks fail", checksFail: true });
+    expect(card.facts).toEqual({ line: "dependabot · +41 −12", files: "6 files", checks: "2 checks fail", checksFail: true });
     expect(card.risk).toBe("Risk medium");
     expect(card.proposal).toBe("Proposed: take over");
     expect(card.summary).toBe("A minor bump. Two tests fail because 3.5 removes a deprecated mapper option.");
@@ -89,6 +89,14 @@ describe("reviewCard (board R.5)", () => {
     const card = reviewCard(question(), item, at);
     expect(card.diffUrl).toBe("https://github.com/acme/api/pull/482/files");
     expect(card.prUrl).toBe("https://github.com/acme/api/pull/482");
+  });
+
+  test("a card whose Item has not come names no number and has no links", () => {
+    const card = reviewCard(question(), undefined, at);
+    expect(card.head).toBe("REVIEW? 2 of 20");
+    expect(card.title).toBe("acme/api");
+    expect(card.diffUrl).toBeNull();
+    expect(card.prUrl).toBeNull();
   });
 
   test("a lone card names no count", () => {

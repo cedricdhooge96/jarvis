@@ -122,7 +122,8 @@ function planOn(id: string, plan: { fields: string[]; wordLimit: number }): Reco
   return { [id]: { ...question, card: { ...question.card, ...plan } } };
 }
 const ITEMS = Object.keys(state.items);
-const CARDS = Object.entries(state.questions).flatMap(([id, question]) => (question ? [{ id, item: question.item }] : []));
+// A Review card shows only under the Reviews chip and has no cell to select: board R.5's own test photographs it.
+const CARDS = Object.entries(state.questions).flatMap(([id, question]) => (question && question.kind !== "review" ? [{ id, item: question.item }] : []));
 
 /** The plain Item the hive is photographed with selected: a TODO cell, so no ask cell wears the selected look. */
 const PLAIN_ITEM = "acme-demo-109";
@@ -6193,9 +6194,12 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(bump!.locator("> div").first()).toHaveText(`REVIEW? 1 of 3 · PR #482api`);
       await expect(bump!).toHaveCSS("border-top-color", GOLD);
       await expect(bump!.getByRole("heading", { name: "Bump spring-boot from 3.4 to 3.5" })).toBeVisible();
-      await expect(bump!.getByText("dependabot · +41 −12 · 6 files ·")).toBeVisible();
+      // Board R.5's phone card leaves out the files count.
+      await expect(bump!.getByText(narrow ? "dependabot · +41 −12 ·" : "dependabot · +41 −12 · 6 files ·")).toBeVisible();
       await expect(bump!.getByText("2 checks fail")).toHaveCSS("color", RED);
-      await expect(bump!.getByText("Risk medium · Proposed: take over")).toHaveCSS("color", GOLD);
+      for (const words of ["Risk medium", "Proposed: take over"]) {
+        await expect(bump!.getByText(words, { exact: true })).toHaveCSS("color", GOLD);
+      }
       const takeOver = bump!.getByRole("button", { name: "Take over" });
       await expect(takeOver).toHaveCSS("background-color", GOLD);
       if (narrow) {
@@ -6208,7 +6212,13 @@ for (const viewport of PARITY_VIEWPORTS) {
         await expect(bump!.getByRole("link", { name: "Open the PR" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482");
       }
       await expect(bump!.getByRole("link", { name: "See the diff" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482/files");
-      await expect(bump!.getByText("Skip ends the item. It writes nothing to GitHub.")).toBeVisible();
+      // The skip line sits at the card's end on a desktop; the phone card has none (board R.5).
+      const skipLine = bump!.getByText("Skip ends the item. It writes nothing to GitHub.");
+      if (narrow) {
+        await expect(skipLine).toHaveCount(0);
+      } else {
+        await expect(skipLine).toHaveCSS("text-align", "right");
+      }
       await calm(page);
       await checkAndSave(page, "the Review card", `${shots}review-card.png`, { part: bump! });
       await checkAndSave(page, "the Review card over the HUD", `${shots}review-card-screen.png`);
@@ -6234,7 +6244,9 @@ for (const viewport of PARITY_VIEWPORTS) {
       await teammate!.getByRole("button", { name: "Skip for now" }).click();
       await showCard(page, reviewCardId("acme/api", 497));
       await expect(failed!.getByText("The read failed: the model call timed out.")).toHaveCSS("color", GOLD);
-      await expect(failed!.getByText("Risk unknown · No proposal")).toHaveCSS("color", MUTED);
+      for (const words of ["Risk unknown", "No proposal"]) {
+        await expect(failed!.getByText(words, { exact: true })).toHaveCSS("color", MUTED);
+      }
       await expect(failed!.getByRole("button", { name: "Take over" })).toHaveCount(0);
       if (!narrow) {
         for (const name of ["Approve", "Request changes", "Comment"]) {
