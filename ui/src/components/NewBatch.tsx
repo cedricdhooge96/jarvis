@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { useSendLock } from "../hooks/useSendLock";
 import { inboxNewBatch } from "../model/inboxDocs";
-import { parseSource, sourceCards, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
+import { parseSource, reviewsPreviewOf, sourceCards, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
 import type { Source } from "../protocol/generated/Source";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import { sourcePreviewOf } from "../transport/transport";
@@ -9,6 +9,8 @@ import { errorText, replyError, sendDoc, type Send } from "./send";
 import { Button } from "./ui/Button";
 import { ChoiceCards } from "./ui/ChoiceCards";
 import { Dialog } from "./ui/Dialog";
+import { Ink } from "./ui/Ink";
+import { PrList } from "./ui/PrList";
 import { Switch } from "./ui/Switch";
 import { TextField } from "./ui/TextField";
 
@@ -55,7 +57,7 @@ export type NewBatchProps = {
  * says what the search is and that nothing reads a PR before Start. The card is gone while a Reviews batch is open.
  */
 export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSent, reviewsOpen }: NewBatchProps) {
-  const [chosen, setPicked] = useState<SourceKind>(FIRST_CARD);
+  const [chosen, setChosen] = useState<SourceKind>(FIRST_CARD);
   const offered = sourceCards(reviewsOpen);
   // A Reviews batch made while its card stays picked takes the card away: the pick falls back to the first card.
   const picked = offered.some((each) => each.kind === chosen) ? chosen : FIRST_CARD;
@@ -80,7 +82,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
 
   /** A card asks for its own field: the line empties. The focus stays on the card, so the arrow keys go on picking. */
   function pick(next: SourceKind) {
-    setPicked(next);
+    setChosen(next);
     setLine("");
   }
 
@@ -103,7 +105,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     if (!sent) {
       return;
     }
-    setPicked(FIRST_CARD);
+    setChosen(FIRST_CARD);
     setLine("");
     setOnlyMine(true);
     setTypedName(null);
@@ -144,9 +146,16 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
         ) : null}
         <ReadBack id={readId} parsedError={parsed.error} hasSource={source !== null} read={read} />
         {kind === "reviews" ? (
-          <Dialog.Note data-part="reviews-terms">
-            A draft PR gets no row until it is marked ready. GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.
-          </Dialog.Note>
+          <>
+            <ReviewsRead read={read} />
+            <Dialog.Note data-part="reviews-terms">
+              GitHub search{" "}
+              <Ink tone="idle" face="mono">
+                review-requested:@me
+              </Ink>
+              . It costs no tokens. Nothing reads a PR before Start.
+            </Dialog.Note>
+          </>
         ) : null}
         <TextField label="Name" name="name" data-part="batch-name" autoComplete="off" value={name} onChange={(event) => setTypedName(event.target.value)} />
         <Dialog.Error data-part="new-batch-error">{error}</Dialog.Error>
@@ -239,15 +248,32 @@ function ReadBack({ id, parsedError, hasSource, read }: ReadBackProps) {
           Jarvis could not read the source: {read.why}
         </Dialog.Status>
       );
-    case "read":
+    case "read": {
+      // Board R.1 says what the Reviews search found under Read, with its repositories; board 4.3's sources say Understood.
+      const reviews = reviewsPreviewOf(read.preview);
       return read.preview.error === null ? (
-        <Dialog.Status id={id} tone="read" caption="Understood" data-part="source-read">
-          {read.preview.understood}
+        <Dialog.Status id={id} tone="read" caption={reviews === null ? "Understood" : "Read"} data-part="source-read">
+          {reviews?.line ?? read.preview.understood}
         </Dialog.Status>
       ) : (
         <Dialog.Status id={id} tone="refused" data-part="source-read">
           {read.preview.error}
         </Dialog.Status>
       );
+    }
   }
+}
+
+/** Board R.1's PRs under the Read line: the first ones the search found, then how many more and the drafts. */
+function ReviewsRead({ read }: { read: Read }) {
+  const reviews = read.state === "read" && read.preview.error === null ? reviewsPreviewOf(read.preview) : null;
+  if (reviews === null) {
+    return null;
+  }
+  return (
+    <>
+      {reviews.rows.length > 0 ? <PrList lines={reviews.rows} aria-label="Open review requests" linePart="review-request" /> : null}
+      {reviews.more === null ? null : <Dialog.Note data-part="reviews-more">{reviews.more}</Dialog.Note>}
+    </>
+  );
 }

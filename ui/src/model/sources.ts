@@ -20,6 +20,7 @@ import type { Batch } from "../protocol/generated/Batch";
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Source } from "../protocol/generated/Source";
+import type { SourcePreview } from "../protocol/generated/SourcePreview";
 
 /** The board filter of "My iteration": the current iteration, assigned to me. */
 export const MY_ITERATION = "iteration:@current assignee:@me";
@@ -301,4 +302,41 @@ export function sourceName(source: Source): string {
       // Board R.1's name, the engine's `Source::label`: the batch is the one Reviews batch, not a few words of a query.
       return "Reviews";
   }
+}
+
+/** One PR of the Reviews preview as board R.1 lists it. */
+export type ReviewsPreviewRow = { pr: string; title: string; author: string };
+
+/** The Reviews source's preview as board R.1 shows it under its Read caption. */
+export type ReviewsPreview = {
+  /** "27 PRs request your review, in 4 repositories". */
+  line: string;
+  rows: ReviewsPreviewRow[];
+  /** "+ 22 more. 2 draft PRs get no row until they are marked ready."; null with neither. */
+  more: string | null;
+};
+
+/** `n` and the word for one, else `many`. */
+function counted(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The Reviews preview of `preview` (the engine's `repos`, `drafts` and `rows`), or null for another source's, which
+ * has none of them. A PR is named by its repository's short name, as on the Reviews start card: the list spans
+ * repositories, and the owner is the same on each line.
+ */
+export function reviewsPreviewOf(preview: SourcePreview): ReviewsPreview | null {
+  if (preview.repos === undefined || preview.drafts === undefined) {
+    return null;
+  }
+  const rows = (preview.rows ?? []).map(({ repo, number, title, author }) => ({
+    pr: `${repo.split("/").at(-1) ?? repo} #${number}`,
+    title,
+    author: author.replace(/\[bot\]$/, ""),
+  }));
+  const rest = (preview.count ?? 0) - rows.length;
+  const drafts = preview.drafts === 0 ? null : preview.drafts === 1 ? "1 draft PR gets no row until it is marked ready." : `${preview.drafts} draft PRs get no row until they are marked ready.`;
+  const more = [rest > 0 ? `+ ${rest} more.` : null, drafts].filter((part) => part !== null).join(" ");
+  return { line: `${preview.understood}, in ${counted(preview.repos, "repository", "repositories")}`, rows, more: more === "" ? null : more };
 }

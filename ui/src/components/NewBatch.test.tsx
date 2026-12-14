@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import "../index.css";
 import type { Request } from "../protocol/generated/Request";
 import type { RepoEntry } from "../protocol/generated/RepoEntry";
-import type { FixtureIssue } from "../transport/fixture";
+import type { FixtureIssue, FixtureReviewRequest } from "../transport/fixture";
 import { atWindow, FIXED_NOW, mountApp, PHONE_WINDOW, seeded, unmountAll, type Mounted } from "./test-support";
 
 afterEach(unmountAll);
@@ -19,13 +19,25 @@ const DEMO_ISSUES: FixtureIssue[] = [
   { ref: "acme/demo#110", title: "Fix the date picker", labels: ["bug"], assignee: null },
 ];
 
+/** The review search's open PRs: six in four repositories, and two drafts that get no row. */
+const REVIEW_REQUESTS: FixtureReviewRequest[] = [
+  { repo: "acme/api", number: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]" },
+  { repo: "acme/web-app", number: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]" },
+  { repo: "acme/api", number: 9, title: "Try the new parser", author: "teammate-a", draft: true },
+  { repo: "acme/engine-core", number: 324, title: "Add a timeout to the example runner", author: "teammate-a" },
+  { repo: "acme/docs-site", number: 88, title: "Fix two broken links in the setup guide", author: "teammate-b" },
+  { repo: "acme/api", number: 497, title: "Validate the import header", author: "teammate-a" },
+  { repo: "acme/web-app", number: 7, title: "Sketch the new page", author: "teammate-b", draft: true },
+  { repo: "acme/api", number: 501, title: "Retry the export on a timeout", author: "teammate-a" },
+];
+
 /** No batch yet, acme/demo connected with its issues, and the board acme/6 at iteration 12. */
 const SEED = seeded({
   batch: null,
   repos: { "acme/demo": CONNECTED },
   issues: { "acme/demo": DEMO_ISSUES },
   boards: { "acme/6": { iteration: 12, items: 6, views: { "3": 4 } } },
-  reviewRequests: 27,
+  reviewRequests: REVIEW_REQUESTS,
 });
 
 const dialog = () => document.querySelector<HTMLDialogElement>("[data-part=new-batch-dialog]")!;
@@ -81,11 +93,20 @@ describe("the Reviews source card (board R.1)", () => {
 
     // The search is the user's own requests: no line to type, and Jarvis reads it at once.
     expect(within(dialog()).getAllByRole("textbox").map((field) => field.getAttribute("name"))).toEqual(["name"]);
-    await waitFor(() => expect(readBack().textContent).toBe("Understood27 PRs request your review"));
+    // Board R.1: its caption is Read, then the count, its repositories, the first five PRs, the rest and the drafts.
+    await waitFor(() => expect(readBack().textContent).toBe("Read6 PRs request your review, in 4 repositories"));
     expect(previews(app.transport.sent)).toEqual([expect.objectContaining({ source: { type: "reviews" } })]);
-    expect(dialog().querySelector("[data-part=reviews-terms]")?.textContent).toBe(
-      "A draft PR gets no row until it is marked ready. GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.",
-    );
+    const rows = [...dialog().querySelectorAll<HTMLElement>("[data-part=review-request]")];
+    expect(rows.map((row) => [...row.children].map((part) => part.textContent))).toEqual([
+      ["api #482", "Bump spring-boot from 3.4 to 3.5", "dependabot"],
+      ["web-app #415", "Bump vite from 7.1 to 7.2", "dependabot"],
+      ["engine-core #324", "Add a timeout to the example runner", "teammate-a"],
+      ["docs-site #88", "Fix two broken links in the setup guide", "teammate-b"],
+      ["api #497", "Validate the import header", "teammate-a"],
+    ]);
+    expect(dialog().querySelector("[data-part=reviews-more]")?.textContent).toBe("+ 1 more. 2 draft PRs get no row until they are marked ready.");
+    expect(dialog().querySelector("[data-part=reviews-terms]")?.textContent).toBe("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
+    expect(dialog().querySelector("[data-part=reviews-terms] .font-mono")?.textContent).toBe("review-requested:@me");
     expect(nameField().value).toBe("Reviews");
 
     await userEvent.click(create());

@@ -2510,6 +2510,18 @@ const REVIEWS_BATCH = {
   beganAt: Date.parse("2026-10-30T09:58:00.000Z"),
 };
 
+/** Board R.1's search: 27 open PRs in four repositories, its first five named, and two drafts. */
+const REVIEW_REQUESTS = [
+  { repo: "acme/api", number: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]" },
+  { repo: "acme/web-app", number: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]" },
+  { repo: "acme/api", number: 9, title: "Try the new parser", author: "teammate-a", draft: true },
+  { repo: "acme/engine-core", number: 324, title: "Add a timeout to the example runner", author: "teammate-a" },
+  { repo: "acme/docs-site", number: 88, title: "Fix two broken links in the setup guide", author: "teammate-b" },
+  { repo: "acme/api", number: 497, title: "Validate the import header", author: "teammate-a" },
+  { repo: "acme/web-app", number: 7, title: "Sketch the new page", author: "teammate-b", draft: true },
+  ...Array.from({ length: 22 }, (_, k) => ({ repo: ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"][k % 4]!, number: 600 + k, title: `Change ${600 + k}`, author: "teammate-a" })),
+];
+
 const SOURCES = [
   { kind: "iteration", card: "My iteration", field: "Board", line: "acme/6", understood: "iteration 12 · 6 Items", name: "my iteration" },
   { kind: "epic", card: "Epic, start to end", field: "Epic", line: "acme/demo#40", understood: "epic #40 · 9 sub-issues in acme/demo", name: "epic #40" },
@@ -2585,7 +2597,7 @@ for (const viewport of PARITY_VIEWPORTS) {
     // The Review desk, board R.1: the sixth card has no line; its preview counts the open requests, no draft.
     test("the Reviews source card: no line, the count of the open requests, the name Reviews", async ({ page, hud }) => {
       await openParity(page, hud, narrow);
-      await devHook(page, "setReviewRequests", 27);
+      await devHook(page, "setReviewRequests", REVIEW_REQUESTS);
       await page.getByTestId("new-batch").click();
       const dialog = page.locator("[data-part=new-batch-dialog]");
       await expect(dialog).toHaveJSProperty("open", true);
@@ -2595,11 +2607,12 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(card).toHaveCSS("border-top-color", CYAN);
       await expect(dialog.getByRole("textbox")).toHaveCount(1);
       const read = dialog.locator("[data-part=source-read]");
-      await expect(read).toHaveText("Understood27 PRs request your review");
-      await expect(read.getByText("Understood", { exact: true })).toHaveCSS("color", GREEN);
-      await expect(dialog.locator("[data-part=reviews-terms]")).toHaveText(
-        "A draft PR gets no row until it is marked ready. GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.",
-      );
+      await expect(read).toHaveText("Read27 PRs request your review, in 4 repositories");
+      await expect(read.getByText("Read", { exact: true })).toHaveCSS("color", GREEN);
+      await expect(dialog.locator("[data-part=review-request] > :first-child")).toHaveText(["api #482", "web-app #415", "engine-core #324", "docs-site #88", "api #497"]);
+      await expect(dialog.locator("[data-part=reviews-more]")).toHaveText("+ 22 more. 2 draft PRs get no row until they are marked ready.");
+      await expect(dialog.locator("[data-part=reviews-terms]")).toHaveText("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
+      await expect(dialog.locator("[data-part=reviews-terms]").getByText("review-requested:@me")).toHaveCSS("font-family", /Mono/);
       await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Reviews");
       await expect(dialog.getByRole("button", { name: "Create batch" })).toBeEnabled();
       await calm(page);
@@ -2941,18 +2954,30 @@ const reviewItem = (repo: string, n: number, title: string, author: string) => (
   requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: START_ASKED, head: "a".repeat(40), base: "main", draft: false },
 });
 
-/** Board R.2's rows: the PR, its title and author, as the engine's `review_start::row` writes a read. */
-const REVIEW_ROWS = [
-  ["acme/api", 482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]"],
-  ["acme/web-app", 415, "Bump vite from 7.1 to 7.2", "dependabot[bot]"],
-  ["acme/engine-core", 233, "Bump serde to 1.0.217", "dependabot[bot]"],
-  ["acme/docs-site", 88, "Fix two broken links in the setup guide", "teammate-b"],
-  ["acme/engine-core", 324, "Add a timeout to the example runner", "teammate-a"],
-  ["acme/api", 497, "Validate the import header", "teammate-a"],
-] as const;
+type ReviewRowFacts = readonly [repo: string, n: number, title: string, author: string, read: "new" | "byRule" | "kept"];
 
-/** The Reviews start card `b7-1` over board R.2's six PRs, with the engine's note (`review_start::note`). */
-const REVIEWS_PATCH = {
+/**
+ * Board R.2's 27 rows: the PR, its title and author and how Start reads it, as the engine's `review_start::row` writes
+ * them. Its six named PRs, then 21 more: 17 new reads, 4 by rule and 6 kept in all.
+ */
+const REVIEW_ROWS: readonly ReviewRowFacts[] = [
+  ["acme/api", 482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]", "new"],
+  ["acme/web-app", 415, "Bump vite from 7.1 to 7.2", "dependabot[bot]", "byRule"],
+  ["acme/engine-core", 233, "Bump serde to 1.0.217", "dependabot[bot]", "byRule"],
+  ["acme/docs-site", 88, "Fix two broken links in the setup guide", "teammate-b", "kept"],
+  ["acme/engine-core", 324, "Add a timeout to the example runner", "teammate-a", "new"],
+  ["acme/api", 497, "Validate the import header", "teammate-a", "kept"],
+  ...Array.from({ length: 21 }, (_, k): ReviewRowFacts => [
+    ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"][k % 4]!,
+    600 + k,
+    `Change ${600 + k}`,
+    "teammate-a",
+    k < 2 ? "byRule" : k < 6 ? "kept" : "new",
+  ]),
+];
+
+/** The Reviews start card `b7-1` over board R.2's PRs, with the engine's note (`review_start::note`), and `extra` facts. */
+const reviewsPatch = (extra: Record<string, unknown> = {}) => ({
   workspace: { batches: { b7: REVIEWS_BATCH } },
   items: Object.fromEntries(REVIEW_ROWS.map(([repo, n, title, author]) => [`${repo.replace("/", "-")}-${n}`, reviewItem(repo, n, title, author)])),
   questions: {
@@ -2960,15 +2985,16 @@ const REVIEWS_PATCH = {
       kind: "start",
       batch: "b7",
       item: null,
-      rows: REVIEW_ROWS.map(([repo, n, title]) => ({
-        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true }),
+      rows: REVIEW_ROWS.map(([repo, n, title, , read]) => ({
+        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true, read }),
         item: `${repo.replace("/", "-")}-${n}`,
       })),
-      note: "6 new: 2 reads kept, 2 by rule, 2 quick reads",
+      note: "27 new: 6 reads kept, 4 by rule, 17 quick reads",
       askedAt: START_ASKED,
+      ...extra,
     },
   },
-};
+});
 
 for (const viewport of PARITY_VIEWPORTS) {
   const narrow = viewport.name === "narrow";
@@ -2982,35 +3008,60 @@ for (const viewport of PARITY_VIEWPORTS) {
       mkdirSync(shots, { recursive: true });
     });
 
-    test("Read these 6 PRs?: the note above the rows, a row per PR with no tier and no machine, the reads counted", async ({ page, hud }) => {
+    test("Read these 27 PRs?: the note above the rows, a row per PR with its read and no tier or machine, the reads counted", async ({ page, hud }) => {
       await openParity(page, hud, narrow);
-      await devHook(page, "apply", REVIEWS_PATCH);
+      await devHook(page, "apply", reviewsPatch());
       const card = page.getByTestId("question-b7-1");
       const grew = await showCard(page, "b7-1");
-      await expect(card.locator("> div").first()).toHaveText("START? · BATCH Reviews · 6 PRSacme/api · acme/web-app · acme/engine-core · acme/docs-site");
+      // Board R.2's head: the new reads, and the time it was asked where a batch's repositories would stand.
+      await expect(card.locator("> div").first()).toHaveText("START? · Reviews · 17 NEWasked 09:59");
       await expect(card).toHaveCSS("border-top-color", GOLD);
-      await expect(card.getByRole("heading")).toHaveText("Read these 6 PRs?");
-      // The rows stay in the column on a desktop too: four columns fit it.
+      await expect(card.getByRole("heading")).toHaveText("Read these 27 PRs?");
+      // The rows stay in the column on a desktop too: five columns fit it.
       await expect(card.getByRole("button", { name: "Open" })).toHaveCount(0);
       const rows = card.locator("li[data-item]");
-      await expect(rows).toHaveCount(6);
-      await expect(rows.locator("[data-part=number]")).toHaveText(["api #482", "web-app #415", "engine-core #233", "docs-site #88", "engine-core #324", "api #497"]);
+      const shown = narrow ? 4 : 6;
+      await expect(rows).toHaveCount(shown);
+      await expect(rows.locator("[data-part=number]")).toHaveText(["api #482", "web-app #415", "engine-core #233", "docs-site #88", "engine-core #324", "api #497"].slice(0, shown));
+      await expect(rows.locator("[data-part=read]")).toHaveText(["new read", "by rule", "by rule", "kept", "new read", "kept"].slice(0, shown));
+      await expect(rows.first().locator("[data-part=read]")).toHaveCSS("color", CYAN);
+      await expect(rows.nth(1).locator("[data-part=read]")).toHaveCSS("color", MUTED);
       if (!narrow) {
         await expect(rows.locator("[data-part=author]")).toHaveText(["dependabot", "dependabot", "dependabot", "teammate-b", "teammate-a", "teammate-a"]);
       }
       await expect(card.locator("[data-part=flow], [data-part=model], [data-part=machine], [data-part=size]")).toHaveCount(0);
       await expect(card.getByRole("combobox")).toHaveCount(0);
-      await expect(card.getByRole("switch")).toHaveCount(6);
-      const note = card.getByText("6 new: 2 reads kept, 2 by rule, 2 quick reads");
+      await expect(card.getByRole("switch")).toHaveCount(shown);
+      await expect(card.getByRole("button", { name: `+ ${27 - shown} more rows` })).toBeVisible();
+      const note = card.getByText("27 new: 6 reads kept, 4 by rule, 17 quick reads");
       expect((await note.boundingBox())!.y).toBeLessThan((await rows.first().boundingBox())!.y);
-      await expect(card.getByText("6 reads", { exact: true })).toHaveCSS("color", GOLD);
-      await expect(card.getByRole("button")).toHaveText(["Start 6", "Start selected", "Not now"]);
-      for (const name of ["Start 6", "Start selected", "Not now"]) {
+      await expect(card.getByText("27 reads · 6 kept · 4 by rule · 17 new", { exact: true })).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: /^(Start 27|Start selected|Not now)$/ })).toHaveText(["Start 27", "Start selected", "Not now"]);
+      for (const name of ["Start 27", "Start selected", "Not now"]) {
         await expectOneLine(card.getByRole("button", { name, exact: true }));
       }
       await calm(page);
       await checkAndSave(page, "the Reviews start card", `${shots}start-card-reviews.png`, { part: card });
       await checkAndSave(page, "the Reviews start card over the HUD", `${shots}start-card-reviews-screen.png`);
+      await card.getByRole("button", { name: `+ ${27 - shown} more rows` }).click();
+      await expect(rows).toHaveCount(27);
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("Send review on Automatic: the banner names the lane it approves and the bot PRs that then merge", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", reviewsPatch({ automatic: { approvesIn: ["acme/api"], mergesIn: ["acme/api"] } }));
+      const card = page.getByTestId("question-b7-1");
+      const grew = await showCard(page, "b7-1");
+      const banner = card.locator("[data-part=automatic]");
+      await expect(banner).toHaveText(
+        "Send review is Automatic in acme/api. Start reads 27 and approves the lane in acme/api. Then the bot PRs you approve in acme/api merge by their Merge step.",
+      );
+      expect((await banner.boundingBox())!.y).toBeLessThan((await card.locator("li[data-item]").first().boundingBox())!.y);
+      await calm(page);
+      await checkAndSave(page, "the Reviews start card on Automatic", `${shots}start-card-reviews-automatic.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

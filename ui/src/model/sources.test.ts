@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Source } from "../protocol/generated/Source";
 import type { Batch } from "../protocol/generated/Batch";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
-import { MY_ITERATION, SOURCE_CARDS, assigneeWords, namesAnAssignee, parseSource, reviewsBatchOpen, sourceAssignees, sourceCards, sourceName } from "./sources";
+import { MY_ITERATION, SOURCE_CARDS, assigneeWords, namesAnAssignee, parseSource, reviewsBatchOpen, reviewsPreviewOf, sourceAssignees, sourceCards, sourceName } from "./sources";
 
 describe("parseSource", () => {
   test("reads each card's own field", () => {
@@ -184,5 +184,38 @@ describe("the Reviews source card (board R.1)", () => {
     expect(reviewsBatchOpen({}, [newReviewsDoc(null)])).toBe(true);
     expect(reviewsBatchOpen({ b7: reviewsBatch("closed") }, [newReviewsDoc("2026-12-14T09:00:01Z")])).toBe(false);
     expect(reviewsBatchOpen({ b7: reviewsBatch("done") }, [])).toBe(false);
+  });
+});
+
+describe("the Reviews preview (board R.1)", () => {
+  const row = (repo: string, number: number, author: string) => ({ repo, number, title: `Change ${number}`, author });
+
+  test("lists the first PRs by repository and number, counts the rest, the repositories and the drafts", () => {
+    const preview = reviewsPreviewOf({
+      understood: "27 PRs request your review",
+      count: 27,
+      repo: null,
+      error: null,
+      repos: 4,
+      drafts: 2,
+      rows: [row("acme/api", 482, "dependabot[bot]"), row("acme/web-app", 415, "teammate-a")],
+    });
+
+    expect(preview).toEqual({
+      line: "27 PRs request your review, in 4 repositories",
+      rows: [
+        { pr: "api #482", title: "Change 482", author: "dependabot" },
+        { pr: "web-app #415", title: "Change 415", author: "teammate-a" },
+      ],
+      more: "+ 25 more. 2 draft PRs get no row until they are marked ready.",
+    });
+  });
+
+  test("one repository, no more and one draft read in the singular; none says nothing more", () => {
+    const one = { understood: "1 PR requests your review", count: 1, repo: null, error: null, repos: 1, drafts: 1, rows: [row("acme/api", 1, "teammate-a")] };
+    expect(reviewsPreviewOf(one)).toMatchObject({ line: "1 PR requests your review, in 1 repository", more: "1 draft PR gets no row until it is marked ready." });
+    expect(reviewsPreviewOf({ ...one, drafts: 0 })?.more).toBeNull();
+    // Another source's preview has no rows: no Reviews preview.
+    expect(reviewsPreviewOf({ understood: "epic #40", count: 9, repo: "acme/demo", error: null })).toBeNull();
   });
 });

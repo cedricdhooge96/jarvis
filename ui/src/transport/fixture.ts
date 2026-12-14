@@ -118,12 +118,18 @@ export type FixtureBoard = { iteration: number; items: number; views?: Record<st
  * `source.preview`). The engine builds its strips from its own record of each Item and reads issues and boards from
  * GitHub, so its `Fixture` has none of these fields (it ignores the keys in a seed); only this fake engine reads them.
  */
+/** One open PR the review search finds (the Review desk): a draft is counted apart and gets no row. */
+export type FixtureReviewRequest = { repo: string; number: number; title: string; author: string; draft?: boolean };
+
+/** How many PRs the engine's Reviews preview lists (`pick::REVIEW_PREVIEW_ROWS`). */
+const REVIEW_PREVIEW_ROWS = 5;
+
 export type StripFixture = Fixture & {
   strips?: Record<string, StepStrip>;
   issues?: Record<string, FixtureIssue[]>;
   boards?: Record<string, FixtureBoard>;
-  /** How many open PRs, not drafts, request the user's review: what the Reviews source's `source.preview` counts. */
-  reviewRequests?: number;
+  /** The open PRs that request the user's review, in GitHub's order: what the Reviews source's `source.preview` reads. */
+  reviewRequests?: FixtureReviewRequest[];
   reports?: Record<string, ReportFacts>;
   /** "What holds work now" (board 5.16): the engine derives it (`holds_now`, P3 Task 7); a fixture says which Items are held, and why. */
   holds?: HoldLine[];
@@ -413,8 +419,8 @@ export class FixtureTransport implements Transport {
   #issues: Record<string, FixtureIssue[]>;
   /** The project boards `source.preview` reads, by `owner/number`: the fixture's. */
   #boards: Record<string, FixtureBoard>;
-  /** How many open PRs request the user's review, for the Reviews source's preview: the fixture's, or a driver's. */
-  #reviewRequests: number;
+  /** The open PRs that request the user's review, for the Reviews source's preview: the fixture's, or a driver's. */
+  #reviewRequests: FixtureReviewRequest[];
   /** The facts of each batch's report the Items do not give, by batch: the fixture's (`reports`). */
   readonly #reportFacts: Record<string, ReportFacts>;
   /**
@@ -440,7 +446,7 @@ export class FixtureTransport implements Transport {
     this.#flows = structuredClone(fixture.flows ?? flowViewsOf(fixture.inbox));
     this.#issues = structuredClone(fixture.issues ?? {});
     this.#boards = structuredClone(fixture.boards ?? {});
-    this.#reviewRequests = fixture.reviewRequests ?? 0;
+    this.#reviewRequests = structuredClone(fixture.reviewRequests ?? []);
     this.#reportFacts = structuredClone(fixture.reports ?? {});
     this.#holds = fixture.holds === undefined ? null : structuredClone(fixture.holds);
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
@@ -618,9 +624,9 @@ export class FixtureTransport implements Transport {
     this.#boards = structuredClone(boards);
   }
 
-  /** How many open PRs request the user's review from now on (GitHub's search, a read: nothing commits). */
-  setReviewRequests(count: number): void {
-    this.#reviewRequests = count;
+  /** The open PRs that request the user's review from now on (GitHub's search, a read: nothing commits). */
+  setReviewRequests(requests: FixtureReviewRequest[]): void {
+    this.#reviewRequests = structuredClone(requests);
   }
 
   /** Sets the Items whose start is in flight (a start's row showed: it leaves the set), as the engine says it, at a new rev. */
@@ -921,9 +927,16 @@ export class FixtureTransport implements Transport {
         const issues = counted(source.refs.length, "issue");
         return read(repo === null ? issues : `${issues} in ${repo}`, source.refs.length, repo);
       }
-      case "reviews":
-        // The engine's `pick::reviews_words`.
-        return read(this.#reviewRequests === 1 ? "1 PR requests your review" : `${this.#reviewRequests} PRs request your review`, this.#reviewRequests);
+      case "reviews": {
+        // The engine's `pick::reviews_preview`.
+        const ready = this.#reviewRequests.filter((request) => request.draft !== true);
+        return {
+          ...read(ready.length === 1 ? "1 PR requests your review" : `${ready.length} PRs request your review`, ready.length),
+          repos: new Set(ready.map((request) => request.repo)).size,
+          drafts: this.#reviewRequests.length - ready.length,
+          rows: ready.slice(0, REVIEW_PREVIEW_ROWS).map(({ repo, number, title, author }) => ({ repo, number, title, author })),
+        };
+      }
     }
   }
 

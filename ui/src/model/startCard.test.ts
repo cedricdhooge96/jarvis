@@ -390,11 +390,12 @@ describe("rateCardOf", () => {
 });
 
 /** A review item's row on the Reviews start card, as the engine's `review_start::row` writes it. */
-const reviewRow = (n: number, title: string): StartRow => ({
+const reviewRow = (n: number, title: string, read: StartRow["read"] = "new"): StartRow => ({
   ...row(n, { title, flows: [], tier: null, host: null, size: null, risk: null, startsNow: false }),
   item: `acme-api-${n}`,
   flow: "review-request",
   review: true,
+  read,
 });
 
 const reviewItem = (n: number, author: string): [ItemId, Item] => [
@@ -407,17 +408,27 @@ const reviewsFacts = facts({
   batches: { b7: { ...batch, id: "b7", name: "Reviews", source: { type: "reviews" }, repos: ["acme/api"] } },
 });
 
-const reviewsCard = (note: string | null) =>
-  ({ ...sample, id: "b7-1", batch: "b7", item: null, rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5"), reviewRow(497, "Validate the import header")], note, status: "open" }) as StoredQuestion;
+const reviewsCard = (note: string | null, automatic?: Extract<Question, { kind: "start" }>["automatic"]) =>
+  ({
+    ...sample,
+    id: "b7-1",
+    batch: "b7",
+    item: null,
+    rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5", "byRule"), reviewRow(497, "Validate the import header")],
+    note,
+    ...(automatic ? { automatic } : {}),
+    status: "open",
+  }) as StoredQuestion;
 
 describe("the Reviews start card (board R.2)", () => {
   test("a review row counts as a read, not a start", () => {
     const view = startCardOf(reviewsCard("2 new: 2 quick reads"), { ...reviewsFacts, plansFirst: new Set(["acme-api-482"]) })!;
 
-    expect(view).toMatchObject({ shape: "batch", reads: true, head: "START? · BATCH Reviews · 2 PRS", title: "Read these 2 PRs?", counted: 2 });
+    // Board R.2: the head counts the new reads; the time it was asked stands where a batch's repositories would.
+    expect(view).toMatchObject({ shape: "batch", reads: true, head: "START? · Reviews · 1 NEW", place: null, title: "Read these 2 PRs?", counted: 2 });
     // Start reads each PR and starts no Worker: no planner either, and the footer counts reads, not starts or waits.
     expect(view.rows.map((each) => each.plansFirst)).toEqual([false, false]);
-    expect(startFooter(view, reviewsFacts)).toBe("2 reads");
+    expect(startFooter(view, reviewsFacts)).toBe("2 reads · 1 by rule · 1 new");
     // Start selected leaves rows out as on any start card; no row carries a chip pick.
     expect(startAnswer(reviewsCard(null), view, "start-selected", new Set(["acme-api-497"]), new Map(), 0)).toMatchObject({ answer: "Start", leftOut: ["acme-api-497"] });
   });
@@ -430,11 +441,34 @@ describe("the Reviews start card (board R.2)", () => {
     expect(header).toMatchObject({ number: "api #497", author: "teammate-a" });
   });
 
+  test("each review row says how Start reads its PR, the board's Read column", () => {
+    const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(1, "A", "new"), reviewRow(2, "B", "byRule"), reviewRow(3, "C", "kept"), reviewRow(4, "D", "kept")] } as StoredQuestion, reviewsFacts)!;
+
+    expect(view.rows.map((each) => [each.read, each.readWords])).toEqual([
+      ["new", "new read"],
+      ["byRule", "by rule"],
+      ["kept", "kept"],
+      ["kept", "kept"],
+    ]);
+    expect(view.head).toBe("START? · Reviews · 1 NEW");
+    expect(startFooter(view, reviewsFacts)).toBe("4 reads · 2 kept · 1 by rule · 1 new");
+  });
+
+  test("the Send review Automatic line is the card's own fact, not the note's", () => {
+    const api = { approvesIn: ["acme/api"], mergesIn: [] };
+    expect(startCardOf(reviewsCard("2 new: 2 quick reads", api), reviewsFacts)?.automatic).toBe("Send review is Automatic in acme/api. Start reads 2 and approves the lane in acme/api.");
+    const merges = { approvesIn: ["acme/api", "acme/web-app", "acme/engine-core"], mergesIn: ["acme/web-app", "acme/engine-core"] };
+    expect(startCardOf(reviewsCard(null, merges), reviewsFacts)?.automatic).toBe(
+      "Send review is Automatic in acme/api, acme/web-app and acme/engine-core. Start reads 2 and approves the lane in acme/api, acme/web-app and acme/engine-core. Then the bot PRs you approve in acme/web-app and acme/engine-core merge by their Merge step.",
+    );
+    expect(startCardOf(reviewsCard(null), reviewsFacts)?.automatic).toBeNull();
+  });
+
   test("one PR reads in the singular", () => {
     const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(482, "Bump")] } as StoredQuestion, reviewsFacts)!;
 
-    expect(view).toMatchObject({ head: "START? · BATCH Reviews · 1 PR", title: "Read this PR?" });
-    expect(startFooter(view, reviewsFacts)).toBe("1 read");
+    expect(view).toMatchObject({ head: "START? · Reviews · 1 NEW", title: "Read this PR?" });
+    expect(startFooter(view, reviewsFacts)).toBe("1 read · 1 new");
   });
 
   test("a batch's card of Items reads no PRs", () => {

@@ -28,7 +28,7 @@ import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
 import type { Clock } from "../store/clock";
 import type { TransitionEvent } from "../store/transitions";
-import { FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type FixtureName, type StripFixture } from "../transport/fixture";
+import { FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type FixtureName, type FixtureReviewRequest, type StripFixture } from "../transport/fixture";
 import type { FixtureFlows } from "../transport/fixtureViews";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { ShellApi } from "../transport/shell";
@@ -412,8 +412,8 @@ export function seeded({
   issues?: Record<string, FixtureIssue[]>;
   /** The project boards the fake engine's `source.preview` reads, by `owner/number`; none by default. */
   boards?: Record<string, FixtureBoard>;
-  /** How many open PRs request the user's review: the Reviews source's preview counts them; none by default. */
-  reviewRequests?: number;
+  /** The open PRs that request the user's review: the Reviews source's preview reads them; none by default. */
+  reviewRequests?: FixtureReviewRequest[];
   /** The workspace's pause (`workspace.paused`); not paused by default. */
   paused?: Paused | null;
   /** What holds work now (the snapshot's `holds`, board 5.16); none by default. */

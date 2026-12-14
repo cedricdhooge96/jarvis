@@ -26,6 +26,8 @@ import type { RepoView } from "../protocol/generated/RepoView";
 import type { Risk } from "../protocol/generated/Risk";
 import type { RowChoice } from "../protocol/generated/RowChoice";
 import type { Size } from "../protocol/generated/Size";
+import type { StartAutomatic } from "../protocol/generated/StartAutomatic";
+import type { StartRead } from "../protocol/generated/StartRead";
 import type { StartRow } from "../protocol/generated/StartRow";
 import type { StartWait } from "../protocol/generated/StartWait";
 import type { Tier } from "../protocol/generated/Tier";
@@ -167,6 +169,10 @@ export type StartRowView = {
   review: boolean;
   /** A review row's PR author, a bot's login without `[bot]` (board R.2); null on any other row. */
   author: string | null;
+  /** How Start reads a review row's PR (the engine's `StartRow.read`); null on any other row. */
+  read: StartRead | null;
+  /** Board R.2's Read column: "new read", "by rule", "kept"; null on any other row. */
+  readWords: string | null;
 };
 
 /** A start card, as the user reads it. */
@@ -197,7 +203,12 @@ export type StartCardView = {
   others: number;
   /** The Reviews start card (board R.2): every row is a read of a PR, none a start. */
   reads: boolean;
+  /** Board R.2's banner: what Start approves by itself where Send review is Automatic; null when no repository is. */
+  automatic: string | null;
 };
+
+/** Board R.2's Read column. */
+const READ_WORDS: Readonly<Record<StartRead, string>> = { new: "new read", byRule: "by rule", kept: "kept" };
 
 /** "#102", or the id of an Item the board does not hold. */
 function numberOf(id: ItemId, item: StartItem | undefined): string {
@@ -260,6 +271,8 @@ function rowView(row: StartRow, facts: StartFacts): StartRowView {
     assignedTo: row.assignedTo ?? [],
     review,
     author: review ? (item?.requestedReview?.author.replace(/\[bot\]$/, "") ?? null) : null,
+    read: row.read ?? null,
+    readWords: row.read === undefined ? null : READ_WORDS[row.read],
   };
 }
 
@@ -295,6 +308,8 @@ function legacyRowView(id: ItemId, item: StartItem, facts: StartFacts): StartRow
     assignedTo: [],
     review: false,
     author: null,
+    read: null,
+    readWords: null,
   };
 }
 
@@ -303,9 +318,19 @@ function itemCount(count: number): string {
   return `${count} ${count === 1 ? "ITEM" : "ITEMS"}`;
 }
 
-/** "27 PRS", "1 PR". */
-function prCount(count: number): string {
-  return `${count} ${count === 1 ? "PR" : "PRS"}`;
+/** Repositories in the words the engine's own lines use for them, so the banner reads like the confirm card's line. */
+function listed(words: readonly string[]): string {
+  return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
+}
+
+/** Board R.2's banner for `automatic` over `reads` rows; null with none. */
+function automaticLine(automatic: StartAutomatic | undefined, reads: number): string | null {
+  if (automatic === undefined || automatic.approvesIn.length === 0) {
+    return null;
+  }
+  const approves = listed(automatic.approvesIn);
+  const merges = automatic.mergesIn.length === 0 ? "" : ` Then the bot PRs you approve in ${listed(automatic.mergesIn)} merge by their Merge step.`;
+  return `Send review is Automatic in ${approves}. Start reads ${reads} and approves the lane in ${approves}.${merges}`;
 }
 
 /** "Filter: all assignees": whose issues a batch's board source takes (issue #12); null for another source or no batch. */
@@ -323,18 +348,30 @@ function assigneesLine(batch: Batch | null, rows: readonly StartRowView[]): { as
   return { assignees: parts.length > 0 ? parts.join(" · ") : null, others };
 }
 
-/** A batch's card over `rows`. */
-function batchCard(rows: StartRowView[], batchId: BatchId | null, legacy: boolean, note: string | null, plan: string | null, facts: StartFacts): StartCardView {
+/** A batch's card over `rows`; `automatic`, a Reviews card's Send review Automatic fact. */
+function batchCard(
+  rows: StartRowView[],
+  batchId: BatchId | null,
+  legacy: boolean,
+  { note, plan, automatic }: { note: string | null; plan: string | null; automatic?: StartAutomatic },
+  facts: StartFacts,
+): StartCardView {
   const batch = batchId === null ? null : (facts.batches[batchId] ?? null);
   const counted = rows.filter((row) => row.inBatch === null).length;
   const repos = batch?.repos ?? [...new Set(rows.flatMap((row) => facts.items.get(row.item)?.repo ?? []))];
   const reads = rows.length > 0 && rows.every((row) => row.review);
-  const what = reads ? { count: prCount(counted), title: counted === 1 ? "Read this PR?" : `Read these ${counted} PRs?` } : { count: itemCount(counted), title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?` };
+  const name = batch?.name ?? batchId ?? "";
+  const fresh = rows.filter((row) => row.read === "new").length;
+  // Board R.2: the head counts the new reads, and the time it was asked stands in the place: a Reviews batch's
+  // repositories grow with every PR, and the header's run line names them already.
+  const what = reads
+    ? { head: `START? · ${name}${fresh > 0 ? ` · ${fresh} NEW` : ""}`, place: null, title: counted === 1 ? "Read this PR?" : `Read these ${counted} PRs?` }
+    : { head: `START? · BATCH ${name} · ${itemCount(counted)}`, place: repos.join(" · "), title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?` };
   return {
     shape: "batch",
     legacy,
-    head: `START? · BATCH ${batch?.name ?? batchId ?? ""} · ${what.count}`,
-    place: repos.join(" · "),
+    head: what.head,
+    place: what.place,
     title: what.title,
     rows,
     counted,
@@ -342,6 +379,7 @@ function batchCard(rows: StartRowView[], batchId: BatchId | null, legacy: boolea
     plan,
     ...assigneesLine(batch, rows),
     reads,
+    automatic: reads ? automaticLine(automatic, counted) : null,
   };
 }
 
@@ -354,7 +392,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
   if (question.kind === "start") {
     const rows = question.rows.map((row) => rowView(row, facts));
     if (question.batch !== null || question.item === null) {
-      return batchCard(rows, question.batch, false, question.note, null, facts);
+      return batchCard(rows, question.batch, false, { note: question.note, plan: null, ...(question.automatic ? { automatic: question.automatic } : {}) }, facts);
     }
     const item = facts.items.get(question.item);
     const [first] = question.rows;
@@ -370,6 +408,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
       plan: null,
       ...assigneesLine(null, rows),
       reads: false,
+      automatic: null,
     };
   }
   if (question.kind !== "confirm" || !isStartCard(question)) {
@@ -379,7 +418,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
     const item = facts.items.get(id);
     return item ? [legacyRowView(id, item, facts)] : [];
   });
-  return rows.length === 0 ? null : batchCard(rows, startCardBatch(question), true, question.evidence || null, question.draft || null, facts);
+  return rows.length === 0 ? null : batchCard(rows, startCardBatch(question), true, { note: question.evidence || null, plan: question.draft || null }, facts);
 }
 
 /** The flow, model and machine a user picked on a row, each only when picked. */
@@ -410,7 +449,8 @@ function roomWaits(waiting: readonly Pick<StartRowView, "waits" | "host">[], roo
  * one), how many follow their PR (nothing starts for one), and the agents at once of the machines the starts and the
  * rows waiting for a free agent are on ("1 starts now · 1 waits for a free agent · agents at once: 2 on WSL Ubuntu").
  * It follows neither the switches nor the chips, as the button it describes does not: a second rule here would
- * disagree with the dispatch. The Reviews start card's counts its reads ("27 reads", board R.2). Null on a loose Item's
+ * disagree with the dispatch. The Reviews start card's counts its reads by the rows' `read` ("27 reads · 6 kept · 4 by
+ * rule · 17 new", board R.2). Null on a loose Item's
  * card and on an old gate, whose rows name no machine.
  */
 export function startFooter(view: StartCardView, facts: Pick<StartFacts, "hosts">): string | null {
@@ -419,7 +459,10 @@ export function startFooter(view: StartCardView, facts: Pick<StartFacts, "hosts"
   }
   if (view.reads) {
     // Board R.2: a read takes no agent place and waits on no machine, so the starts' words would all be false.
-    return verb(view.counted, "read", "reads");
+    const kept = view.rows.filter((row) => row.inBatch === null);
+    const count = (read: StartRead) => kept.filter((row) => row.read === read).length;
+    const parts = [`${count("kept")} kept`, `${count("byRule")} by rule`, `${count("new")} new`].filter((part) => !part.startsWith("0 "));
+    return [verb(view.counted, "read", "reads"), ...parts].join(" · ");
   }
   const counted = view.rows.filter((row) => row.inBatch === null);
   const starts = counted.filter((row) => row.follows === null && !row.resumes);
