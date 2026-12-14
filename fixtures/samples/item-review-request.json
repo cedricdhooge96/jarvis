@@ -27,11 +27,15 @@
     "changes": {
       "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
       "kind": "bump",
-      "lines": 14,
+      "additions": 10,
+      "deletions": 4,
+      "files": 2,
       "filesComplete": true,
       "botCommitsOnly": true,
       "major": false,
-      "security": false
+      "security": false,
+      "bumpFiles": "manifestAndLock",
+      "devDependencies": false
     },
     "read": {
       "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",

@@ -248,7 +248,7 @@ fn facts_hold(review: &RequestedReview) -> Option<LaneHold> {
         ChangeKind::Docs | ChangeKind::Tests => LANE_SIZE_CAP,
         ChangeKind::Other => return unread,
     };
-    (changes.lines > cap).then_some(LaneHold::OverSizeCap)
+    (changes.lines() > cap).then_some(LaneHold::OverSizeCap)
 }
 
 /// Whether review item `item` is in the fast lane now.
@@ -381,7 +381,8 @@ mod tests {
         review.author_is_bot = false;
         let changes = review.changes.as_mut().unwrap();
         changes.kind = kind;
-        changes.lines = lines;
+        changes.additions = lines;
+        changes.deletions = 0;
         changes.bot_commits_only = false;
         changes.major = None;
         changes.security = None;
@@ -426,11 +427,12 @@ mod tests {
     #[test]
     fn a_bump_over_3000_lines_is_held() {
         let mut item = bump();
-        changes(&mut item).lines = BUMP_SIZE_CAP + 1;
+        changes(&mut item).deletions = 0;
+        changes(&mut item).additions = BUMP_SIZE_CAP + 1;
 
         assert_eq!(lane(&item), Some(Lane::Held(LaneHold::OverSizeCap)));
 
-        changes(&mut item).lines = BUMP_SIZE_CAP;
+        changes(&mut item).additions = BUMP_SIZE_CAP;
         assert_eq!(lane(&item), Some(Lane::In));
     }
 

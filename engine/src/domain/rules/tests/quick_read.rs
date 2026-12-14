@@ -46,11 +46,15 @@ fn code_facts(head: &str) -> ChangeFacts {
     ChangeFacts {
         head: head.to_owned(),
         kind: ChangeKind::Other,
-        lines: 40,
+        additions: 30,
+        deletions: 10,
+        files: 1,
         files_complete: true,
         bot_commits_only: false,
         major: None,
         security: None,
+        bump_files: None,
+        dev_dependencies: None,
     }
 }
 

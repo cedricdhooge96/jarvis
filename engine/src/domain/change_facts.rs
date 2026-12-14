@@ -44,8 +44,13 @@ pub struct ChangeFacts {
     pub head: String,
     /// What kind of change it is.
     pub kind: ChangeKind,
-    /// The changed lines, additions plus deletions.
-    pub lines: u32,
+    /// The lines added.
+    pub additions: u32,
+    /// The lines removed.
+    pub deletions: u32,
+    /// GitHub's count of the changed files (`changedFiles`), also when the list was not read
+    /// whole.
+    pub files: u32,
     /// Every changed file was read (the list is as long as the PR's `changedFiles`).
     pub files_complete: bool,
     /// Every commit of the PR is the bot's, as GitHub signed it, and the whole list was read.
@@ -63,6 +68,37 @@ pub struct ChangeFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub security: Option<bool>,
+    /// Which files a bump changes; none when it is no bump.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bump_files: Option<BumpFiles>,
+    /// A bump changes development dependencies only (Maven's test scope among them), from the
+    /// bot's signed `dependency-type:` lines; none when not a bump, not every commit is the
+    /// bot's, or a commit has no such line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dev_dependencies: Option<bool>,
+}
+
+impl ChangeFacts {
+    /// The changed lines, additions plus deletions: what the fast lane's size caps weigh.
+    #[must_use]
+    pub fn lines(&self) -> u32 {
+        self.additions.saturating_add(self.deletions)
+    }
+}
+
+/// Which files a bump changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum BumpFiles {
+    /// Lock files only.
+    Lock,
+    /// Manifests only (a Maven or Gradle bump has no lock file).
+    Manifest,
+    /// Manifests and lock files.
+    ManifestAndLock,
 }
 
 /// The file names of a dependency bump, matched in any folder; `requirements*.txt` too
@@ -91,6 +127,24 @@ pub(crate) const LOCK_AND_MANIFEST_FILES: &[&str] = &[
     "build.gradle",
     "build.gradle.kts",
 ];
+
+/// The lock files of [`LOCK_AND_MANIFEST_FILES`]; every other name there is a manifest.
+const LOCK_FILES: &[&str] = &[
+    "Cargo.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Gemfile.lock",
+    "go.sum",
+    "poetry.lock",
+    "Pipfile.lock",
+    "composer.lock",
+];
+
+/// The key of a Dependabot commit trailer's line that names a dependency's kind
+/// (`direct:production`, `direct:development`, `indirect`).
+const DEPENDENCY_TYPE: &str = "dependency-type:";
 
 /// The files an agent tool reads as its instructions (lower case): text that steers an agent
 /// is no plain documentation, whatever its extension.
@@ -259,18 +313,24 @@ fn is_test_name(stem: &str) -> bool {
 /// was read whole (see [`ChangeFacts`]).
 #[must_use]
 pub(crate) fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeFacts {
-    let lines = files.files.iter().fold(0_u32, |sum, file| {
-        sum.saturating_add(file.additions)
-            .saturating_add(file.deletions)
-    });
+    let sum = |count: fn(&ChangedFile) -> u32| {
+        files
+            .files
+            .iter()
+            .fold(0_u32, |sum, file| sum.saturating_add(count(file)))
+    };
     let unknown = ChangeFacts {
         head: files.head.clone(),
         kind: ChangeKind::Other,
-        lines,
+        additions: sum(|file| file.additions),
+        deletions: sum(|file| file.deletions),
+        files: files.changed_files,
         files_complete: false,
         bot_commits_only: false,
         major: None,
         security: None,
+        bump_files: None,
+        dev_dependencies: None,
     };
     if files.head != review.head {
         return unknown;
@@ -295,6 +355,10 @@ pub(crate) fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeF
     if kind != ChangeKind::Bump {
         return facts;
     }
+    facts.bump_files = Some(bump_files(&files.files));
+    facts.dev_dependencies = bot_commits_only
+        .then(|| development_only(&files.commits))
+        .flatten();
     let updates = bot_commits_only
         .then(|| update_kinds(&files.commits))
         .flatten();
@@ -321,6 +385,35 @@ fn is_the_bots(commit: &PrCommit, bot: &str) -> bool {
             .is_some_and(|login| login.strip_suffix("[bot]").unwrap_or(login) == bot)
     };
     is_bot(&commit.signed_by_github_for) && is_bot(&commit.author_login)
+}
+
+/// Which files bump `files` changes, each a lock or manifest file.
+fn bump_files(files: &[ChangedFile]) -> BumpFiles {
+    let is_lock = |file: &ChangedFile| {
+        let name = file.path.rsplit('/').next().unwrap_or_default();
+        LOCK_FILES.contains(&name)
+    };
+    match (files.iter().any(is_lock), files.iter().all(is_lock)) {
+        (true, true) => BumpFiles::Lock,
+        (true, false) => BumpFiles::ManifestAndLock,
+        (false, _) => BumpFiles::Manifest,
+    }
+}
+
+/// Whether every dependency of `commits` is a development one, from every commit's
+/// `dependency-type:` lines; none when a commit has no such line.
+fn development_only(commits: &[PrCommit]) -> Option<bool> {
+    let mut development = true;
+    for commit in commits {
+        let mut lines = commit
+            .message
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(DEPENDENCY_TYPE))
+            .peekable();
+        lines.peek()?;
+        development &= lines.all(|value| value.trim().ends_with(":development"));
+    }
+    Some(development)
 }
 
 /// The kind of a change of `files`: a bump when every path is a lock or manifest file, docs or
@@ -429,7 +522,7 @@ mod tests {
         let facts = change_facts(&request(), &bump());
         assert_eq!(facts.kind, ChangeKind::Bump);
         assert_eq!(facts.head, HEAD);
-        assert_eq!(facts.lines, 14);
+        assert_eq!(facts.lines(), 14);
         assert!(facts.files_complete);
         assert!(facts.bot_commits_only);
         assert_eq!(facts.major, Some(false));
@@ -559,6 +652,13 @@ mod tests {
     }
 
     #[test]
+    fn every_lock_file_is_a_lock_or_manifest_file() {
+        for name in LOCK_FILES {
+            assert!(LOCK_AND_MANIFEST_FILES.contains(name), "{name}");
+        }
+    }
+
+    #[test]
     fn requirements_txt_is_not_docs() {
         assert_eq!(
             kind_of_path("requirements.txt", ChangeType::Modified),
@@ -639,6 +739,82 @@ mod tests {
         assert_eq!(change_facts(&request(), &files).kind, ChangeKind::Other);
         files.files[1].change_type = ChangeType::Added;
         assert_eq!(change_facts(&request(), &files).kind, ChangeKind::Docs);
+    }
+
+    /// The desk's lane row says which files a bump changes (board R.3).
+    #[test]
+    fn a_bump_says_which_files_it_changes() {
+        let facts = change_facts(&request(), &bump());
+        assert_eq!(facts.bump_files, Some(BumpFiles::ManifestAndLock));
+
+        let mut files = bump();
+        files.changed_files = 1;
+        files.files = vec![file("Cargo.lock")];
+        assert_eq!(
+            change_facts(&request(), &files).bump_files,
+            Some(BumpFiles::Lock)
+        );
+
+        files.files = vec![file("services/pom.xml")];
+        assert_eq!(
+            change_facts(&request(), &files).bump_files,
+            Some(BumpFiles::Manifest)
+        );
+    }
+
+    #[test]
+    fn a_change_that_is_no_bump_has_no_bump_files() {
+        let mut files = bump();
+        files.files = vec![file("README.md"), file("docs/guide.md")];
+        let facts = change_facts(&request(), &files);
+        assert_eq!(facts.kind, ChangeKind::Docs);
+        assert_eq!(facts.bump_files, None);
+        assert_eq!(facts.dev_dependencies, None);
+    }
+
+    /// The desk's lane row says "+2 −2" and "3 files" (board R.3): the two counts apart, and
+    /// GitHub's count of the files, also when the list was not read whole.
+    #[test]
+    fn the_facts_carry_additions_deletions_and_the_file_count() {
+        let facts = change_facts(&request(), &bump());
+        assert_eq!((facts.additions, facts.deletions, facts.files), (10, 4, 2));
+        assert_eq!(facts.lines(), 14);
+
+        let mut files = bump();
+        files.changed_files = 3;
+        assert_eq!(change_facts(&request(), &files).files, 3);
+    }
+
+    /// Dependabot's signed `dependency-type:` lines say whether a bump changes only development
+    /// dependencies (Maven's test scope among them).
+    #[test]
+    fn a_development_bump_says_so() {
+        assert_eq!(
+            change_facts(&request(), &bump()).dev_dependencies,
+            Some(false)
+        );
+
+        let mut files = bump();
+        files.commits[0].message = trailer(&["version-update:semver-minor"])
+            .replace("direct:production", "direct:development");
+        assert_eq!(
+            change_facts(&request(), &files).dev_dependencies,
+            Some(true)
+        );
+    }
+
+    /// Only GitHub's signature makes a commit's lines the bot's: a person's commit reads no
+    /// dependency type.
+    #[test]
+    fn a_persons_commit_reads_no_dependency_type() {
+        let mut files = bump();
+        files.commits[0].signed_by_github_for = None;
+        assert_eq!(change_facts(&request(), &files).dev_dependencies, None);
+
+        let mut files = bump();
+        files.commits[0].message =
+            "Bump serde\n\nupdate-type: version-update:semver-patch\n".to_owned();
+        assert_eq!(change_facts(&request(), &files).dev_dependencies, None);
     }
 
     #[derive(serde::Deserialize)]

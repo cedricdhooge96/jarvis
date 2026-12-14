@@ -509,11 +509,15 @@ fn a_read_by_rule_is_not_stored_before_start() {
     review.changes = Some(ChangeFacts {
         head: HEAD.to_owned(),
         kind: ChangeKind::Bump,
-        lines: 14,
+        additions: 14,
+        deletions: 0,
+        files: 2,
         files_complete: true,
         bot_commits_only: true,
         major: Some(false),
         security: Some(false),
+        bump_files: Some(crate::domain::change_facts::BumpFiles::ManifestAndLock),
+        dev_dependencies: Some(false),
     });
     let next = settle(&state, &inbox).unwrap().state.unwrap();
     let Question::Start { note, .. } = &next.questions[&qid("b1-1")] else {
@@ -550,11 +554,15 @@ fn each_row_says_how_start_reads_its_pr() {
     review.changes = Some(ChangeFacts {
         head: HEAD.to_owned(),
         kind: ChangeKind::Bump,
-        lines: 14,
+        additions: 14,
+        deletions: 0,
+        files: 2,
         files_complete: true,
         bot_commits_only: true,
         major: Some(false),
         security: Some(false),
+        bump_files: Some(crate::domain::change_facts::BumpFiles::ManifestAndLock),
+        dev_dependencies: Some(false),
     });
     let by_rule = crate::domain::quick_read::by_rule(&state.items[&item_id("acme-api-1")], &now());
     review_mut(&mut state, "acme-api-3").read = by_rule;

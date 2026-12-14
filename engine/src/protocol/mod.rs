@@ -3838,9 +3838,11 @@ mod tests {
         // `automatic` (`StartAutomatic`), and `SourcePreview`'s `repos`, `drafts` and `rows`
         // (`ReviewRequestRow`); fix round 2: `StartRow.newRow` and the `start` Question's `since`; fix round 3:
         // the `automatic` doc names the Merge step too.
+        // Task 14: `ChangeFacts`' `additions`, `deletions` and `files` (in place of `lines`),
+        // `bumpFiles` (`BumpFiles`) and `devDependencies`, the desk's lane rows.
         (
             50,
-            "2842dac1a91248cb9ed0fa7b0038b6dfd42d50a3d2ffb573142ea43373df7581",
+            "0c89513cd1d2ff4640b7b392150fa2b3266aaeeabb822115041cff2d73fc0346",
         ),
     ];
 
