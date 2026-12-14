@@ -34,7 +34,7 @@ function childKeys(text, key) {
 
 test("the_scan_reads_every_workflow", () => {
   const names = WORKFLOWS.map((workflow) => workflow.name);
-  for (const name of ["app.yml", "cleanup.yml", "helpers.yml", "pages.yml", "release.yml"]) assert.ok(names.includes(name), name);
+  for (const name of ["app.yml", "cleanup.yml", "helpers.yml", "pages.yml", "release.yml", "retry-runner.yml"]) assert.ok(names.includes(name), name);
 });
 
 test("every_runs_on_is_a_hosted_label", () => {
@@ -582,4 +582,16 @@ test("playwright_runs_four_workers_on_the_hosted_runner", () => {
   assert.equal(of({ CI: "true" }), 2, "unset: two in CI");
   assert.equal(of({}), undefined, "unset: the default on a developer's machine");
   assert.match(readFileSync(join(ROOT, "ui", "playwright.gateway.config.ts"), "utf8"), /workers: 1,/, "the gateway run stays one worker: a pairing is shared state");
+});
+
+// A real failure re-run by a machine would hide it and spend the run's 50 re-runs.
+test("retry_runner_re_runs_only_a_job_that_never_got_a_runner_and_stops_at_its_cap", () => {
+  const retry = WORKFLOWS.find((workflow) => workflow.name === "retry-runner.yml")?.text;
+  assert.ok(retry, "retry-runner.yml");
+  assert.match(retry, /^ {4}workflows: \[app, release\]$/m);
+  assert.match(retry, /if: github\.event\.workflow_run\.conclusion == 'failure'/);
+  assert.match(retry, /\(\.steps \| length\) == 0 and \(\.runner_name \/\/ ""\) == ""/);
+  assert.match(retry, /if \[ "\$other" -gt 0 \] \|\| \[ "\$unacquired" -eq 0 \]; then/);
+  assert.match(retry, /MAX_ATTEMPTS: \d+/);
+  assert.match(retry, /gh run rerun "\$RUN_ID" --failed/);
 });

@@ -1,0 +1,72 @@
+name: retry-runner
+
+# Since late November 2026 GitHub's hosted macOS arm64 pool often has no runner for a job: GitHub
+# cancels it after about 15 minutes in the queue, before any step, with "The job was not acquired
+# by Runner of type hosted even after multiple attempts" (community discussion 211885; GitHub
+# expects more capacity over January and February 2027). No setting lengthens that wait, and
+# `timeout-minutes` counts only once a job runs, so no step inside app.yml or release.yml can wait
+# longer. This workflow re-runs such a run's failed jobs instead, as a person pressed "Re-run failed
+# jobs": the jobs that passed keep their outputs, so release.yml's `bump` job keeps its version
+# commit and tag (release.yml's head says why "Re-run all jobs" would fail there).
+#
+# - Only a job GitHub never gave a runner is re-run: cancelled, no steps and no runner name. Any
+#   other failed or cancelled job stops the retries, so a real failure is never retried.
+# - The job re-runs, waits and reads again itself, up to `MAX_ATTEMPTS` attempts of the run.
+#   Reports differ on whether a re-run started with this workflow's own token raises a new
+#   `workflow_run` event; the loop does not depend on it, and the cap counts the run's attempts, not
+#   this job's turns, so a second event for the same run can never pass the cap either.
+# - Rejected: `macos-15-intel`, which other projects report as also cancelled and which cannot run
+#   the arm64 helper build that helpers.yml checks; our own or a paid Mac pool, against the
+#   hosted-runner decision of 2026-12-02.
+on:
+  workflow_run:
+    workflows: [app, release]
+    types: [completed]
+
+# One retry loop per run: a second event for the same run waits, then reads the attempt it left.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    # Six attempts of about 15 minutes in the queue each, plus the jobs that then run.
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      MAX_ATTEMPTS: 6
+    steps:
+      - name: Re-run the jobs that never got a runner
+        run: |
+          set -euo pipefail
+          while :; do
+            # The newest attempt's jobs only: an earlier attempt's cancelled job is already re-run.
+            jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate --jq '.jobs[]')
+            unacquired=$(jq -s '[.[] | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.runner_name // "") == "")] | length' <<<"$jobs")
+            other=$(jq -s '[.[] | select((.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") and ((.steps | length) > 0 or (.runner_name // "") != ""))] | length' <<<"$jobs")
+            attempt=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+            echo "attempt $attempt: $unacquired job(s) got no runner, $other other failed job(s)"
+            if [ "$other" -gt 0 ] || [ "$unacquired" -eq 0 ]; then
+              echo "Nothing to retry: only a job that never got a runner is re-run."
+              exit 0
+            fi
+            if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+              echo "::error::The run reached $MAX_ATTEMPTS attempts and a job still got no runner. Re-run its failed jobs later."
+              exit 1
+            fi
+            gh run rerun "$RUN_ID" --failed
+            # The re-run's attempt must exist before the watch, or the watch reads the ended one.
+            until [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)" -gt "$attempt" ]; do sleep 10; done
+            gh run watch "$RUN_ID" --interval 60 > /dev/null || true
+          done
