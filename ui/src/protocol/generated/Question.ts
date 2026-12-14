@@ -354,6 +354,11 @@ note: string | null,
  */
 automatic?: StartAutomatic, 
 /**
+ * On the Reviews start card, when the batch's newest Start was pressed: board R.2's
+ * "since HH:MM". Absent before the first Start and on any other card.
+ */
+since?: Timestamp, 
+/**
  * When it was asked; an answer quotes it.
  */
 askedAt: Timestamp, } | { "kind": "draft", 

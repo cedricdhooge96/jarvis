@@ -23,7 +23,7 @@ use super::flow_step::BuiltInStep;
 use super::quick_read;
 use super::review_items::{ReviewListing, ReviewStart, is_review_item};
 use super::review_write::ReviewEvent;
-use super::start_card::{self, Admission, GateStep};
+use super::start_card::{self, Admission, CardExtra, GateStep};
 use super::{
     Class, HudState, InboxDoc, InboxId, Item, ItemId, Question, QuestionId, RepoName, Source,
     StartAutomatic, StartRead, StartRow, Timestamp,
@@ -143,6 +143,7 @@ fn row(id: &ItemId, item: &Item, now: &Timestamp) -> StartRow {
         assigned_to: Vec::new(),
         review: true,
         read: Some(read_of(item, now)),
+        new_row: is_new(item),
     }
 }
 
@@ -208,16 +209,16 @@ pub(crate) fn note(rows: &[StartRow], new: usize, kept: usize, by_rule: usize) -
     format!("{}: {}", head.join(", "), parts.join(", "))
 }
 
-/// The note and the Send review Automatic fact of a card over `rows` in `state` (with
-/// `inbox`): the reads kept and by rule counted from the rows' `read` (nothing stored); then the
-/// rows' repositories whose Send review step is Automatic now (their lane approves by itself
-/// after Start), and of those the ones whose Merge step is Automatic too. None when no
-/// repository is on Automatic.
-fn card_note(
+/// What a card over `rows` in `state` (with `inbox`) holds beside them: its note, the reads
+/// kept and by rule counted from the rows' `read` (nothing stored); the rows' repositories
+/// whose Send review step is Automatic now (their lane approves by itself after Start) and
+/// those whose Merge step is (the bot PRs the user approves there merge), none when neither;
+/// and the time of the batch's newest Start ([`last_start`]).
+fn card_extra(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: &[StartRow],
-) -> (String, Option<StartAutomatic>) {
+) -> CardExtra {
     let items: Vec<&Item> = rows
         .iter()
         .filter_map(|row| state.items.get(&row.item))
@@ -236,18 +237,32 @@ fn card_note(
             .collect()
     };
     let approves_in = automatic(BuiltInStep::SendReview);
-    let merges_in: Vec<RepoName> = automatic(BuiltInStep::Merge)
-        .into_iter()
-        .filter(|repo| approves_in.contains(repo))
-        .collect();
-    let new = items.iter().filter(|item| is_new(item)).count();
+    let merges_in = automatic(BuiltInStep::Merge);
+    let new = rows.iter().filter(|row| row.new_row).count();
     let reads = |read: StartRead| rows.iter().filter(|row| row.read == Some(read)).count();
     let note = note(rows, new, reads(StartRead::Kept), reads(StartRead::ByRule));
-    let automatic = (!approves_in.is_empty()).then_some(StartAutomatic {
+    let automatic = (!approves_in.is_empty() || !merges_in.is_empty()).then_some(StartAutomatic {
         approves_in,
         merges_in,
     });
-    (note, automatic)
+    CardExtra {
+        note: Some(note),
+        automatic,
+        since: last_start(state),
+    }
+}
+
+/// When the Reviews batch's newest Start was pressed: the newest `started` of its items. Only
+/// the first Start's card is kept, so the items, not the cards, hold the time.
+fn last_start(state: &HudState) -> Option<Timestamp> {
+    let batch = state.workspace.live()?.id.clone();
+    state
+        .items
+        .values()
+        .filter(|item| item.batch.as_ref() == Some(&batch))
+        .filter_map(|item| item.requested_review.as_ref()?.started.as_ref())
+        .map(|start| start.at.clone())
+        .max()
 }
 
 /// Takes the Reviews batch's answered cards out of `state` but the first Start's: the items
@@ -280,7 +295,7 @@ pub(crate) fn card(
         }
         return GateStep::NoRows;
     }
-    let (note, automatic) = card_note(state, inbox, &rows);
+    let extra = card_extra(state, inbox, &rows);
     let on_the_open_card = |item: &ItemId| {
         open.iter().any(|id| {
             matches!(&state.questions[id], Question::Start { rows, .. }
@@ -291,7 +306,7 @@ pub(crate) fn card(
         .iter()
         .any(|row| !on_the_open_card(&row.item) && state.items.get(&row.item).is_some_and(is_new));
     if new {
-        let step = start_card::ask(state, inbox, rows, (Some(note), automatic), now);
+        let step = start_card::ask(state, inbox, rows, extra, now);
         drop_answered_cards(state, inbox);
         return step;
     }
@@ -305,12 +320,14 @@ pub(crate) fn card(
         rows: open_rows,
         note: open_note,
         automatic: open_automatic,
+        since: open_since,
         ..
     }) = state.questions.get_mut(&kept)
     {
         *open_rows = rows;
-        *open_note = Some(note);
-        *open_automatic = automatic;
+        *open_note = extra.note;
+        *open_automatic = extra.automatic;
+        *open_since = extra.since;
     }
     GateStep::Kept
 }

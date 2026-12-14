@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`, `StartRow.read` (`StartRead`) and the `start` Question's `automatic` (`StartAutomatic`), and the Reviews preview's `SourcePreview` `repos`, `drafts` and `rows` (`ReviewRequestRow`); the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`, `StartRow.read` (`StartRead`), `StartRow.newRow`, and the `start` Question's `automatic` (`StartAutomatic`) and `since`, and the Reviews preview's `SourcePreview` `repos`, `drafts` and `rows` (`ReviewRequestRow`); the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -3836,10 +3836,10 @@ mod tests {
         // `allDone` doc; fix round 1: `RoundView.endedCount`.
         // Task 6b fix round 1: `StartRow.read` (`StartRead`), the `start` Question's
         // `automatic` (`StartAutomatic`), and `SourcePreview`'s `repos`, `drafts` and `rows`
-        // (`ReviewRequestRow`).
+        // (`ReviewRequestRow`); fix round 2: `StartRow.newRow` and the `start` Question's `since`.
         (
             50,
-            "825f1eb35e3755c950289796d20c879d7e0398e7295802d5f20308a0c02f4dc2",
+            "6b4adcd13b25eb9d1dc4af3d49d6aee5701f9761f8ca2287b740f9119b069a72",
         ),
     ];
 

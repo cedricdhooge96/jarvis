@@ -100,4 +100,9 @@ review?: boolean,
  * the card's note (`review_start::read_of`), so the column and the counts never disagree.
  * Absent on every other row.
  */
-read?: StartRead, };
+read?: StartRead, 
+/**
+ * A review row no answered card listed in its request round (`review_start::is_new`): a new
+ * PR or the author's new request, which board R.2's head counts. Absent on every other row.
+ */
+newRow?: boolean, };

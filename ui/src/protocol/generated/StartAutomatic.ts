@@ -2,10 +2,11 @@
 import type { RepoName } from "./RepoName";
 
 /**
- * The repositories of a Reviews start card's rows whose Send review step is Automatic now
- * (board R.2's banner): Start approves their fast lane by itself, and in those whose Merge step
- * is Automatic too the bot PRs then merge. A field, not words in the note, so Start reads it
- * back for each row's `automatic` and the HUD draws it as its own line.
+ * The repositories of a Reviews start card's rows whose Send review step or Merge step is
+ * Automatic now (board R.2's banner): Start approves the fast lane by itself only in
+ * `approves_in`, and the bot PRs the user approves merge by their Merge step in `merges_in`,
+ * whatever Send review says there. A field, not words in the note, so Start reads it back for
+ * each row's `automatic` and the HUD draws it as its own line.
  */
 export type StartAutomatic = { 
 /**
@@ -13,6 +14,6 @@ export type StartAutomatic = {
  */
 approvesIn: Array<RepoName>, 
 /**
- * Of those, the ones whose bot PRs then merge by their Merge step.
+ * The repositories whose Merge step is Automatic: the bot PRs approved there merge by it.
  */
 mergesIn: Array<RepoName>, };

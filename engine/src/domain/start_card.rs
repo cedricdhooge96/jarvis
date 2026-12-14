@@ -533,6 +533,7 @@ fn row(
         assigned_to: item.assigned_to_others.clone(),
         review: false,
         read: None,
+        new_row: false,
     }
 }
 
@@ -591,6 +592,7 @@ fn rows(
                 assigned_to: Vec::new(),
                 review: false,
                 read: None,
+                new_row: false,
             }
         }));
     }
@@ -699,7 +701,26 @@ fn same_rows(left: &[StartRow], right: &[StartRow]) -> bool {
     key(left) == key(right)
 }
 
-/// Asks the card of `rows` (and `note`) in `state` at `now`. An open old gate (a `confirm` a
+/// What a start card holds beside its rows: its note, and the Reviews start card's facts
+/// (`automatic`, `since`), none on any other card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct CardExtra {
+    pub note: Option<String>,
+    pub automatic: Option<StartAutomatic>,
+    pub since: Option<Timestamp>,
+}
+
+impl CardExtra {
+    /// A batch's card with `note` alone.
+    pub(super) fn note(note: Option<String>) -> Self {
+        Self {
+            note,
+            ..Self::default()
+        }
+    }
+}
+
+/// Asks the card of `rows` (and `extra`) in `state` at `now`. An open old gate (a `confirm` a
 /// store of schema 7 held, not answered) is kept as it was asked. A replaceable card
 /// ([`replaceable_gates`]) that lists the same Items ([`same_rows`]) is kept, its rows and note
 /// refreshed in place (its id and `askedAt` stay). Otherwise a new `<batch>-<k>` `start`
@@ -709,7 +730,7 @@ pub(super) fn ask(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: Vec<StartRow>,
-    (note, automatic): (Option<String>, Option<StartAutomatic>),
+    extra: CardExtra,
     now: &Timestamp,
 ) -> GateStep {
     let open = replaceable_gates(state, inbox);
@@ -727,12 +748,14 @@ pub(super) fn ask(
             rows: open_rows,
             note: open_note,
             automatic: open_automatic,
+            since: open_since,
             ..
         }) = state.questions.get_mut(&same)
         {
             *open_rows = rows;
-            *open_note = note;
-            *open_automatic = automatic;
+            *open_note = extra.note;
+            *open_automatic = extra.automatic;
+            *open_since = extra.since;
         }
         return GateStep::Kept;
     }
@@ -755,8 +778,9 @@ pub(super) fn ask(
             batch: Some(batch),
             item: None,
             rows,
-            note,
-            automatic,
+            note: extra.note,
+            automatic: extra.automatic,
+            since: extra.since,
             asked_at: now.clone(),
         },
     );
@@ -818,7 +842,7 @@ fn first_card(
         }
         return GateStep::NoRows;
     }
-    ask(state, inbox, rows, (facts.note.clone(), None), now)
+    ask(state, inbox, rows, CardExtra::note(facts.note.clone()), now)
 }
 
 /// What a batch's `startAgain` asks (Ruling R31): after its first card was answered Not now
@@ -1013,6 +1037,7 @@ fn loose_cards_of(
                         rows: vec![row],
                         note: facts.note.clone(),
                         automatic: None,
+                        since: None,
                         asked_at: now.clone(),
                     },
                 );
@@ -1096,7 +1121,7 @@ pub(crate) fn later_gate(
         return GateStep::NoRows;
     }
     let rows = rows(state, inbox, &todo, &prs, false, facts);
-    ask(state, inbox, rows, (facts.note.clone(), None), now)
+    ask(state, inbox, rows, CardExtra::note(facts.note.clone()), now)
 }
 
 /// The open start card of the batch `state` views, refreshed (its rows' Tier, machine and
@@ -1751,6 +1776,7 @@ mod tests {
             rows: Vec::new(),
             note: None,
             automatic: None,
+            since: None,
             asked_at: now(),
         };
         let old: Question = serde_json::from_value(json!({
@@ -1774,6 +1800,7 @@ mod tests {
             rows: Vec::new(),
             note: None,
             automatic: None,
+            since: None,
             asked_at: now(),
         };
         assert!(!is_gate(

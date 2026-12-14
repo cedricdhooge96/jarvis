@@ -767,3 +767,59 @@ fn start_skips_a_row_that_no_longer_waits() {
             .is_some()
     );
 }
+
+// Task 6b fix round 2: board R.2's head counts the new rows since the batch's last Start.
+
+/// Each row says whether it is new on this card (no answered card listed it in its request
+/// round), and a card before any Start names no time.
+#[test]
+fn each_row_says_whether_it_is_new_and_no_start_names_no_time() {
+    let (card, state, _) = carded();
+    let Question::Start { rows, since, .. } = &state.questions[&card] else {
+        panic!();
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.new_row).collect::<Vec<_>>(),
+        [true, true]
+    );
+    assert_eq!(since, &None);
+}
+
+/// After a Start, the next card marks only the PR no card listed as new, and names the time of
+/// that Start.
+#[test]
+fn the_next_card_names_the_last_start_and_only_its_new_rows() {
+    let (card, state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, &card, "Start", &["acme-api-2"]);
+    let mut next = patch.state.unwrap();
+    listed_too(&mut next, 3);
+
+    let asked = settle(&next, &inbox).unwrap();
+
+    let card = asked.asked.first().cloned().unwrap();
+    let Question::Start { rows, since, .. } = &asked.state.as_ref().unwrap().questions[&card]
+    else {
+        panic!();
+    };
+    let new: Vec<(String, bool)> = rows
+        .iter()
+        .map(|row| (row.item.to_string(), row.new_row))
+        .collect();
+    assert_eq!(
+        new,
+        [
+            ("acme-api-2".to_owned(), false),
+            ("acme-api-3".to_owned(), true)
+        ]
+    );
+    let started = next.items[&item_id("acme-api-1")]
+        .requested_review
+        .as_ref()
+        .unwrap()
+        .started
+        .as_ref()
+        .unwrap()
+        .at
+        .clone();
+    assert_eq!(since.as_ref(), Some(&started));
+}

@@ -385,6 +385,11 @@ pub struct StartRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read: Option<StartRead>,
+    /// A review row no answered card listed in its request round (`review_start::is_new`): a new
+    /// PR or the author's new request, which board R.2's head counts. Absent on every other row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub new_row: bool,
 }
 
 /// How Start reads a review row's PR: a new quick read, a read by rule from the change facts
@@ -401,17 +406,18 @@ pub enum StartRead {
     Kept,
 }
 
-/// The repositories of a Reviews start card's rows whose Send review step is Automatic now
-/// (board R.2's banner): Start approves their fast lane by itself, and in those whose Merge step
-/// is Automatic too the bot PRs then merge. A field, not words in the note, so Start reads it
-/// back for each row's `automatic` and the HUD draws it as its own line.
+/// The repositories of a Reviews start card's rows whose Send review step or Merge step is
+/// Automatic now (board R.2's banner): Start approves the fast lane by itself only in
+/// `approves_in`, and the bot PRs the user approves merge by their Merge step in `merges_in`,
+/// whatever Send review says there. A field, not words in the note, so Start reads it back for
+/// each row's `automatic` and the HUD draws it as its own line.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub struct StartAutomatic {
     /// The repositories whose fast lane Start approves by itself.
     pub approves_in: Vec<RepoName>,
-    /// Of those, the ones whose bot PRs then merge by their Merge step.
+    /// The repositories whose Merge step is Automatic: the bot PRs approved there merge by it.
     pub merges_in: Vec<RepoName>,
 }
 
@@ -723,6 +729,11 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         automatic: Option<StartAutomatic>,
+        /// On the Reviews start card, when the batch's newest Start was pressed: board R.2's
+        /// "since HH:MM". Absent before the first Start and on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        since: Option<Timestamp>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },

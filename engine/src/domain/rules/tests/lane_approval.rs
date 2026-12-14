@@ -862,29 +862,46 @@ fn on_automatic_the_start_card_says_so() {
     assert_eq!(note.as_deref(), Some("2 new: 2 reads kept"));
 }
 
-/// A repository whose Merge step is Automatic but whose Send review step is not is no part of
-/// the fact: nothing is approved there by itself, so nothing merges by it.
+/// Board R.2: a repository whose Merge step is Automatic is named for its merges whatever its
+/// Send review step says, but Start approves nothing by itself there: its row's Start record is
+/// not automatic.
 #[test]
-fn on_automatic_merge_alone_the_start_card_names_nothing() {
+fn on_automatic_merge_alone_the_card_names_the_merge_and_start_approves_nothing() {
     let (mut state, mut inbox) = two_rows();
     for item in [API, WEB] {
         let review = review_mut(&mut state, item);
         review.started = None;
         review.listed_at = None;
     }
+    automatic_in(&mut inbox, "acme/api", &["sendReview"]);
     automatic_in(&mut inbox, "acme/web-app", &["merge"]);
     let mut after = crate::domain::batch_view::view(&state, &Focus::Batch(first_batch()));
 
     crate::domain::review_start::card(&mut after, &inbox, &now());
 
-    let automatic = after
+    let (id, question) = after
         .questions
-        .values()
-        .find_map(|question| match question {
-            Question::Start { automatic, .. } => Some(automatic.clone()),
-            _ => None,
-        });
-    assert_eq!(automatic, Some(None));
+        .iter()
+        .find(|(_, question)| matches!(question, Question::Start { .. }))
+        .map(|(id, question)| (id.clone(), question.clone()))
+        .unwrap();
+    let Question::Start { automatic, .. } = &question else {
+        panic!();
+    };
+    assert_eq!(
+        automatic,
+        &Some(crate::domain::StartAutomatic {
+            approves_in: vec![RepoName::new("acme/api").unwrap()],
+            merges_in: vec![RepoName::new("acme/web-app").unwrap()],
+        })
+    );
+    crate::domain::review_start::answered(&mut after, (&id, &question), true, &[], &now());
+    let automatic_of = |item: &str| review_of(&after, item).started.as_ref().unwrap().automatic;
+    assert!(automatic_of(API));
+    assert!(
+        !automatic_of(WEB),
+        "Merge on Automatic approves nothing by itself"
+    );
 }
 
 /// A held row of an Automatic repository is approved by nobody: it asks its card.
