@@ -27,7 +27,6 @@ export type DeskProps = {
   elsewhere: ReactNode;
 };
 
-
 /**
  * The first control of the nearest row after (`step` 1) or before (-1) the row that holds `from`, in `list`: a row with
  * no control (a merged one with no card) is passed, so every row after it stays in reach of the keys.
