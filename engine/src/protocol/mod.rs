@@ -1982,6 +1982,9 @@ mod tests {
                     summary: "No findings.".to_owned(),
                     threads: Vec::new(),
                     proposed: ReviewEvent::Approve,
+                    findings: None,
+                    reviewers: None,
+                    checks: None,
                 }),
                 qa: None,
                 worktree: format!("gh-{n}-deep"),
@@ -3855,9 +3858,11 @@ mod tests {
         // Task 14: `ChangeFacts`' `additions`, `deletions` and `files` (in place of `lines`),
         // `bumpFiles` (`BumpFiles`) and `devDependencies`, the desk's lane rows.
         // Task 16 round 2: `LaneView.failed`, why a row's lane approval failed.
+        // Task 19b: `ReviewDraft.threads` as `DraftThread` (`blocks`), and `ReviewDraft`'s
+        // `findings`, `reviewers` and `checks` (`DraftChecks`).
         (
             50,
-            "149aa253c3f688acfa3cd047602cde5beb13d7c80faf5dccb2a4c90b8d1e0d23",
+            "8b8b35222227d593585ff522ffea0c73797033d4b91733410272e707ddd84240",
         ),
     ];
 

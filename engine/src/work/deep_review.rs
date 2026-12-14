@@ -172,13 +172,13 @@ async fn run<P: DeepPlaces>(
         Ok(lines) => lines,
         Err(reason) => return Some(Err(reason)),
     };
-    let findings = {
+    let (findings, reviewers) = {
         let _place = on.places.model(on.host).await;
         if !on.wanted.now() {
             return None;
         }
         match reviewed(hosts.clone(), reading, (on.host, on.until), order, before).await {
-            Ok(findings) => findings,
+            Ok(ran) => ran,
             Err(reason) => return Some(Err(reason)),
         }
     };
@@ -196,6 +196,7 @@ async fn run<P: DeepPlaces>(
         checks,
         lines,
         machine: Some(on.host.clone()),
+        reviewers,
     }))
 }
 
@@ -244,14 +245,15 @@ async fn fetch(
     ))
 }
 
-/// The findings of the order's reviewers at its head, merged; why not when one did not run.
+/// The findings of the order's reviewers at its head, merged, and how many reviewers ran; why
+/// not when one did not run.
 async fn reviewed(
     hosts: HostTokens,
     reading: Option<UsageReading>,
     (host, until): (&HostName, tokio::time::Instant),
     order: &DeepReviewOrder,
     before: &mut Vec<WorkOutcome>,
-) -> Result<Vec<crate::domain::review::Finding>, String> {
+) -> Result<(Vec<crate::domain::review::Finding>, u32), String> {
     let review = ReviewOrder {
         item: order.item.clone(),
         repo: order.repo.clone(),
@@ -278,6 +280,7 @@ async fn reviewed(
         return Err("the reviewers sent no result".to_owned());
     };
     let mut found = Vec::new();
+    let ran = u32::try_from(result.reviewers.len()).unwrap_or(u32::MAX);
     for run in result.reviewers {
         match run {
             ReviewerRun::Ran { name, findings } => {
@@ -291,7 +294,7 @@ async fn reviewed(
             }
         }
     }
-    Ok(merge(found))
+    Ok((merge(found), ran))
 }
 
 /// The install and the Checks at the order's head on `host`, in its worktree.

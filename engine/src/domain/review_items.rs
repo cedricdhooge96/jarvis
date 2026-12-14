@@ -348,10 +348,53 @@ pub struct ReviewDraft {
     /// What it found, in a few sentences.
     pub summary: String,
     /// Its line comments.
-    pub threads: Vec<ReviewThread>,
+    pub threads: Vec<DraftThread>,
     /// The answer it proposes from its findings: the card shows it while the draft is not
     /// stale, as the quick read's proposal was made before the deep review.
     pub proposed: ReviewEvent,
+    /// How many findings it has, the ones with no line (in the summary) too: the threads
+    /// alone undercount. None in a draft of before Task 19b, which the HUD then counts not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub findings: Option<u32>,
+    /// How many reviewers ran. None in a draft of before Task 19b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reviewers: Option<u32>,
+    /// How the install and the checks came out. None in a draft of before Task 19b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checks: Option<DraftChecks>,
+}
+
+/// One line comment of a deep review's draft, with the engine's judgment of it. Flattened, so a
+/// draft stored before Task 19b, whose threads are plain [`ReviewThread`]s, still reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DraftThread {
+    /// The comment as it would be sent.
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub thread: ReviewThread,
+    /// Its finding's severity is one the Feature flow's step 9 blocks on, judged when the draft
+    /// was made: the user's edit of the words keeps it, as the words are not the judgment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub blocks: bool,
+}
+
+/// How a deep review's install and checks came out, as its draft tells the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DraftChecks {
+    /// The install and every check passed.
+    Passed,
+    /// The install or a check failed (the summary says why).
+    Failed,
+    /// None ran: the head may run no code (a fork, or a fork state not read).
+    NotRun,
 }
 
 /// A deep review's QA run.

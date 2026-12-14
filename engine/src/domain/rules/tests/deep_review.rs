@@ -13,7 +13,7 @@ use crate::domain::deep_review::{
 use crate::domain::item::Item;
 use crate::domain::pr_facts::PrRead;
 use crate::domain::review::{CommandPreset, Finding, ReviewerSpec, Severity};
-use crate::domain::review_items::{DeepState, RequestedReview, ReviewStart};
+use crate::domain::review_items::{DeepState, DraftChecks, RequestedReview, ReviewStart};
 use crate::domain::review_write::{HEAD_MOVED, ReviewEvent, ReviewThread};
 use crate::domain::setup_card::examples::review_by;
 
@@ -166,6 +166,7 @@ fn run_of(findings: Vec<Finding>) -> DeepRun {
         checks: DeepChecks::Passed,
         lines: Some(every_finding_in_the_diff()),
         machine: None,
+        reviewers: 1,
     }
 }
 
@@ -311,13 +312,18 @@ fn findings_go_into_the_draft_not_a_fix_round() {
     let at: Vec<(&str, u32)> = draft
         .threads
         .iter()
-        .map(|thread| (thread.path.as_str(), thread.line))
+        .map(|each| (each.thread.path.as_str(), each.thread.line))
         .collect();
     assert_eq!(
         at,
         [("src/lib.rs", 12), ("src/lib.rs", 40), ("Cargo.toml", 3)]
     );
-    assert!(draft.threads[0].body.contains("The error is dropped."));
+    assert!(
+        draft.threads[0]
+            .thread
+            .body
+            .contains("The error is dropped.")
+    );
     assert_eq!(draft.proposed, ReviewEvent::RequestChanges);
     assert!(next.items[&item_id(REVIEW)].worker.is_none());
 }
@@ -933,6 +939,7 @@ fn a_fork_heads_summary_says_no_checks_ran() {
             checks: DeepChecks::HeadInFork,
             lines: None,
             machine: None,
+            reviewers: 1,
         }),
     );
 
@@ -948,6 +955,81 @@ fn a_fork_heads_summary_says_no_checks_ran() {
         "Head in a fork: no install, no checks, no QA ran."
     );
     assert_eq!(draft.proposed, ReviewEvent::Approve);
+    assert_eq!(draft.checks, Some(DraftChecks::NotRun));
+}
+
+/// The draft carries what the engine judged when the run landed, as fields the HUD draws:
+/// which thread blocks (step 9's blocks on, fixed then, so an edit of its words keeps it), how
+/// many findings there are with the ones that have no line, how many reviewers ran and how the
+/// checks came out.
+#[test]
+fn a_landed_draft_says_what_ran_and_which_thread_blocks() {
+    let (state, inbox) = asked(&[claude()]);
+    let mut findings = three_findings();
+    findings.push(Finding::new(
+        Severity::Minor,
+        "README.md",
+        0,
+        "No usage example.",
+    ));
+
+    let patch = landed(
+        &state,
+        &inbox,
+        HEAD,
+        Ok(DeepRun {
+            reviewers: 2,
+            ..run_of(findings)
+        }),
+    );
+
+    let draft = review_of(patch.state.as_ref().unwrap())
+        .deep
+        .clone()
+        .unwrap()
+        .draft
+        .unwrap();
+    let blocks: Vec<(String, bool)> = draft
+        .threads
+        .iter()
+        .map(|each| (each.thread.path.clone(), each.blocks))
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            ("src/lib.rs".to_owned(), true),
+            ("src/lib.rs".to_owned(), false),
+            ("Cargo.toml".to_owned(), false)
+        ]
+    );
+    assert_eq!(draft.findings, Some(4));
+    assert_eq!(draft.reviewers, Some(2));
+    assert_eq!(draft.checks, Some(DraftChecks::Passed));
+}
+
+/// Checks that failed say so on the draft, apart from the summary's words.
+#[test]
+fn a_draft_of_failed_checks_says_they_failed() {
+    let (state, inbox) = asked(&[claude()]);
+
+    let patch = landed(
+        &state,
+        &inbox,
+        HEAD,
+        Ok(DeepRun {
+            checks: DeepChecks::Failed("cargo test failed".to_owned()),
+            ..run_of(Vec::new())
+        }),
+    );
+
+    let draft = review_of(patch.state.as_ref().unwrap())
+        .deep
+        .clone()
+        .unwrap()
+        .draft
+        .unwrap();
+    assert_eq!(draft.checks, Some(DraftChecks::Failed));
+    assert_eq!(draft.findings, Some(0));
 }
 
 /// A failed deep review stores its reason and drafts nothing.
@@ -1060,7 +1142,8 @@ fn pressed(
     answer: &str,
 ) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
     let draft = review_of(state).deep.clone().unwrap().draft.unwrap();
-    let (doc_id, doc) = draft_answer(state, card, answer, (&draft.summary, &draft.threads));
+    let threads: Vec<ReviewThread> = draft.threads.into_iter().map(|each| each.thread).collect();
+    let (doc_id, doc) = draft_answer(state, card, answer, (&draft.summary, &threads));
     let patch = taken_patch(state, inbox, &doc_id, &doc);
     let mut after = inbox.clone();
     after.insert(doc_id, doc);
@@ -1378,6 +1461,9 @@ mod qa {
                 summary: "No findings.".to_owned(),
                 threads: Vec::new(),
                 proposed: ReviewEvent::Approve,
+                findings: None,
+                reviewers: None,
+                checks: None,
             }),
             qa: None,
             worktree: format!("gh-{}-deep", &id[8..]),

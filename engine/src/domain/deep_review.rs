@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use super::clean_up::{self, ended};
 use super::flow;
 use super::review::{Finding, ReviewSetup, ReviewerSpec, Severity};
-use super::review_items::{DeepReview, DeepState, ReviewDraft};
+use super::review_items::{DeepReview, DeepState, DraftChecks, DraftThread, ReviewDraft};
 use super::review_start::opened;
 use super::review_write::{DiffSide, ReviewEvent, ReviewThread};
 use super::rules::Work;
@@ -113,6 +113,8 @@ pub struct DeepRun {
     pub lines: Option<DiffLines>,
     /// The machine it ran on, where its worktree is.
     pub machine: Option<super::HostName>,
+    /// How many reviewers ran: each of the order's, as one that did not run fails the run.
+    pub reviewers: u32,
 }
 
 /// The lines of each file of a PR's diff that a review thread may name: the lines it adds, as
@@ -481,14 +483,20 @@ pub(crate) fn draft_of(findings: &[Finding], blocks: &[Severity]) -> ReviewDraft
         summary,
         threads: threads
             .into_iter()
-            .map(|finding| ReviewThread {
-                path: finding.path.clone(),
-                line: finding.line,
-                side: DiffSide::Right,
-                body: format!("{}: {}", finding.severity.word(), finding.text),
+            .map(|finding| DraftThread {
+                thread: ReviewThread {
+                    path: finding.path.clone(),
+                    line: finding.line,
+                    side: DiffSide::Right,
+                    body: format!("{}: {}", finding.severity.word(), finding.text),
+                },
+                blocks: blocks.contains(&finding.severity),
             })
             .collect(),
         proposed: proposed(findings, blocks),
+        findings: Some(u32::try_from(findings.len()).unwrap_or(u32::MAX)),
+        reviewers: None,
+        checks: None,
     }
 }
 
@@ -618,6 +626,12 @@ pub(crate) fn landed(
             draft
                 .summary
                 .push_str(&checks_line(&run.checks, fork.flatten()));
+            draft.reviewers = Some(run.reviewers);
+            draft.checks = Some(match (fork.flatten(), &run.checks) {
+                (None | Some(true), _) | (_, DeepChecks::HeadInFork) => DraftChecks::NotRun,
+                (Some(false), DeepChecks::Passed) => DraftChecks::Passed,
+                (Some(false), DeepChecks::Failed(_)) => DraftChecks::Failed,
+            });
             deep.draft = Some(draft);
             deep.diff_lines.clone_from(&run.lines);
             deep.machine.clone_from(&run.machine);
@@ -695,16 +709,40 @@ mod tests {
 
         assert_eq!(
             draft.threads,
-            [ReviewThread {
-                path: "src/lib.rs".to_owned(),
-                line: 12,
-                side: DiffSide::Right,
-                body: "Important: The error is dropped.".to_owned(),
+            [DraftThread {
+                thread: ReviewThread {
+                    path: "src/lib.rs".to_owned(),
+                    line: 12,
+                    side: DiffSide::Right,
+                    body: "Important: The error is dropped.".to_owned(),
+                },
+                blocks: true,
             }]
         );
+        assert_eq!(draft.findings, Some(2));
         assert_eq!(
             draft.summary,
             "2 findings, 1 of them blocking.\n- Minor in README.md: No usage example."
+        );
+    }
+
+    /// A draft stored before Task 19b, plain threads and no counts, still reads: its threads
+    /// block nothing and its counts are none, never a wrong number.
+    #[test]
+    fn a_draft_stored_before_its_judgment_still_reads() {
+        let stored = serde_json::json!({
+            "summary": "1 finding.",
+            "threads": [{"path": "a.rs", "line": 3, "side": "right", "body": "Minor: small"}],
+            "proposed": "comment"
+        });
+
+        let draft: ReviewDraft = serde_json::from_value(stored).unwrap();
+
+        assert_eq!(draft.threads[0].thread.path, "a.rs");
+        assert!(!draft.threads[0].blocks);
+        assert_eq!(
+            (draft.findings, draft.reviewers, draft.checks),
+            (None, None, None)
         );
     }
 
