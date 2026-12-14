@@ -28,10 +28,10 @@ export function isUsableTest(test: unknown): test is { id: string; title: string
 }
 
 /** What the kind of an ask reads of a Question: its id, kind and words, and the facts a kind may carry. */
-export type AskedQuestion = { id: string; kind: string; question?: string; merge?: unknown; setup?: unknown; tests?: unknown };
+export type AskedQuestion = { id: string; kind: string; question?: string; merge?: unknown; setup?: unknown; lane?: unknown; tests?: unknown };
 
 /** Whether a `choice` carries the facts of `key` (protocol 6's merge, P1's setup): an object, not null. */
-function carries(question: AskedQuestion, key: "merge" | "setup"): boolean {
+function carries(question: AskedQuestion, key: "merge" | "setup" | "lane"): boolean {
   return question.kind === "choice" && typeof question[key] === "object" && question[key] !== null;
 }
 
@@ -67,6 +67,10 @@ export function askKind(question: AskedQuestion): AskKind {
   }
   if (carries(question, "setup")) {
     return "setup";
+  }
+  // APPROVE n's confirm card (board R.7) is gold as the Review card: the user decides on reviews.
+  if (carries(question, "lane")) {
+    return "review";
   }
   return isStartCard(question) || isRateCard(question) ? "start" : "question";
 }

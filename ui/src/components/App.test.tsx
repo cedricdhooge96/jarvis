@@ -269,6 +269,20 @@ describe("the desk", () => {
     await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "command" && entry.type === "skip" && entry.item === "acme-api-497")).toBe(true));
   });
 
+  // Board R.7: APPROVE n writes `approveLane`; the engine asks its confirm card, which shows under the Reviews chip.
+  test("approve n sends approveLane and its confirm card comes up", async () => {
+    const { app, desk } = await onDesk();
+    act(() => app.transport.setReviewViews({ "acme-api-482": { lane: { inLane: true, approvesByItself: false, sending: false } } }));
+    fireEvent.click(await within(desk).findByRole("button", { name: "Approve 1" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "batchSettings" && entry.batch === "b7" && entry.approveLane === true)).toBe(true));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    const card = await within(column).findByTestId("question-b7-approve-1");
+    expect(within(card).getByText("acme/api #482 Bump spring-boot from 3.4 to 3.5")).toBeTruthy();
+    fireEvent.keyDown(within(card).getByRole("button", { name: "Back · Esc" }), { key: "Escape" });
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "answer" && entry.question === "b7-approve-1" && entry.answer === "Back")).toBe(true));
+    await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());
+  });
+
   test("under another chip, Open cards on names the Review cards it holds back", async () => {
     mountApp({ fixture: "reviews" });
     await screen.findByTestId("hive");

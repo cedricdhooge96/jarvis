@@ -51,3 +51,13 @@ test("DeskList.Fold is the part's line as a toggle", async () => {
   await userEvent.click(fold);
   expect(onToggle).toHaveBeenCalledOnce();
 });
+
+// Board R.7: after a Confirm, the lane's line says how it ended, in gold.
+test("DeskList.Section's attention note is gold", () => {
+  render(
+    <DeskList aria-label="Review desk">
+      <DeskList.Section label="Fast lane · 2" note="5 approved, 2 failed." noteTone="attention" />
+    </DeskList>,
+  );
+  expect(getComputedStyle(screen.getByText("5 approved, 2 failed.")).color).toBe("rgb(242, 184, 75)");
+});

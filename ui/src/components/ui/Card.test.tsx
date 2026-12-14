@@ -407,6 +407,23 @@ test("Card.Ruled sets what follows under the kind's rule, with no label (board 5
   expect(getComputedStyle(ruled).borderTopWidth).toBe("1px");
 });
 
+// Board R.7: the rows a Confirm approves, ruled above and under in the gold card's edge (#3a2f14).
+test("Card.Ruled around rules its part above and under", () => {
+  render(
+    <Card kind="review" entering={false} waits data-testid="question-b7-approve-1">
+      <Card.Head label="Approve 2? · Reviews" time="fast lane" />
+      <Card.Title>Approve these 2 PRs?</Card.Title>
+      <Card.Ruled look="around">
+        <span>acme/web-app #415 Bump vite</span>
+      </Card.Ruled>
+    </Card>,
+  );
+  const ruled = getComputedStyle(screen.getByText("acme/web-app #415 Bump vite").parentElement!);
+  expect(ruled.borderTopColor).toBe("rgb(58, 47, 20)");
+  expect(ruled.borderBottomColor).toBe("rgb(58, 47, 20)");
+  expect(ruled.borderBottomWidth).toBe("1px");
+});
+
 // The Review desk Task 12 (board R.5): the Review card's answers two abreast, stacked on the phone's More answers, and the
 // two skips at the row's ends.
 test("Card.Answers puts its answers two abreast, or one under the other; Card.Spread puts two controls at the row's ends", () => {

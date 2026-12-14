@@ -156,4 +156,14 @@ describe("the Review cards (the Review desk)", () => {
   test("a review card does not pass the All chip", () => {
     expect(questionsUnderChip(questions, { shown: ALL, cells: board, board, reviews }).map((question) => question.id)).toEqual(["acme-demo-2-1"]);
   });
+
+  // Board R.7: APPROVE n's confirm card (`<batch>-approve-<k>`, a choice of no Item) belongs to the desk.
+  test("the confirm card shows only under the Reviews chip", () => {
+    const lane = ask("b7-approve-1", null, { kind: "choice" });
+    const withLane = [...questions, lane];
+    const under = (shown: string) => questionsUnderChip(withLane, { shown, cells: shown === reviews ? new Set() : board, board, reviews }).map((question) => question.id);
+    expect(under(reviews)).toContain("b7-approve-1");
+    expect(under(ALL)).not.toContain("b7-approve-1");
+    expect(under("b2")).not.toContain("b7-approve-1");
+  });
 });

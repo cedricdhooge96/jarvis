@@ -22,7 +22,7 @@ const section = recipe({
 
 const sectionLabel = "font-mono text-xs tracking-widest text-fg uppercase max-wide:text-sm/[inherit]";
 
-const note = "text-xs/[inherit] text-fg-muted max-wide:hidden";
+const note = recipe({ base: "text-xs/[inherit] max-wide:hidden", variants: { tone: { muted: "text-fg-muted", attention: "text-attention" } }, defaults: { tone: "muted" } });
 
 const row = recipe({
   base: "border-b border-edge text-sm/[normal] data-focused:bg-attention-tint data-focused:shadow-[inset_3px_0_0_var(--color-attention)] wide:grid wide:min-h-12 wide:grid-cols-[minmax(0,1fr)_--spacing(54)_minmax(--spacing(14),auto)] wide:items-center wide:gap-2.5 wide:px-3 wide:py-1 max-wide:flex max-wide:flex-col max-wide:gap-1.5 max-wide:px-2.5 max-wide:py-2",
@@ -57,12 +57,15 @@ function DeskListTop({ children }: { children: ReactNode }) {
   return <div className="flex min-h-9.5 items-center gap-2.5 border-b border-edge px-3 py-2">{children}</div>;
 }
 
-/** A part's line: its name and count, a note (desktop only), and an action at its end (APPROVE n). */
-function DeskListSection({ label, note: words, action }: { label: string; note?: string; action?: ReactNode }) {
+/**
+ * A part's line: its name and count, a note (desktop only; `attention`, gold: what the user's last press came to,
+ * board R.7's "5 approved, 2 failed."), and an action at its end (APPROVE n).
+ */
+function DeskListSection({ label, note: words, noteTone = "muted", action }: { label: string; note?: string; noteTone?: "muted" | "attention"; action?: ReactNode }) {
   return (
     <div className={section()} data-part="desk-section">
       <span className={sectionLabel}>{label}</span>
-      {words ? <span className={note}>{words}</span> : null}
+      {words ? <span className={note({ tone: noteTone })}>{words}</span> : null}
       <span className="flex-1" />
       {action}
     </div>
@@ -77,7 +80,7 @@ function DeskListFold({ label, note: words, expanded, onToggle, controls }: { la
         <path d={expanded ? "M3 5l4 4 4-4" : "M5 3l4 4-4 4"} fill="none" stroke="currentColor" strokeWidth="1.6" />
       </svg>
       <span className={sectionLabel}>{label}</span>
-      {words ? <span className={note}>{words}</span> : null}
+      {words ? <span className={note()}>{words}</span> : null}
     </button>
   );
 }

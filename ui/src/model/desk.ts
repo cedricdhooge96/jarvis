@@ -8,19 +8,24 @@ import type { BatchId } from "../protocol/generated/BatchId";
 import type { ChangeFacts } from "../protocol/generated/ChangeFacts";
 import type { Item } from "../protocol/generated/Item";
 import type { ItemId } from "../protocol/generated/ItemId";
+import type { LaneFacts } from "../protocol/generated/LaneFacts";
 import type { LaneHold } from "../protocol/generated/LaneHold";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RequestedReview } from "../protocol/generated/RequestedReview";
 import type { ReviewAnswer } from "../protocol/generated/ReviewAnswer";
 import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
 import type { CellState, CellWord } from "./cell";
+import { laneCardBatch, laneResult, newestLaneCard } from "./laneCard";
 import { REVIEW_ANSWER_WORDS } from "./reviewCard";
 
 /** What the desk reads of an Item: its place, its class, its batch, its review and the engine's view of it. */
 export type DeskItem = Pick<Item, "repo" | "n" | "title" | "class" | "batch" | "requestedReview"> & { id: ItemId; review?: ReviewItemView };
 
-/** What the desk reads of a Question: an open Review card names its row's card and its proposal. */
-export type DeskQuestion = { id: QuestionId; kind: string; item: ItemId | null; status: string; proposed?: ReviewAnswer | null };
+/**
+ * What the desk reads of a Question: an open Review card names its row's card and its proposal; APPROVE n's confirm
+ * card (board R.7) its batch, when it was asked and its result.
+ */
+export type DeskQuestion = { id: QuestionId; kind: string; item: ItemId | null; status: string; proposed?: ReviewAnswer | null; askedAt?: string; lane?: LaneFacts };
 
 /** How a row's word looks, by who acts (board R.0): you (review, merge), Jarvis (working), another (others), done (merged), nobody yet (idle), a problem (blocked). */
 export type DeskLook = "review" | "merge" | "working" | "others" | "merged" | "idle" | "blocked";
@@ -61,6 +66,10 @@ export type DeskView = {
   lane: DeskRow[];
   /** What APPROVE n counts: the lane rows that ask the user (not approved by themselves, no approval on its way). */
   approve: number;
+  /** APPROVE n's confirm card while it is open (board R.7: the button shows pressed); null with none. */
+  laneCard: QuestionId | null;
+  /** How the newest confirm ended, "5 approved, 2 failed.", in the lane's line; null before it ended. */
+  result: string | null;
   oneAtATime: DeskRow[];
   answered: DeskRow[];
 };
@@ -244,7 +253,9 @@ export function desk(items: readonly DeskItem[], questions: readonly DeskQuestio
   parts.answered.sort((left, right) => ANSWERED_ORDER.indexOf(left.word?.look ?? "idle") - ANSWERED_ORDER.indexOf(right.word?.look ?? "idle"));
   const open = parts.lane.length + parts.oneAtATime.length;
   const approve = rows.filter(({ item }) => partOf(item, item.requestedReview!) === "lane" && item.review?.lane?.approvesByItself !== true && item.review?.lane?.sending !== true).length;
-  return { head: reading > 0 ? `Reading ${open - reading} of ${open}` : null, approve, ...parts };
+  const newest = newestLaneCard(questions, batch);
+  const laneCard = newest !== null && awaits(newest) ? newest.id : null;
+  return { head: reading > 0 ? `Reading ${open - reading} of ${open}` : null, approve, laneCard, result: laneResult(questions, batch), ...parts };
 }
 
 /** A batch with open cards the shown chip does not show: its name, its chip, and how many. */
@@ -274,7 +285,7 @@ export function openCardsOn(
   }
   const open = questions.filter(awaits);
   if (shown !== reviews) {
-    const count = open.filter((question) => question.kind === "review").length;
+    const count = open.filter((question) => question.kind === "review" || laneCardBatch(question) === reviews).length;
     return count > 0 ? [{ batch: batches[reviews]?.name ?? "Reviews", value: reviews, count }] : [];
   }
   const counts = new Map<BatchId, number>();

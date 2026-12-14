@@ -16,6 +16,7 @@ import claudeWaits from "../../../fixtures/samples/tool-action-claude-waits.json
 import type { AllowEntry } from "../protocol/generated/AllowEntry";
 import type { AssetMeta } from "../protocol/generated/AssetMeta";
 import type { Batch } from "../protocol/generated/Batch";
+import type { BatchId } from "../protocol/generated/BatchId";
 import type { BatchReport } from "../protocol/generated/BatchReport";
 import type { BatchView } from "../protocol/generated/BatchView";
 import type { Item } from "../protocol/generated/Item";
@@ -53,6 +54,7 @@ import type { IssueList } from "../protocol/generated/IssueList";
 import type { IssueRow } from "../protocol/generated/IssueRow";
 import type { LadderStep } from "../protocol/generated/LadderStep";
 import type { ProtocolError } from "../protocol/generated/ProtocolError";
+import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RelayFrame } from "../protocol/generated/RelayFrame";
 import type { RelayPayload } from "../protocol/generated/RelayPayload";
@@ -1039,7 +1041,7 @@ export class FixtureTransport implements Transport {
     } else if (doc.kind === "batchSettings") {
       // Taken at once (P3 Task 6, Ruling R16): its batch's settings change, and a close closes it. The engine's inbox
       // slice keeps the newest taken `batchSettings` doc of each batch only (P3 Task 6), so its note is what the HUD shows.
-      taken = { ...doc, doneAt: this.#takeTime(), note: this.#takeBatchSettings(doc) };
+      taken = { ...doc, doneAt: this.#takeTime(), note: doc.approveLane === true ? this.#askLaneCard(doc.batch) : this.#takeBatchSettings(doc) };
       for (const [other, entry] of this.#inbox) {
         if (entry.kind === "batchSettings" && entry.batch === doc.batch && entry.doneAt !== null) {
           this.#inbox.delete(other);
@@ -1170,6 +1172,46 @@ export class FixtureTransport implements Transport {
       }
     }
     this.#hud = { ...this.#hud, items };
+  }
+
+  /**
+   * The engine's `lane_approval::ask` (board R.7): APPROVE n asks the confirm card `<batch>-approve-<k>` over the lane
+   * rows that wait for it (the views say the lane: in it, not sending, not approved by itself), fixed at the ask; its
+   * note instead while one is open or no row waits. Its line names no merge: the fake engine reads no flow's Merge step.
+   */
+  #askLaneCard(batch: BatchId): string | null {
+    const cards = Object.entries(this.#hud.questions).filter(([id]) => id.startsWith(`${batch}-approve-`));
+    if (cards.some(([id]) => [...this.#inbox.values()].every((entry) => !(entry.kind === "answer" && entry.question === id)))) {
+      return "a confirm card of the fast lane is open: answer it first";
+    }
+    const rows = Object.entries(this.#hud.items).flatMap(([id, item]) => {
+      const lane = this.#reviewViews[id]?.lane;
+      return item?.batch === batch && item.requestedReview && lane?.inLane === true && !lane.sending && !lane.approvesByItself
+        ? [{ item: id, repo: item.repo, n: Number(item.n), title: item.title, head: item.requestedReview.head }]
+        : [];
+    });
+    if (rows.length === 0) {
+      return "no row of the fast lane waits for APPROVE n";
+    }
+    const repos = new Set(rows.map((row) => row.repo)).size;
+    const line =
+      rows.length === 1
+        ? "1 approval with no text goes to GitHub, in 1 repository, for the commit Jarvis read."
+        : `${rows.length} approvals with no text go to GitHub, in ${repos} ${repos === 1 ? "repository" : "repositories"}, each for the commit Jarvis read.`;
+    const id = `${batch}-approve-${cards.length + 1}`;
+    const question: Question = {
+      kind: "choice",
+      item: null,
+      question: `Approve ${rows.length} ${rows.length === 1 ? "PR" : "PRs"} in the fast lane?`,
+      recommended: null,
+      evidence: rows.map((row) => `${row.repo} #${row.n} ${row.title}`).join("\n"),
+      options: ["Back", `Confirm ${rows.length}`],
+      draft: null,
+      lane: { rows, line },
+      askedAt: this.now,
+    };
+    this.#hud = { ...this.#hud, questions: { ...this.#hud.questions, [id]: question } };
+    return null;
   }
 
   /**

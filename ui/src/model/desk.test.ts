@@ -67,6 +67,23 @@ describe("desk", () => {
     expect(view_.oneAtATime[0]!.question).toBe("review-acme-web-app-2-4f1c2a9b7e3d");
   });
 
+  // Board R.7: APPROVE n is pressed while its confirm card is open, and the lane's line says how the newest one ended.
+  it("the open confirm card and the last confirm's result", () => {
+    const rows = [{ item: "acme-web-app-1", repo: "acme/web-app", n: 1, title: "PR 1", head: HEAD }];
+    const lane = (id: string, status: string, result?: string): DeskQuestion => ({
+      id: id as QuestionId,
+      kind: "choice",
+      item: null,
+      status,
+      askedAt: `2026-12-01T09:0${id.slice(-1)}:00.000Z`,
+      lane: { rows, line: "1 approval.", ...(result === undefined ? {} : { result }) },
+    });
+    const items = [item(1, bump(), inLane())];
+    expect(desk(items, [lane("b7-approve-1", "open")], "b7", new Map())).toMatchObject({ laneCard: "b7-approve-1", result: null });
+    expect(desk(items, [lane("b7-approve-1", "answered", "1 approved")], "b7", new Map())).toMatchObject({ laneCard: null, result: "1 approved." });
+    expect(desk(items, [lane("b2-approve-1", "open")], "b7", new Map())).toMatchObject({ laneCard: null, result: null });
+  });
+
   it("approve n counts only the ask me rows", () => {
     const items = [item(1, bump(), inLane()), item(2, bump(), inLane({ approvesByItself: true })), item(3, bump(), inLane({ sending: true })), item(4, bump(), inLane())];
     const shown = desk(items, [], "b7", new Map());

@@ -21,7 +21,7 @@ export type DeskProps = {
   onPressRow: (row: DeskRow) => void;
   onOutOfLane: (item: ItemId) => void;
   onSkip: (item: ItemId) => void;
-  /** APPROVE n's send; null until its confirm card is drawn (Task 16): the button shows, locked. */
+  /** APPROVE n's press: it asks the confirm card, or brings an open one up; null where the HUD may not ask it (locked). */
   onApprove: (() => void) | null;
   /** "Open cards on: Sprint · 2", the other batches with open cards; null for none. */
   elsewhere: ReactNode;
@@ -138,7 +138,14 @@ export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane
   }
 
   const approve = view.approve > 0 ? (
-    <Button variant="attention-primary" size="compact" disabled={onApprove === null || !writable} data-action="approve-lane" onClick={onApprove ?? undefined}>
+    <Button
+      variant="attention-primary"
+      size="compact"
+      aria-pressed={view.laneCard !== null}
+      disabled={onApprove === null || !writable}
+      data-action="approve-lane"
+      onClick={onApprove ?? undefined}
+    >
       {`Approve ${view.approve}`}
     </Button>
   ) : undefined;
@@ -162,7 +169,12 @@ export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane
         </div>
         {/* Board R.4's phone leaves an empty lane out. */}
         <div className={view.lane.length === 0 ? WIDE_ONLY : undefined}>
-          <DeskList.Section label={`Fast lane · ${view.lane.length}`} note={view.lane.length === 0 ? "No row waits in the lane." : "Facts put a row here. The read can only take a row out."} action={approve} />
+          <DeskList.Section
+            label={`Fast lane · ${view.lane.length}`}
+            note={view.result ?? (view.lane.length === 0 ? "No row waits in the lane." : "Facts put a row here. The read can only take a row out.")}
+            noteTone={view.result === null ? "muted" : "attention"}
+            action={approve}
+          />
           {rows("lane", view.lane, (left) => `+ ${left.length} more in the lane`)}
         </div>
         <DeskList.Section label={`One at a time · ${view.oneAtATime.length}`} note="Oldest first. A press on a row moves NEEDS YOU to its card." />

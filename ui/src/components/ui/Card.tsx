@@ -423,10 +423,13 @@ function CardSection({ label, id, children }: CardSectionProps) {
   );
 }
 
+/** `around`: a rule under it too, so the part reads as one fixed set (board R.7's rows a Confirm approves). */
+const ruledEdges = recipe({ base: "", variants: { look: { above: "", around: "border-b pb-2" } }, defaults: { look: "above" } });
+
 /** What follows a step of the card under the kind's rule, with no label: board 5.7's ways on after Approve. */
-function CardRuled({ children }: { children: ReactNode }) {
+function CardRuled({ look = "above", children }: { look?: "above" | "around"; children: ReactNode }) {
   const { kind } = useCard("Ruled");
-  return <div className={rule({ kind })}>{children}</div>;
+  return <div className={`${rule({ kind })} ${ruledEdges({ look })}`}>{children}</div>;
 }
 
 /** A section's lines: each a term in the mono face and its words; on a phone the words go under their term. */

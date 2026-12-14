@@ -467,6 +467,14 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const writable = isWritable(engine);
   // A batch's changes, from its menu over the hive or its report in the right column: one at a time per batch.
   const batchChanges = useBatchChange({ writable, send: store.send, now: clock.now, onNotice: setNotice, onSent: noted });
+  /** APPROVE n (board R.7): it asks its confirm card; while that card is open, the press brings it up and asks no other. */
+  function approveLane() {
+    if (deskView?.laneCard) {
+      openFromNotification({ item: null, question: deskView.laneCard });
+    } else if (reviews !== null && deskView !== null) {
+      void batchChanges.change(reviews, { approveLane: true }, `Approve ${deskView.approve}`);
+    }
+  }
   // The batch whose menu shows under the chips: a live or done batch's (a closed batch's shows in the right column).
   const batchMenu = batchOpened?.part === "menu" ? (batchList.find((entry) => entry.id === batchOpened.batch && entry.word !== "closed") ?? null) : null;
   // P5-R39: Try again of a failed clone an Item waits for (its panel, its start-card row), the desktop's action.
@@ -659,7 +667,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                   onPressRow={pressDeskRow}
                   onOutOfLane={(item) => void deskCommand("outOfLane", item)}
                   onSkip={(item) => void deskCommand("skip", item)}
-                  onApprove={null}
+                  onApprove={reviews !== null && !batchChanges.busy(reviews) ? approveLane : null}
                   elsewhere={otherCardsLink}
                 />
               </div>

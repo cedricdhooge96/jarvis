@@ -240,15 +240,22 @@ export function inboxNewBatch({ source, name, now = Date.now() }: { source: Sour
 /**
  * The inbox doc of one change in a batch's own menu (Ruling R19), which acts at once: its rule for new Items, its close (Ruling R16: its Items that have not ended go on as loose work; with `dropQuestions`,
  * issue #14, those not started stay in the closed batch and their open Questions go), or a closed batch's `remove`
- * (issue #14). What it leaves out stays as it is; `dropQuestions` and `remove` are written only when set.
+ * (issue #14), or the Reviews batch's APPROVE n (`approveLane`, board R.7: the engine asks its confirm card; it goes
+ * alone). What it leaves out stays as it is; `dropQuestions`, `remove` and `approveLane` are written only when set.
  */
 export function inboxBatchSettings(
   batch: BatchId,
-  { newItems = null, close = false, dropQuestions = false, remove = false }: { newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean },
+  {
+    newItems = null,
+    close = false,
+    dropQuestions = false,
+    remove = false,
+    approveLane = false,
+  }: { newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean; approveLane?: boolean },
   now: number = Date.now(),
 ): Of<"batchSettings"> {
   return inboxDoc<Of<"batchSettings">>(
-    { kind: "batchSettings", batch, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}) },
+    { kind: "batchSettings", batch, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}), ...(approveLane ? { approveLane } : {}) },
     now,
   );
 }

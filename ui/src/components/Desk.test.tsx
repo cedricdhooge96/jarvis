@@ -38,7 +38,7 @@ const heldRow = (n: number): DeskRow => ({
   outOfLane: false,
 });
 
-const VIEW: DeskView = { head: null, lane: [laneRow(1), laneRow(2)], approve: 2, oneAtATime: [heldRow(3)], answered: [] };
+const VIEW: DeskView = { head: null, lane: [laneRow(1), laneRow(2)], approve: 2, laneCard: null, result: null, oneAtATime: [heldRow(3)], answered: [] };
 
 function renderDesk(overrides: Partial<Parameters<typeof Desk>[0]> = {}) {
   const props = {
@@ -109,12 +109,28 @@ test("skip on a row sends the skip command", async () => {
   expect(props.onSkip).toHaveBeenCalledExactlyOnceWith("acme-web-app-3");
 });
 
-test("approve n shows only with rows that ask you, and waits for its card", () => {
-  renderDesk();
-  expect((screen.getByRole("button", { name: "Approve 2" }) as HTMLButtonElement).disabled).toBe(true);
+test("approve n shows only with rows that ask you", () => {
+  renderDesk({ onApprove: vi.fn() });
+  expect((screen.getByRole("button", { name: "Approve 2" }) as HTMLButtonElement).disabled).toBe(false);
   unmountAll();
   renderDesk({ view: { ...VIEW, approve: 0 } });
   expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull();
+});
+
+test("approve n sends approveLane", async () => {
+  const props = renderDesk({ onApprove: vi.fn() });
+  await userEvent.click(screen.getByRole("button", { name: "Approve 2" }));
+  expect(props.onApprove).toHaveBeenCalledOnce();
+});
+
+test("approve n is pressed while its confirm card is open", () => {
+  renderDesk({ onApprove: vi.fn(), view: { ...VIEW, laneCard: "b7-approve-1" as QuestionId } });
+  expect(screen.getByRole("button", { name: "Approve 2" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("the lane's line says the last confirm's result", () => {
+  renderDesk({ view: { ...VIEW, result: "5 approved, 2 failed." } });
+  expect(screen.getByText("5 approved, 2 failed.")).toBeTruthy();
 });
 
 test("the head shows while reads run", () => {

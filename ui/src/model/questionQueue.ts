@@ -11,6 +11,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import { ALL, type ChipValue } from "./batches";
 import { isSessionChoice } from "./brainstorm";
+import { laneCardBatch } from "./laneCard";
 import { isRateCard, isStartCard, startCardBatch } from "./startCard";
 import { type StoredQuestion, awaitsAnswer } from "./types";
 
@@ -81,7 +82,8 @@ export function focusOf<Q extends Pick<Queued, "item">>(queue: readonly Q[], sel
  * another chip, or of another batch, is left out. A Review card shows only under the Reviews chip (`reviews`, the open
  * Reviews batch), never under All: the desk is where the user reviews, one card at a time (board R.5). A review item's
  * other cards (`reviewItems`: a MERGE?, a setup card) show under All and the Reviews chip, never under another batch's:
- * a review item has no cell, so the desk takes them over (Task 14).
+ * a review item has no cell, so the desk takes them over (Task 14). APPROVE n's confirm card (`<batch>-approve-<k>`,
+ * board R.7) shows only under its batch's chip, as a Review card does.
  */
 export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(
   questions: readonly Q[],
@@ -93,13 +95,15 @@ export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"
     reviewItems = NO_ITEMS,
   }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId>; reviews?: BatchId | null; reviewItems?: ReadonlySet<ItemId> },
 ): Q[] {
-  const others = questions.filter((question) => question.kind !== "review");
+  // Board R.7: APPROVE n's confirm card belongs to the desk, as a Review card does.
+  const ofDesk = (question: Q) => question.kind === "review" || laneCardBatch(question) !== null;
+  const others = questions.filter((question) => !ofDesk(question));
   if (shown === ALL) {
     return others;
   }
   const ofReviewItem = (question: Q) => question.item !== null && reviewItems.has(question.item);
   if (shown === reviews) {
-    return questions.filter((question) => question.kind === "review" || ofReviewItem(question) || underBatch(question, { shown, cells, board }));
+    return questions.filter((question) => (ofDesk(question) ? question.kind === "review" || laneCardBatch(question) === reviews : ofReviewItem(question) || underBatch(question, { shown, cells, board })));
   }
   return others.filter((question) => !ofReviewItem(question) && underBatch(question, { shown, cells, board }));
 }

@@ -6423,8 +6423,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(page.getByText("Reading 26 of 27").filter({ visible: true })).toHaveCSS("color", CYAN);
       await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText("Fast lane · 7");
       const approve = desk.getByRole("button", { name: "Approve 7" });
-      // Task 16 wires APPROVE n with its confirm card; until then it shows, locked.
-      await expect(approve).toBeDisabled();
+      await expect(approve).toBeEnabled();
       const vite = desk.locator("[data-item=acme-web-app-415]");
       if (narrow) {
         await expect(vite.getByText("web-app #415 · dependabot · Bump, lock file only")).toBeVisible();
@@ -6491,6 +6490,53 @@ for (const viewport of PARITY_VIEWPORTS) {
       await calm(page);
       await checkAndSave(page, "the desk after answers, open", `${shots}desk-after-open.png`, { part: desk });
       await checkAndSave(page, "the desk after answers over the HUD", `${shots}desk-after-screen.png`);
+    });
+
+    // The Review desk Task 16: board R.7, APPROVE n's confirm card, and the lane's line after a Confirm.
+    test("approve n's confirm card of board R.7", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR3();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      const approve = desk.getByRole("button", { name: "Approve 7" });
+      await approve.click();
+      const card = page.getByTestId("question-b7-approve-1");
+      await expect(card).toBeVisible();
+      await expect(approve).toHaveAttribute("aria-pressed", "true");
+      // The fake engine reads no flow's Merge step: the board's merge sentence is the engine's line (`lane_approval::line`).
+      await devHook(page, "apply", {
+        questions: {
+          "b7-approve-1": {
+            lane: {
+              line: "7 approvals with no text go to GitHub, in 4 repositories, each for the commit Jarvis read. Then the 3 bot PRs in acme/engine-core and acme/web-app merge by their Merge step.",
+            },
+          },
+        },
+      });
+      await expect(card.getByText("Then the 3 bot PRs", { exact: false })).toBeVisible();
+      for (const { repo, n, title } of LANE_ROWS) {
+        await expect(card.getByText(`${repo} #${n} ${title}`, { exact: true })).toBeVisible();
+      }
+      const back = card.getByRole("button", { name: "Back · Esc" });
+      await expect(back).toBeFocused();
+      await expect(card.getByRole("button", { name: narrow ? "Confirm 7" : "Confirm 7 · Enter" })).toBeVisible();
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await calm(page);
+      await checkAndSave(page, "the confirm card", `${shots}lane-confirm.png`, { part: card });
+      await checkAndSave(page, "the confirm card over the HUD", `${shots}lane-confirm-screen.png`);
+      // Escape presses Back: the card is answered and closes, and nothing is approved. The shots moved the focus.
+      await back.press("Escape");
+      await expect(card).toHaveCount(0);
+      await expect(approve).toHaveAttribute("aria-pressed", "false");
+      // After a Confirm the engine writes the card's result, which the lane's line says in gold (desktop only).
+      await devHook(page, "apply", { questions: { "b7-approve-1": { lane: { result: "5 approved, 2 failed" } } } });
+      if (!narrow) {
+        await expect(desk.getByText("5 approved, 2 failed.")).toHaveCSS("color", GOLD);
+        await calm(page);
+        await checkAndSave(page, "the lane after a confirm", `${shots}lane-after-confirm.png`, { part: desk });
+      }
     });
   });
 }
