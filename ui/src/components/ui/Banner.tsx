@@ -29,6 +29,13 @@ const banner = recipe({
   defaults: { tone: "danger", as: "p", place: "none" },
 });
 
+/** A banner's icon in its tone's colour, the frame's. */
+const iconInk = recipe({
+  base: "mt-0.5 flex flex-none",
+  variants: { tone: { danger: "text-danger", attention: "text-attention", progress: "text-accent", held: "text-state-held", news: "text-accent" } },
+  defaults: { tone: "danger" },
+});
+
 export type BannerProps = Omit<ComponentProps<"div">, "className" | "style" | "role" | "ref"> & {
   /**
    * `progress` passes on its own, `attention` waits on the user, `danger` needs the user, `held` is work Jarvis holds
@@ -41,6 +48,8 @@ export type BannerProps = Omit<ComponentProps<"div">, "className" | "style" | "r
   /** `hud` takes the HUD grid's one banner slot (Ruling 14d); none by default. */
   place?: "hud";
   ref?: Ref<HTMLElement>;
+  /** An icon before the words, in a row (boards R.6 and R.8's `.ban`: the warning triangle); none by default. */
+  icon?: ReactNode;
 };
 
 /**
@@ -48,8 +57,21 @@ export type BannerProps = Omit<ComponentProps<"div">, "className" | "style" | "r
  * banner row (`place="hud"`, one banner at a time, `shownBanner`), and a section's refusal list
  * (`ReasonList`).
  */
-function BannerRoot({ tone, role = "status", as: Tag = "p", place, ref, ...rest }: BannerProps) {
-  return <Tag ref={ref as Ref<HTMLDivElement>} role={role} {...rest} className={banner({ tone, as: Tag, place: place ?? "none" })} />;
+function BannerRoot({ tone, role = "status", as: Tag = "p", place, ref, icon, children, ...rest }: BannerProps) {
+  return (
+    <Tag ref={ref as Ref<HTMLDivElement>} role={role} {...rest} className={banner({ tone, as: Tag, place: place ?? "none" })}>
+      {icon === undefined ? (
+        children
+      ) : (
+        // The icon wears its tone's ink (R.6's and R.8's gold triangle) and keeps its own size; its top sits on the first
+        // line's, 2px down as the boards draw it.
+        <span className="flex items-start gap-2.5">
+          <span className={iconInk({ tone })}>{icon}</span>
+          <span>{children}</span>
+        </span>
+      )}
+    </Tag>
+  );
 }
 
 /**

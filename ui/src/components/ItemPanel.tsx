@@ -28,6 +28,7 @@ import { sendChangeFlow, sendCommand, sendDoc, sendPlanCommand, sendWithNotice, 
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { ChipSelect } from "./ui/ChipSelect";
+import { WarningIcon } from "./ui/LineIcon";
 import { Ink } from "./ui/Ink";
 import { MonoChip } from "./ui/MonoChip";
 import { OwnerChip } from "./ui/OwnerChip";
@@ -288,7 +289,7 @@ export function ItemPanel({
         </StepStrip>
       ) : null}
       {takenOver ? (
-        <Banner tone="attention" data-part="recreate-warning">
+        <Banner tone="attention" data-part="recreate-warning" icon={<WarningIcon />}>
           <Ink tone="review">
             <code>{RECREATE_COMMAND}</code>
             {RECREATE_REST}

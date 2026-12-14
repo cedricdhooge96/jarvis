@@ -124,8 +124,40 @@ export function findingsWords(count: number): string {
   return count === 0 ? "no findings" : count === 1 ? "1 finding" : `${count} findings`;
 }
 
-/** Board R.6's fork line: a head in a fork, or one whose fork state was not read, runs none of the PR's code. */
-export const FORK_LINE = "Head in a fork: only the reviewers read the code. No install, no checks, no QA.";
+/** Why a head runs none of the PR's code: it is in a fork, or its fork state was not read. */
+export type ForkState = "fork" | "unread";
+
+/** Board R.6's fork line, by why the head runs no code. */
+export const FORK_LINES: Record<ForkState, string> = {
+  fork: "Head in a fork: only the reviewers read the code. No install, no checks, no QA.",
+  unread: "Head's fork state not read: only the reviewers read the code. No install, no checks, no QA.",
+};
+
+/** The same in the facts line (board R.6: "outside-dev · head in a fork · +6 −2 · 1 file"). */
+const FORK_FACTS: Record<ForkState, string> = { fork: "head in a fork", unread: "fork state not read" };
+
+/**
+ * Whether the item's head runs no code, and why: the engine's view says it runs none (`headInFork`, also for a fork state
+ * not read), and the stored fork state says which. Null: it may run code.
+ */
+export function forkOf(item: { requestedReview?: Pick<NonNullable<Item["requestedReview"]>, "headInFork">; review?: Pick<ReviewItemView, "headInFork"> } | undefined): ForkState | null {
+  if (item?.review?.headInFork !== true) {
+    return null;
+  }
+  return item.requestedReview?.headInFork === true ? "fork" : "unread";
+}
+
+/**
+ * The card's facts line before its checks: "teammate-a · +64 −8 · 4 files · " (a phone leaves the files out, board
+ * R.5), and on a head that runs no code, R.6's "outside-dev · head in a fork · +6 −2 · 1 file" on a phone too, with no
+ * checks part: no check ran on it. `checks` is null then.
+ */
+export function factsWords(card: Pick<ReviewCardView, "facts">, fork: ForkState | null, wide: boolean): { lead: string; checks: string | null } {
+  const [author, ...size] = card.facts.line.split(" · ");
+  // R.6's phone fork card keeps the files count that R.5's phone leaves out.
+  const parts = [author, ...(fork === null ? [] : [FORK_FACTS[fork]]), ...size, ...(wide || fork !== null ? [card.facts.files] : [])];
+  return fork === null ? { lead: `${parts.join(" · ")} · `, checks: card.facts.checks } : { lead: parts.join(" · "), checks: null };
+}
 
 /** A commit as the card names it: its first seven characters, as GitHub shows a commit. */
 const short = (oid: string) => oid.slice(0, 7);
@@ -202,7 +234,7 @@ const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slic
  * The deep review of the card's item as the card shows it. Its draft counts only while it is of the card's head (the
  * engine sends a draft's answer at that commit, `review_card::take`): a draft of another head shows as none.
  */
-export function deepCard(question: Pick<ReviewQuestion, "head" | "answers">, item: { requestedReview?: Item["requestedReview"]; review?: Pick<ReviewItemView, "draftStale" | "headInFork"> } | undefined): DeepCardView {
+export function deepCard(question: Pick<ReviewQuestion, "head">, item: { requestedReview?: Item["requestedReview"]; review?: Pick<ReviewItemView, "draftStale" | "headInFork"> } | undefined): DeepCardView {
   const requested = item?.requestedReview;
   const deep = requested?.deep;
   if (deep === undefined) {
@@ -229,7 +261,8 @@ export function deepCard(question: Pick<ReviewQuestion, "head" | "answers">, ite
   const ran = ranWords(draft);
   const found = draft.findings === undefined ? null : `${capital(findingsWords(draft.findings))}.`;
   const line = [`Deep review of ${short(deep.head)}${ran === null ? "." : `: ${ran}.`}`, found, "The draft waits here."].filter((part) => part !== null).join(" ");
-  const blocks = draft.proposed === "requestChanges" && draft.threads.some((thread) => thread.blocks === true);
+  // The engine proposes a change request only when a finding blocks, which may be one with no line and so no thread.
+  const blocks = draft.proposed === "requestChanges";
   return {
     kind: "draft",
     line,

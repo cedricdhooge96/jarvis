@@ -277,9 +277,75 @@ test("a stale draft makes deep review the gold answer", async () => {
 
 test("a fork's head shows its line and no run qa", async () => {
   await atWindow(DESKTOP_WINDOW, () => {
-    const { card } = renderQuestionCard(question(), withDeep({ state: "ready", draft: { ...DRAFT, proposed: "comment", checks: "notRun", reviewers: 1 } }, { fork: true }), NOW);
-    expect(within(card).getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.")).toBeTruthy();
-    expect(within(card).getByText(/· head in a fork ·/)).toBeTruthy();
+    const draft = { ...DRAFT, summary: "1 finding.", threads: [DRAFT.threads[1]], proposed: "comment" as const, findings: 1, checks: "notRun" as const, reviewers: 1 };
+    const { card } = renderQuestionCard(question(), withDeep({ state: "ready", draft }, { fork: true }), NOW);
+    // Board R.6's fork card: the facts with no checks part, the fork line once, in gold, at the draft's start.
+    expect(within(card).getByText("teammate-a · head in a fork · +64 −8 · 4 files")).toBeTruthy();
+    expect(card.textContent?.match(/only the reviewers read the code/g)).toHaveLength(1);
+    const line = within(card).getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.");
+    expect(line.parentElement?.textContent).toBe("Head in a fork: only the reviewers read the code. No install, no checks, no QA. 1 finding.");
+    // Its short form: no run line, no Summary field and no Inline comments label; the threads still edit and drop.
+    expect(within(card).queryByText(/^Deep review of/)).toBeNull();
+    expect(within(card).queryByRole("textbox", { name: "Summary" })).toBeNull();
+    expect(within(card).queryByText(/^Inline comments/)).toBeNull();
+    expect(within(card).getByRole("button", { name: "Drop runner/config.rs:21" })).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Run QA" })).toBeNull();
+  });
+});
+
+test("a fork state not read says so, and runs no QA either", async () => {
+  await atWindow(DESKTOP_WINDOW, () => {
+    const item = withDeep(undefined, { fork: true });
+    delete (item.requestedReview as { headInFork?: boolean }).headInFork;
+    const { card } = renderQuestionCard(question(), item, NOW);
+    expect(within(card).getByText("Head's fork state not read: only the reviewers read the code. No install, no checks, no QA.")).toBeTruthy();
+    expect(within(card).getByText(/· fork state not read ·/)).toBeTruthy();
+  });
+});
+
+// Review fix 6: Request changes is proposed only when a finding blocks, also one with no line, which has no thread.
+test("a blocking finding with no line still says a finding blocks", async () => {
+  await atWindow(DESKTOP_WINDOW, () => {
+    const draft = { ...DRAFT, threads: DRAFT.threads.map((thread) => ({ ...thread, blocks: false })) };
+    const { card } = renderQuestionCard(question(), withDeep({ state: "ready", draft }), NOW);
+    expect(within(card).getByText("Proposed: request changes (a finding blocks)")).toBeTruthy();
+  });
+});
+
+// Review fix 7: Take over on a bot's draft card is no review: it sends no draft, and an empty summary does not lock it.
+test("take over on a draft card sends no draft", async () => {
+  await atWindow(DESKTOP_WINDOW, async () => {
+    const { card, docs } = renderQuestionCard(question({ answers: ["approve", "requestChanges", "comment", "takeOver"] } as never), withDeep(READY), NOW);
+    fireEvent.change(within(card).getByRole("textbox", { name: "Summary" }), { target: { value: "" } });
+    const takeOver = within(card).getByRole("button", { name: "Take over" });
+    expect(takeOver).toHaveProperty("disabled", false);
+    fireEvent.click(takeOver);
+    await waitFor(() => expect(docs).toHaveLength(1));
+    expect(docs[0]).toMatchObject({ kind: "reviewAnswer", answer: "takeOver", body: null, threads: [] });
+  });
+});
+
+// Review fix 8: a sent draft answer clears the user's edits of it.
+test("a sent draft answer clears its edits", async () => {
+  await atWindow(DESKTOP_WINDOW, async () => {
+    const { card, docs } = renderQuestionCard(question(), withDeep(READY), NOW);
+    fireEvent.change(within(card).getByRole("textbox", { name: "Summary" }), { target: { value: "Stop the child." } });
+    fireEvent.click(within(card).getByRole("button", { name: "Drop runner/config.rs:21" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(docs).toHaveLength(1));
+    await waitFor(() => expect(within(card).getByRole("textbox", { name: "Summary" })).toHaveProperty("value", DRAFT.summary));
+    expect(within(card).getByText("Inline comments · 3")).toBeTruthy();
+  });
+});
+
+// Review fixes 2 and 10: board R.6's stale banner leads with the warning triangle, and a draft's three answers share a row.
+test("the stale banner has its icon, and a draft's answers sit in one row", async () => {
+  await atWindow(DESKTOP_WINDOW, () => {
+    const ready = renderQuestionCard(question(), withDeep(READY), NOW).card;
+    const tops = ["Request changes", "Comment", "Approve"].map((name) => within(ready).getByRole("button", { name }).getBoundingClientRect().top);
+    expect(new Set(tops).size).toBe(1);
+    unmountAll();
+    const { card } = renderQuestionCard(question(), withDeep(READY, { stale: true, head: MOVED }), NOW);
+    expect(within(card).getByRole("status").querySelector("svg")).not.toBeNull();
   });
 });

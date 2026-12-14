@@ -74,3 +74,18 @@ test("Banner.Row lays a banner's line and its button side by side on a desktop, 
   await atWindow(DESKTOP_WINDOW, () => expect([style.display, style.flexDirection, style.flexWrap, style.alignItems]).toEqual(["flex", "row", "wrap", "center"]));
   await atWindow(PHONE_WINDOW, () => expect([style.display, style.flexDirection, style.alignItems]).toEqual(["flex", "column", "stretch"]));
 });
+
+// Boards R.6 and R.8 (`.ban`): an icon before the words, in a row, 10px apart, its top on the first line's.
+test("Banner's icon sits before its words in a row", () => {
+  render(
+    <Banner tone="attention" icon={<svg data-testid="icon" width="16" height="16" />}>
+      Stale: this draft is for an older commit.
+    </Banner>,
+  );
+  const ink = screen.getByTestId("icon").parentElement!;
+  expect(getComputedStyle(ink).color).toBe("rgb(242, 184, 75)");
+  const row = ink.parentElement!;
+  const style = getComputedStyle(row);
+  expect([style.display, style.columnGap, style.alignItems]).toEqual(["flex", "10px", "flex-start"]);
+  expect(row.textContent).toBe("Stale: this draft is for an older commit.");
+});

@@ -225,6 +225,15 @@ export function listed(entry: Pick<BatchEntry, "word" | "report">): boolean {
 }
 
 /**
+ * The key an open report is kept by, so it does not open by itself again; null: not kept. The Reviews batch's report
+ * counts only once its round ended: open in the middle of a round (left open as the next round starts, or opened from
+ * the menu), keeping the round's key would stop that round's end from opening it.
+ */
+export function keptAsOpened(entry: Pick<BatchEntry, "id" | "report" | "reportKey">): string | null {
+  return entry.report === "shown" || entry.reportKey === entry.id ? entry.reportKey : null;
+}
+
+/**
  * The done batch whose report opens now: the first whose report has not opened yet in this viewer (`shown` holds each
  * `reportKey`); null: none.
  */

@@ -6659,6 +6659,9 @@ for (const viewport of PARITY_VIEWPORTS) {
         await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes"]);
       } else {
         await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes", "Comment", "Approve"]);
+        // Board R.6: the three answers in one row.
+        const tops = await card.locator("[data-action=answer]").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+        expect(new Set(tops).size).toBe(1);
       }
       await calm(page);
       await checkAndSave(page, "the deep review's draft", `${shots}deep-review-draft.png`, { part: card });
@@ -6668,6 +6671,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       await devHook(page, "apply", deepPatch({ state: "ready", draft: DEEP_DRAFT }, MOVED_HEAD));
       await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: true, headInFork: false } });
       await expect(card.getByText("Stale: this draft is for 4f1c2a9, an older commit. The head is now e4f5a6b.")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("status").locator("svg")).toHaveCSS("color", GOLD);
       await expect(card.getByRole("button", { name: "Deep review again" })).toHaveCSS("background-color", GOLD);
       await expect(card.getByText("Proposed: deep review again")).toBeVisible();
       await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
@@ -6678,10 +6682,15 @@ for (const viewport of PARITY_VIEWPORTS) {
       await checkAndSave(page, "the stale draft", `${shots}deep-review-stale.png`, { part: card });
 
       // A head in a fork: only the reviewers read the code, so no Run QA.
-      await devHook(page, "apply", deepPatch({ state: "ready", draft: { ...DEEP_DRAFT, threads: [DEEP_DRAFT.threads[1]], proposed: "comment", findings: 1, reviewers: 1, checks: "notRun" } }));
+      // The engine's summary of a head that ran no code carries no fork note: the card draws it from `notRun` and the fork state.
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: { ...DEEP_DRAFT, summary: "1 finding.", threads: [DEEP_DRAFT.threads[1]], proposed: "comment", findings: 1, reviewers: 1, checks: "notRun" } }));
+      await devHook(page, "apply", { items: { [id]: { requestedReview: { headInFork: true } } } });
       await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: true } });
       await expect(card.getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.")).toHaveCSS("color", GOLD);
-      await expect(card.getByText("Deep review of 4f1c2a9: 1 reviewer ran. 1 finding. The draft waits here.")).toBeVisible();
+      // Board R.6's fork card in its short form: no checks part, no run line, no Summary field.
+      await expect(card.getByText("teammate-a · head in a fork · +64 −8 · 4 files", { exact: true })).toBeVisible();
+      await expect(card.getByText(/^Deep review of/)).toHaveCount(0);
+      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Comment" })).toHaveCSS("background-color", GOLD);
       await calm(page);
@@ -6692,6 +6701,16 @@ for (const viewport of PARITY_VIEWPORTS) {
       await openParity(page, hud, narrow);
       await devHook(page, "apply", takenOverPatch());
       await devHook(page, "setRounds", { b7: { startedAt: START_ASKED, ended: false, count: 27, endedCount: 3 } });
+      // Board R.8's strip: the Review request flow's steps in board R.9's names, at Implement.
+      const steps = ["quickRead", "sendReview", "issue", "workspace", "implement", "checks", "publish", "follow", "merge", "cleanUp"] as const;
+      const numbers = ["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "14"];
+      const marks = ["done", "done", "skipped", "done", "current", "next", "next", "next", "next", "next"] as const;
+      await devHook(page, "setStrips", {
+        "acme-api-482": {
+          marks: steps.map((key, at) => ({ key, number: numbers[at]!, mark: marks[at]! })),
+          current: { step: "implement", agent: "gh-482", model: "sonnet", machine: "This machine", since: START_ASKED },
+        },
+      });
       const cell = page.getByTestId("hex-acme-api-482");
       await expect(cell).toBeVisible();
       await cell.click();
@@ -6699,6 +6718,10 @@ for (const viewport of PARITY_VIEWPORTS) {
       const warning = panel.locator("[data-part=recreate-warning]");
       await expect(warning).toHaveText("@dependabot recreate would overwrite the fix. Jarvis never sends it on a taken-over PR.");
       await expect(warning).toHaveCSS("border-top-color", GOLD);
+      await expect(warning.locator("svg")).toBeVisible();
+      await expect(panel.getByRole("link", { name: /^Issue/ })).toHaveCount(0);
+      await expect(panel.getByText("Step 7 · Implement", { exact: true })).toBeVisible();
+      await expect(panel.getByLabel("step 12 Follow CI next")).toBeVisible();
       await expect(panel.getByText("The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.")).toBeVisible();
       await expect(panel.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
       await calm(page);

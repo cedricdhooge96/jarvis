@@ -504,3 +504,20 @@ test("Card.Thread draws a draft thread in the draft box", () => {
   expect(getComputedStyle(box).borderTopColor).toBe("rgb(30, 58, 82)");
   expect(box.contains(screen.getByRole("button", { name: "Drop" }))).toBe(true);
 });
+
+// The Review desk Task 19b fix round 1 (board R.6, `.opt` at 1fr 1fr 1fr): a draft's three answers in one row.
+test("Card.Answers row puts three answers abreast, each as wide", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout to the example runner</Card.Title>
+      <Card.Answers look="row">
+        <Button>Request changes</Button>
+        <Button>Comment</Button>
+        <Button>Approve</Button>
+      </Card.Answers>
+    </Card>,
+  );
+  const box = (name: string) => screen.getByRole("button", { name }).getBoundingClientRect();
+  expect([box("Comment").top, box("Approve").top]).toEqual([box("Request changes").top, box("Request changes").top]);
+  expect(box("Approve").width).toBe(box("Request changes").width);
+});

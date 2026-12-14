@@ -304,15 +304,18 @@ function CardActions({ children, "data-part": part }: { children: ReactNode; "da
   );
 }
 
-/** A Review card's answers (board R.5's `.opt`): two abreast, or stacked under the phone's More answers. */
+/**
+ * A Review card's answers (board R.5's `.opt`): two abreast, three in one row (board R.6's draft answers), or stacked
+ * under the phone's More answers.
+ */
 const answers = recipe({
   base: "grid gap-2",
-  variants: { look: { pair: "grid-cols-2", stack: "grid-cols-1" } },
+  variants: { look: { pair: "grid-cols-2", row: "grid-cols-3", stack: "grid-cols-1" } },
   defaults: { look: "pair" },
 });
 
-/** `.opt`: a card's answers as equal buttons, `pair` two abreast (default) or `stack` one under the other. */
-function CardAnswers({ look = "pair", children }: { look?: "pair" | "stack"; children: ReactNode }) {
+/** `.opt`: a card's answers as equal buttons, `pair` two abreast (default), `row` three abreast, or `stack` one under the other. */
+function CardAnswers({ look = "pair", children }: { look?: "pair" | "row" | "stack"; children: ReactNode }) {
   return <div className={answers({ look })}>{children}</div>;
 }
 

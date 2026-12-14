@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BatchChange } from "../hooks/useBatchChange";
 import { useWide } from "../hooks/useWide";
 import { boardErrorText } from "../model/banner";
-import { listed, REFUSAL_SEEN_KEY, REPORTS_SHOWN_KEY, reportToOpen, seenNotes, shownReports, type BatchEntry, type BatchOpened } from "../model/batchMenu";
+import { keptAsOpened, listed, REFUSAL_SEEN_KEY, REPORTS_SHOWN_KEY, reportToOpen, seenNotes, shownReports, type BatchEntry, type BatchOpened } from "../model/batchMenu";
 import type { ReportView } from "../model/batchReport";
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { ItemId } from "../protocol/generated/ItemId";
@@ -83,9 +83,8 @@ export function Batches({ entries, reports, refusal, opened, onOpen, partIds, wr
   const reported = entries.filter((entry) => entry.word !== "closed");
   const [kept, setKept] = useState(false);
   // The report counted as opened last, by its key (a Reviews round's own), so one opened from the batch's menu is kept as
-  // opened once, and the Reviews batch's next round counts again.
+  // opened once, and the Reviews batch's next round counts again (`keptAsOpened`).
   const [counted, setCounted] = useState<string | null>(null);
-  const keyOf = (batch: BatchId) => reported.find((entry) => entry.id === batch)?.reportKey ?? batch;
   function keepOpened(key: string) {
     setOpensOnce(new Set([...[...opensOnce].filter((kept) => reported.some((entry) => entry.reportKey === kept)), key]));
     setKept(true);
@@ -96,8 +95,9 @@ export function Batches({ entries, reports, refusal, opened, onOpen, partIds, wr
   }
   // A report counts as open only while its batch is listed and not closed: Close the batch in it lets the next one open.
   const reportOpen = opened?.part === "report" && reported.some((entry) => entry.id === opened.batch);
-  if (reportOpen && keyOf(opened.batch) !== counted) {
-    keepOpened(keyOf(opened.batch));
+  const openKey = reportOpen ? keptAsOpened(reported.find((entry) => entry.id === opened.batch)!) : null;
+  if (openKey !== null && openKey !== counted) {
+    keepOpened(openKey);
   }
   // D17 U2 C: a report that opens by itself, or from the batch's menu over the hive, keeps its place under Needs you
   // (R27) and scrolls into view once, by its nearest edge (a report already in view does not move), as P1's N1 brings

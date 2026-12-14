@@ -961,6 +961,10 @@ describe("a taken-over PR", () => {
     const warning = tldr().querySelector<HTMLElement>("[data-part=recreate-warning]")!;
     expect(warning.textContent).toBe("@dependabot recreate would overwrite the fix. Jarvis never sends it on a taken-over PR.");
     expect(within(warning).getByText("@dependabot recreate").tagName).toBe("CODE");
+    // Board R.8's banner leads with the warning triangle.
+    expect(warning.querySelector("svg")).not.toBeNull();
+    // Its `n` is the PR's number: no issue chip from it (review fix I4).
+    expect(within(tldr()).queryByRole("link", { name: /^Issue/ })).toBeNull();
     expect(tldr().textContent).toContain("The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.");
     // Board R.4's NO SKIP: a taken-over PR is followed up to its MERGE? card.
     expect(within(tldr()).queryByRole("button", { name: /^Skip/ })).toBeNull();

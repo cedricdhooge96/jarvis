@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Batch } from "../protocol/generated/Batch";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
-import { batchEntries, closeWords, listed, refusedBatch, removeWords, reportToOpen } from "./batchMenu";
+import { batchEntries, closeWords, keptAsOpened, listed, refusedBatch, removeWords, reportToOpen } from "./batchMenu";
 import { inboxBatchSettings } from "./inboxDocs";
 
 const batch = (fields: Partial<Batch> & Pick<Batch, "id" | "name">): Batch => ({
@@ -147,5 +147,20 @@ describe("the Reviews batch's round", () => {
     // The next round's end opens its report again, once.
     const next = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-02T09:00:00Z", true) }, reports: { b7: {} as never }, inbox: [] });
     expect(reportToOpen(next, new Set(["b7@2026-12-01T09:00:00Z"]))).toBe("b7");
+  });
+
+  // Review fix I3: a report left open while the next round starts is not kept as that round's, so its end still opens it.
+  test("a report open across a round's start still opens at that round's end", () => {
+    const running = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-02T09:00:00Z", false) }, reports: { b7: {} as never }, inbox: [] });
+    expect(keptAsOpened(running[0]!)).toBeNull();
+    const shown = new Set(["b7@2026-12-01T09:00:00Z"]);
+    const ended = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-02T09:00:00Z", true) }, reports: { b7: {} as never }, inbox: [] });
+    expect(reportToOpen(ended, shown)).toBe("b7");
+    expect(keptAsOpened(ended[0]!)).toBe("b7@2026-12-02T09:00:00Z");
+  });
+
+  test("any other batch's report is kept as opened by its id, as before", () => {
+    const entries = batchEntries({ workspace: WORKSPACE, items: ITEMS, batchViews: { run: { allDone: true, items: 1, ended: 1, leftBlocked: 0 } }, reports: { b3: {} as never, run: {} as never }, inbox: [] });
+    expect(entries.filter((entry) => entry.word !== "closed").map(keptAsOpened)).toEqual(["b3", "b2", "run"]);
   });
 });
