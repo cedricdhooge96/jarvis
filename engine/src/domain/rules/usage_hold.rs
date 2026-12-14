@@ -1,8 +1,8 @@
 //! The usage hold rule for one-shot calls (final review I2; spec §5.4: "ratings obey the usage
 //! rules", §10 rule 9: one-shot calls "obey the usage rules"): above `holdAbove` of either usage
 //! window a rating, the plan reviewer, the QA author, the review, the design check, the setup
-//! call, an issue draft and a review item's quick read wait, as starts do
-//! (`dispatch::window_room`, [`Held::Usage`]).
+//! call, an issue draft, a review item's quick read, its deep review and the deep review's
+//! automated QA run wait, as starts do (`dispatch::window_room`, [`Held::Usage`]).
 //!
 //! - [`one_shot_call`] is the table: an exhaustive `match`, so a new `Work` kind does not compile
 //!   until it is ruled on. A start is not here (the dispatch's window rule holds it), nor a read
@@ -27,8 +27,9 @@
 //! - The token budget (issue #96, `domain::token_budget`): a call that opens a step (a rating,
 //!   the QA author, the review, the quick read: [`opens_step`]) is also held while the
 //!   five-hour window is above `100 - cost`, `cost` being the step's typical cost in percent of
-//!   the window ([`budget_hold`]), in the same words at that threshold. It holds one call, not all: each held call is judged
-//!   by itself and goes out once no hold applies to it, at the latest at the window's reset.
+//!   the window ([`budget_hold`]), in the same words at that threshold. It holds one call, not
+//!   all: each held call is judged by itself and goes out once no hold applies to it, at the
+//!   latest at the window's reset.
 //!   Starts of Workers and Agents are held by the dispatch's window rule the same way
 //!   (`dispatch::start_step`).
 //! - The write guard does not change the rule: the calls it lets run (the ratings, the design
@@ -281,9 +282,10 @@ pub(crate) fn hit_the_limit(what: &str) -> String {
 pub(crate) const HIT_THE_LIMIT: &str = " hit the usage limit: it runs again after the reset";
 
 /// The step a one-shot `work` opens, for the token budget's rule (issue #96): a rating (step
-/// 2), the QA author (10), the review (9) and a review item's quick read (V1). A call that goes on inside a step that began (the
-/// plan reviewer, the automated QA run, the design check) opens none, and neither does a call
-/// of no step (the setup call, an issue draft, an Own step's).
+/// 2), the QA author (10), the review (9) and a review item's quick read (V1). A call that goes
+/// on inside a step that began (the plan reviewer, the automated QA run, the design check)
+/// opens none, and neither does a call of no step (the setup call, an issue draft, an Own
+/// step's).
 #[must_use]
 fn opens_step(work: &Work) -> Option<BuiltInStep> {
     match work {

@@ -171,6 +171,11 @@ pub struct ReviewItemView {
     /// Start listed it at its head and request round (`review_start::opened`): the desk puts a
     /// row Start did not list in no part of it.
     pub opened: bool,
+    /// The user answered the round Start opened it at (`review_start::round_answered`): its
+    /// Review card, or a review on GitHub. The desk's ANSWERED part reads it; absent while not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub answered: bool,
     /// Its quick read runs now (`quick_read::reading`): the HUD's `TODO · READING`.
     pub reading: bool,
     /// The login whose move it waits on after the user asked for changes, until the author

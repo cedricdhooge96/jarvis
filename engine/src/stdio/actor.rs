@@ -5850,6 +5850,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let dir = tempfile::TempDir::new().unwrap();
         let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();

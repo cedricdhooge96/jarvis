@@ -49,6 +49,19 @@ pub(crate) fn opened(item: &Item) -> bool {
     })
 }
 
+/// Whether the user answered the round Start opened `item` at (its head and request round):
+/// its Review card, or a review on GitHub. A new request round at the same head is a new
+/// round, unanswered until its own card; the desk reads this, never the verdict's commit.
+#[must_use]
+pub(crate) fn round_answered(item: &Item) -> bool {
+    opened(item)
+        && item
+            .requested_review
+            .as_ref()
+            .and_then(|review| review.started.as_ref())
+            .is_some_and(|start| start.answered)
+}
+
 /// Whether `item` counts for its repository's connect: any Item but a review item Start has not
 /// opened. An opened one's repository is connected by `review_connect::steps`.
 #[must_use]
@@ -389,5 +402,56 @@ pub(crate) fn answered(
                 by_rule: read == StartRead::ByRule,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::review_items::SentVerdict;
+
+    const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
+
+    /// The sample review item, opened at [`HEAD`] in request round 0 and answered there with an
+    /// Approve of that head.
+    fn answered_item() -> Item {
+        let mut item: Item = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let at = Timestamp::new("2026-12-07T09:30:00.000Z").unwrap();
+        let review = item.requested_review.as_mut().unwrap();
+        review.started = Some(ReviewStart {
+            head: HEAD.to_owned(),
+            request: 0,
+            card: QuestionId::new("b3-1").unwrap(),
+            at: at.clone(),
+            automatic: false,
+            answered: true,
+            kept: false,
+            by_rule: false,
+        });
+        review.verdict = Some(SentVerdict {
+            event: ReviewEvent::Approve,
+            commit: HEAD.to_owned(),
+            at: Some(at),
+            on_github: false,
+        });
+        item
+    }
+
+    #[test]
+    fn the_round_start_opened_and_the_user_answered_is_answered() {
+        assert!(round_answered(&answered_item()));
+    }
+
+    /// F6: the author asks again with no push. The verdict still names the head, but the new
+    /// request round waits for its own card.
+    #[test]
+    fn a_new_request_round_at_the_same_head_is_not_answered() {
+        let mut item = answered_item();
+        item.requested_review.as_mut().unwrap().request = 1;
+
+        assert!(!round_answered(&item));
     }
 }

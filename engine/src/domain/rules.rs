@@ -4707,7 +4707,7 @@ fn after_merge_clean_up(
     // The end of every item passes here or through `merge_clean_up`: a review item's PR ref
     // goes with it.
     work.extend(super::pr_ref::drop_work(id, item));
-    super::review_write::forget_unsent(item);
+    super::review_write::forget_sends(item);
     work
 }
 
@@ -4737,7 +4737,7 @@ fn merge_clean_up(
     // The end of every item passes here or through `after_merge_clean_up`'s kept worktrees: a
     // review item's PR ref goes with it.
     work.extend(super::pr_ref::drop_work(id, item));
-    super::review_write::forget_unsent(item);
+    super::review_write::forget_sends(item);
     work
 }
 
@@ -13645,7 +13645,7 @@ fn boarded(
         // The same Run read again after a restart (D13): what it wrote and asked stays, as
         // at a poll's change. Nothing says which line changed while the engine was down, so
         // no failed rating is paid again.
-        let mut first = carry_live(state, inbox, first, &read.hashes, &parked);
+        let mut first = carry_live(state, inbox, first, &read.hashes, &parked, ctx.wake.now);
         keep_unrated_lines(state, &mut first, &BTreeSet::new());
         keep_what_the_run_wrote(state, inbox, &mut first, &read.rows);
         // The board reads now (3B-U6): an escalation that waited for it says what starts it.
@@ -13672,6 +13672,7 @@ fn boarded(
             &parked,
             inbox,
             CarryMode::NewBatch,
+            ctx.wake.now,
         );
         stops = dropped_workers(state, &first);
         (CarryMode::NewBatch, first)
@@ -14571,7 +14572,7 @@ fn changed(
         },
     );
     let parked = parked(state, inbox);
-    let mut next = carry_live(state, inbox, fresh, &change.hashes, &parked);
+    let mut next = carry_live(state, inbox, fresh, &change.hashes, &parked, now);
     next.workspace = state.workspace.clone();
     if let Some(batch) = next.workspace.live_mut() {
         batch.board_error = None;
@@ -14777,8 +14778,9 @@ fn carry_live(
     fresh: HudState,
     hashes: &BTreeMap<ItemId, TextHash>,
     parked: &BTreeSet<ItemId>,
+    now: &Timestamp,
 ) -> HudState {
-    carry(fresh, state, hashes, parked, inbox, CarryMode::Live)
+    carry(fresh, state, hashes, parked, inbox, CarryMode::Live, now)
 }
 
 /// An unrated Item the board reads as one to rate keeps what this batch's rating left on it:

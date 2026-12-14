@@ -99,9 +99,7 @@ pub fn review_round_of(
             .iter()
             .filter(move |(_, item)| item.batch.as_ref() == Some(batch))
     };
-    let newest = own()
-        .filter_map(|(_, item)| start_of(item))
-        .max_by(|a, b| (a.at.epoch_millis(), &a.card).cmp(&(b.at.epoch_millis(), &b.card)))?;
+    let newest = newest_start(state, batch)?;
     let items: Vec<(&ItemId, &Item)> = own()
         .filter(|(_, item)| start_of(item).is_some_and(|start| start.card == newest.card))
         .collect();
@@ -120,6 +118,18 @@ pub fn review_round_of(
                 .count(),
         ),
     })
+}
+
+/// The Start of the newest round of `batch` in `state`: the newest `started` its items hold.
+/// The archive keeps that round's items, so the round and its report stay whole.
+#[must_use]
+pub(crate) fn newest_start<'a>(state: &'a HudState, batch: &BatchId) -> Option<&'a ReviewStart> {
+    state
+        .items
+        .values()
+        .filter(|item| item.batch.as_ref() == Some(batch))
+        .filter_map(start_of)
+        .max_by(|a, b| (a.at.epoch_millis(), &a.card).cmp(&(b.at.epoch_millis(), &b.card)))
 }
 
 /// The newest round of each Reviews batch of `state` that had a Start.

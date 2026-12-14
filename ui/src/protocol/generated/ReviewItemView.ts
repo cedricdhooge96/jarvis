@@ -12,6 +12,11 @@ export type ReviewItemView = {
  */
 opened: boolean, 
 /**
+ * The user answered the round Start opened it at (`review_start::round_answered`): its
+ * Review card, or a review on GitHub. The desk's ANSWERED part reads it; absent while not.
+ */
+answered?: boolean, 
+/**
  * Its quick read runs now (`quick_read::reading`): the HUD's `TODO · READING`.
  */
 reading: boolean, 

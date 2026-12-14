@@ -23,7 +23,7 @@ use super::design::has_pick;
 use super::flow_step::FlowStep;
 use super::follow::{MERGED, MERGED_ON_GITHUB, MERGED_SHOWN, PR_CLOSED};
 use super::hold::{answered, held_by_the_batch};
-use super::ids::{InboxId, ItemId, QuestionId};
+use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Class, Item, ItemNumber, WorkerState, has_live_worker};
 use super::pr_merge::CHERRY_PICK_MERGED;
@@ -36,6 +36,7 @@ use super::request::RequestNumber;
 use super::research::{RESEARCH_DONE, has_report};
 use super::rules::{RatingSubject, Work, branch_start_of, take_back_start};
 use super::step_strip::keep_step;
+use super::take_over;
 use super::worker;
 use super::worker::Role;
 
@@ -56,8 +57,9 @@ pub(super) const FROM_THE_HUD: &str = "hud";
 ///
 /// - **A review item** (both modes, the Review desk): the live one stays whole, its read, its
 ///   verdict and its history; only what the newer hit says the PR is (head, base, draft, title,
-///   fork state) is taken (`board::carry_review`). In [`CarryMode::NewBatch`] one that ended
-///   (`done`, `skipped`) takes its row's Class and `next` again ([`review_listed_again`]).
+///   fork state) is taken (`board::carry_review`). One that ended and comes back
+///   ([`back_from_its_end`]) is a fresh review item that waits for its Start card
+///   ([`review_listed_again`]).
 /// - **Ratings.** A live Item with a `tier` keeps `type`, `tier`, `track`, `tldr`, `links`,
 ///   `history`, `ratedAt`, `ratedHash` and `rating` when its new Class is `in-review` or
 ///   `resume`; or when it has a `ratedHash` and `hashes` has no entry for it (nothing was
@@ -128,6 +130,7 @@ pub(crate) fn carry(
     parked: &BTreeSet<ItemId>,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     mode: CarryMode,
+    now: &Timestamp,
 ) -> HudState {
     let live = &*taken_back_by_a_new_run(live, mode);
     // The connected repositories and their Setups outlive any Run: no board read changes them.
@@ -153,8 +156,8 @@ pub(crate) fn carry(
         // made for issues, would drop it.
         let (row_class, row_next) = (item.class, item.next.clone());
         if super::board::carry_review(item, was) {
-            if mode == CarryMode::NewBatch && matches!(was.class, Class::Done | Class::Skipped) {
-                review_listed_again(item, row_class, row_next);
+            if back_from_its_end(was, mode) {
+                review_listed_again(item, row_class, row_next, now);
             }
             carried.insert(id.clone());
             continue;
@@ -419,20 +422,52 @@ fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
     again
 }
 
-/// A review item that ended (a closed Reviews batch skipped it) and that a new batch's search
-/// lists: it takes its row's Class and `next`, no Worker and no end mark, and a first start
-/// again. Its review stays, the user's verdict too; the Start of the old batch and its cards'
-/// listing do not: no read runs on it before the new batch's start card lists it.
-fn review_listed_again(item: &mut Item, class: Class, next: Option<String>) {
+/// Whether review item `was`, which the search lists, ended and comes back as a fresh review
+/// item. A new batch takes back every ended one: the closed batch skipped them unanswered. The
+/// live batch takes back only one that ended on GitHub (closed, or the request withdrawn) and
+/// that the search dropped since: the user's own skip stays ended, and a search that lags
+/// behind a PR's end would otherwise end and revive it at every poll.
+fn back_from_its_end(was: &Item, mode: CarryMode) -> bool {
+    let ended = matches!(was.class, Class::Done | Class::Skipped);
+    ended
+        && match mode {
+            CarryMode::NewBatch => true,
+            CarryMode::Live => was
+                .requested_review
+                .as_ref()
+                .is_some_and(|review| review.pr_ended && review.unlisted),
+        }
+}
+
+/// An ended review item the search lists again, at `now`: it takes its row's Class and `next`,
+/// no Worker, no end mark and a first start again. Its read and the user's verdict stay, as
+/// history. What acted for the old request goes: its Start and its cards' listing, a take over
+/// ([`take_over::dropped`], with its line), a send confirmed or not sent and the lane's
+/// outcome, and the route a take over's Worker climbed. So nothing reads, sends or pushes
+/// before a new Start and a new answer of the user.
+fn review_listed_again(item: &mut Item, class: Class, next: Option<String>, now: &Timestamp) {
+    if item
+        .requested_review
+        .as_ref()
+        .is_some_and(|review| review.taken_over.is_some())
+    {
+        take_over::dropped(item, take_over::LISTED_AGAIN, now);
+    }
     item.class = class;
     item.next = next;
     item.worker = None;
     item.left_blocked = false;
+    item.route = None;
+    item.tier = None;
     forget_the_run(item);
     if let Some(review) = item.requested_review.as_mut() {
         review.started = None;
         review.listed_at = None;
         review.connect = None;
+        review.pending_send = None;
+        review.unsent = None;
+        review.lane_outcome = None;
+        review.pr_ended = false;
     }
 }
 
@@ -1107,6 +1142,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             )
             .items[&item_id("acme-api-482")]
                 .clone()
@@ -1191,6 +1227,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let id = QuestionId::new("1793534400000-request-r1-draft").unwrap();
             assert_eq!(kept.questions.get(&id), Some(&draft), "{mode:?}");
@@ -1215,6 +1252,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(kept.repos, live.repos, "{mode:?}");
         }
@@ -1242,6 +1280,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")],
@@ -1257,6 +1296,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&changed, "acme-demo-7"), None, "the text changed");
         assert!(changed.items[&item_id("acme-demo-7")].history.is_empty());
@@ -1292,6 +1332,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].route,
@@ -1315,6 +1356,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")].route,
@@ -1352,6 +1394,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(kept.items[&item_id("acme-demo-7")].checked_ignored, found());
         }
@@ -1378,6 +1421,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].plan,
@@ -1401,6 +1445,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].plan,
@@ -1431,6 +1476,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!((&item.plan, &item.worker), (&was.plan, &was.worker));
@@ -1462,6 +1508,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let plan = carried.items[&item_id("acme-demo-7")].plan.clone().unwrap();
             assert_eq!(
@@ -1495,6 +1542,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
 
         let item = &kept.items[&item_id("acme-demo-7")];
@@ -1539,6 +1587,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(tier_of(&kept, "acme-demo-7"), kept_tier, "{word} {mode:?}");
                 let rated_again: Vec<Work> = to_rate(&kept, &BTreeSet::new());
@@ -1574,6 +1623,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let it = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(it.class, Class::CherryPick, "{mode:?}");
@@ -1610,6 +1660,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let it = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(it.class, Class::Blocked, "{mode:?}");
@@ -1658,6 +1709,7 @@ mod tests {
                 &parked,
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 tier_of(&kept, "acme-demo-7"),
@@ -1716,6 +1768,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), Some(cell("c3/medium")));
         assert_eq!(tier_of(&kept, "acme-demo-8"), Some(cell("c2/medium")));
@@ -1748,6 +1801,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(
                     kept.items[&item_id("acme-demo-7")],
@@ -1775,6 +1829,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(item.class, Class::Resume, "{ended:?}");
@@ -1812,6 +1867,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             if kept_it {
@@ -1833,6 +1889,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!((item.class, &item.pr), (Class::Todo, &None));
@@ -1856,6 +1913,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(
                     kept.items[&item_id("acme-demo-7")].start_taken_back_at,
@@ -1910,6 +1968,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(item.class, class, "{read}: the row's Class");
@@ -1935,6 +1994,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")].worker,
@@ -1964,6 +2024,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!(
@@ -2085,6 +2146,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), None);
         assert_eq!(question_ids(&kept), Vec::<&str>::new());
@@ -2115,6 +2177,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")],
@@ -2149,6 +2212,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), Some(cell("c2/high")));
     }
@@ -2200,6 +2264,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
 
         assert_eq!(tier_of(&kept, "acme-demo-7"), None, "rated again");
@@ -2211,6 +2276,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             question_ids(&unchanged),
@@ -2245,6 +2311,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let ids: Vec<&str> = kept.items.keys().map(ItemId::as_str).collect();
         assert_eq!(ids, ["acme-demo-7", "acme-demo-req-1"]);
@@ -2297,6 +2364,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let ids: Vec<&str> = kept.items.keys().map(ItemId::as_str).collect();
         assert_eq!(ids, ["acme-demo-7"]);
@@ -2387,6 +2455,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             mode,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         kept.items[&item_id("acme-demo-7")].clone()
     }
@@ -2753,6 +2822,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 let it = &next.items[&item_id("acme-demo-7")];
                 assert_eq!(

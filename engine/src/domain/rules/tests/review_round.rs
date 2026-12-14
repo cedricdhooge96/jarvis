@@ -371,12 +371,36 @@ fn a_row_that_leaves_the_lane_after_approve_n_stays_in_its_round() {
     assert_eq!(round.items, [key(1), key(2)]);
 }
 
-#[test]
-fn an_ended_review_item_is_archived_after_30_days() {
-    let mut ended = answered_with(review(1, "b1-1", FIRST), ReviewEvent::Approve);
+/// A merged item of the batch's newest round: the round's report is derived from the items in
+/// the state, so its counts would shrink, or the round fall back to an older one, if the
+/// archive took it before a newer Start.
+fn merged_in(card: &str, at: &str) -> Item {
+    let mut ended = answered_with(review(1, card, at), ReviewEvent::Approve);
     ended.class = Class::Done;
     ended.requested_review.as_mut().unwrap().pr_ended = true;
-    let (state, inbox) = with(vec![(1, ended), (2, review(2, "b1-1", FIRST))]);
+    ended
+}
+
+#[test]
+fn the_newest_rounds_items_stay_until_a_newer_start() {
+    let (state, inbox) = with(vec![(1, merged_in("b1-1", FIRST))]);
+    let late = Timestamp::new("2027-06-01T00:00:00.000Z").unwrap();
+    assert!(archive::due(&state, &inbox, &late).is_empty());
+
+    let (state, inbox) = with(vec![
+        (1, merged_in("b1-1", FIRST)),
+        (2, review(2, "b1-2", SECOND)),
+    ]);
+    assert_eq!(archive::due(&state, &inbox, &late).items, [key(1)]);
+}
+
+#[test]
+fn an_ended_review_item_is_archived_after_30_days() {
+    // #2's newer Start ends #1's round, so #1 may go.
+    let (state, inbox) = with(vec![
+        (1, merged_in("b1-1", FIRST)),
+        (2, review(2, "b1-2", SECOND)),
+    ]);
     let newest = *state.items[&key(1)].history.keys().next_back().unwrap();
     let at = |days: u64| {
         Timestamp::from_epoch_millis(i64::try_from(newest + days * 24 * 60 * 60 * 1000).unwrap())
@@ -513,7 +537,8 @@ fn an_open_read_clears_that_the_pr_ended() {
 fn a_skipped_item_whose_pr_merges_later_waits_for_a_read_of_the_end() {
     let mut skipped = review(1, "b1-1", FIRST);
     skipped.class = Class::Skipped;
-    let (mut state, inbox) = with(vec![(1, skipped)]);
+    // A newer Start: the archive keeps the newest round's items.
+    let (mut state, inbox) = with(vec![(1, skipped), (2, review(2, "b1-2", SECOND))]);
     let late = Timestamp::new("2027-06-01T00:00:00.000Z").unwrap();
     let merged = crate::domain::pr_facts::PrRead::Merged {
         merged_at: None,

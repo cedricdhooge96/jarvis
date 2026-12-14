@@ -5,8 +5,11 @@
 //! and the snapshot's `ItemView.review.lane` both ask it, so the two never disagree. It reads
 //! only what the item stores: the change facts, the checks of the newest PR read
 //! ([`HeadChecks`]), the quick read and the user's choice. Those checks are as fresh as the last
-//! read of the PR; the review send itself is bound to the head Jarvis read through its
-//! `commitOID`, so a push after the read approves nothing.
+//! read of the PR. The review send fails closed on a head that moved before its own read of the
+//! PR (`writes::submit_review`), and names that head as its `commitOID`. A push between that
+//! read and the send leaves the approval on the older commit; whether GitHub counts it for the
+//! new head (with "dismiss stale approvals" off) was not measured. Jarvis's own merge does not
+//! rely on it: the next read clears `approved_head` when the head moved.
 //!
 //! Facts put a row in; the quick read and the user only take one out (design §5.4, Review
 //! Focus 7). Every fact that was not read holds the row (fail closed). The first that applies

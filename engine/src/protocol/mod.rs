@@ -62,7 +62,11 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`, `StartRow.read` (`StartRead`), `StartRow.newRow`, and the `start` Question's `automatic` (`StartAutomatic`) and `since`, and the Reviews preview's `SourcePreview` `repos`, `drafts` and `rows` (`ReviewRequestRow`); the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent`, `unlisted`, `checks`, `laneOutcome`, `mergedByMergeStep` and `prEnded` left out of every frame, and the Reviews start card's `StartRow.review`, `StartRow.read` (`StartRead`), `StartRow.newRow`, and the `start` Question's `automatic` (`StartAutomatic`) and `since`, and the Reviews preview's `SourcePreview` `repos`, `drafts` and `rows` (`ReviewRequestRow`); the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`;
+/// and, changed in place under 50 before it shipped: `ChangeFacts`' `additions`, `deletions` and
+/// `files` (in place of `lines`), `bumpFiles` (`BumpFiles`) and `devDependencies`, `LaneView.failed`,
+/// `DeepQa.port`, `RoundView.endedCount`, `ReviewDraft.threads` as `DraftThread` and its
+/// `findings`, `reviewers` and `checks` (`DraftChecks`), and `ReviewItemView.answered`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -326,8 +330,10 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.route = None;
     item.plan = None;
     // A pending send (and an unsent one) holds the user's review text, and the Start record and
-    // the card's listing tie the item to its cards, and the connect step is the rules' own
-    // sequencing: none is the HUD's, nor a paired device's. The lane's checks reach the HUD as
+    // the card's listing are the rules' own keys of a round, and the connect step is the rules'
+    // own sequencing: none is the HUD's, nor a paired device's. What the HUD needs of the Start
+    // reaches it derived, as `ItemView.review` (`opened`, `answered`), so it never restates the
+    // engine's round rule. The lane's checks reach the HUD as
     // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
     // the send; its machine and its QA's login only route its QA's calls. A take over's wait for its
     // Worker, whether its head is Jarvis's own push and where its Issue step stands are the rules'
@@ -1120,6 +1126,7 @@ fn review_view(
     });
     Some(ReviewItemView {
         opened: crate::domain::review_start::opened(item),
+        answered: crate::domain::review_start::round_answered(item),
         reading: crate::domain::quick_read::reading(state, id),
         waits_for: crate::domain::review_card::waits_for(item).map(str::to_owned),
         draft_stale: crate::domain::deep_review::stale(item),
@@ -3860,9 +3867,10 @@ mod tests {
         // Task 16 round 2: `LaneView.failed`, why a row's lane approval failed.
         // Task 19b: `ReviewDraft.threads` as `DraftThread` (`blocks`), and `ReviewDraft`'s
         // `findings`, `reviewers` and `checks` (`DraftChecks`).
+        // Final review: `ReviewItemView.answered`, the round's answer the desk reads.
         (
             50,
-            "8b8b35222227d593585ff522ffea0c73797033d4b91733410272e707ddd84240",
+            "1a6e89d3415e511926f5fa5fecd3e2d2b0fde4078f4456f2d7775c7dcffa33a1",
         ),
     ];
 

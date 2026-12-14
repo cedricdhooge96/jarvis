@@ -3126,6 +3126,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let kept = &carried.items[&item_id("acme-demo-1")];
         assert_eq!(kept.worker, live.items[&item_id("acme-demo-1")].worker);
@@ -3155,6 +3156,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let kept = &kept_blocked.items[&item_id("acme-demo-1")];
         let was = &with_pr.items[&item_id("acme-demo-1")];
@@ -3178,6 +3180,7 @@ mod tests {
                 &BTreeSet::new(),
                 &inbox(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let row = &carried.items[&item_id("acme-demo-1")];
             assert!(

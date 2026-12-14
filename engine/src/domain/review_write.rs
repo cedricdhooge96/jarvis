@@ -448,10 +448,14 @@ fn settles_at(send: &PendingSend) -> Option<i64> {
         .map(|left| left.epoch_millis() + LOST_SETTLE_MS)
 }
 
-/// Review item `item`'s text of a send that was not sent dropped at the item's end: no card is
-/// asked of it any more.
-pub(crate) fn forget_unsent(item: &mut Item) {
+/// Review item `item`'s sends dropped at the item's end: a text that was not sent asks no card
+/// any more, and a confirmed send whose read has not come is never sent. A later batch that
+/// lists the PR again would otherwise send it with no new confirm, and a held send left
+/// `Sending` would refuse every new answer. A send already on its way still writes its line
+/// (`sent` takes an outcome with no pending send).
+pub(crate) fn forget_sends(item: &mut Item) {
     if let Some(review) = item.requested_review.as_mut() {
+        review.pending_send = None;
         review.unsent = None;
     }
 }

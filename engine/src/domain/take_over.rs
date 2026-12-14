@@ -53,19 +53,13 @@ pub(crate) const HEAD_MOVED_NOT_PUSHED: &str = "head moved after the take over: 
 /// head taken over: someone else pushed, so Jarvis follows the branch no more.
 pub(crate) const HEAD_MOVED_LEFT: &str = "head moved after the take over: Jarvis left the branch";
 
+/// The line of a take over that ended with its item and whose PR the search lists again: the
+/// new request is a plain review item, and only a new take over pushes to the bot's branch.
+pub(crate) const LISTED_AGAIN: &str =
+    "the PR asks for the review again: the earlier take over ended with the item";
+
 /// What a taken-over item waits for between the press (or a `retry`) and its Worker's start.
 pub(crate) const READS_THE_PR: &str = "reads the PR before its Worker starts";
-
-/// What the item panel warns of a taken-over PR: the bot's own recreate force-pushes its
-/// branch, which drops the Worker's commits.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the item panel shows it from a later task of the Review desk"
-    )
-)]
-pub(crate) const RECREATE_WARNING: &str = "`@dependabot recreate` would overwrite the fix";
 
 /// The Worker's task, first in its text. It names no bot: the task is the same for any trusted
 /// bot's PR, and the PR's own words come after it as data.
@@ -401,13 +395,5 @@ mod tests {
         item.requested_review.as_mut().unwrap().head_in_fork = None;
 
         assert_eq!(refusal(&item), Some(HEAD_IN_A_FORK));
-    }
-
-    #[test]
-    fn the_recreate_warning_names_the_command_that_would_overwrite_the_fix() {
-        assert_eq!(
-            RECREATE_WARNING,
-            "`@dependabot recreate` would overwrite the fix"
-        );
     }
 }

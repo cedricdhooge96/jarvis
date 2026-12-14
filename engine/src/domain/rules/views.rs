@@ -1351,7 +1351,7 @@ fn skip_review_items(
         }
         item.add_line(now, BATCH_CLOSED.to_owned());
         work.extend(crate::domain::pr_ref::drop_work(id, item));
-        crate::domain::review_write::forget_unsent(item);
+        crate::domain::review_write::forget_sends(item);
         skipped.insert(id.clone());
     }
     next.questions

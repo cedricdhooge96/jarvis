@@ -5,7 +5,9 @@
 //!
 //! - **What is due** ([`due`]): a **done batch** that moves whole, or a **loose** Item that
 //!   moves alone, as does an ended review item of the open Reviews batch whose PR ended on
-//!   GitHub (the Review desk, Task 19a: that batch never ends, so it never moves whole).
+//!   GitHub (the Review desk, Task 19a: that batch never ends, so it never moves whole),
+//!   unless it belongs to the batch's newest round (its Start card is the newest one): the
+//!   round and its report are derived from the items, so they stay until a newer Start.
 //!   An Item is ready when it is over for good ([`clean_up::over`], Task 4's one
 //!   predicate: it ended (Done, Skipped or left blocked), has no live Worker, is not in its
 //!   clean up step, and each record of it has its `cleaned_at`), and
@@ -39,8 +41,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::batch_remove;
 use super::batch_report::{self, BatchReport};
 use super::clean_up;
-use super::ids::{BatchId, InboxId, ItemId};
+use super::ids::{BatchId, InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
+use super::review_round;
 use super::workspace::{BatchState, Source};
 use super::{Batch, HudState, Item, Timestamp};
 
@@ -144,8 +147,18 @@ pub(crate) fn due(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, now: &T
             due.batches.push(batch.id.clone());
         }
     }
+    let newest_rounds: BTreeMap<&BatchId, &QuestionId> = state
+        .workspace
+        .batches
+        .keys()
+        .filter_map(|batch| Some((batch, &review_round::newest_start(state, batch)?.card)))
+        .collect();
     for (id, item) in &state.items {
-        if moves_alone(state, item) && ready(state, id, item) && old(newest_line(item)) {
+        if moves_alone(state, item)
+            && !in_newest_round(item, &newest_rounds)
+            && ready(state, id, item)
+            && old(newest_line(item))
+        {
             due.items.push(id.clone());
         }
     }
@@ -169,6 +182,22 @@ fn moves_alone(state: &HudState, item: &Item) -> bool {
                 })
         }
     }
+}
+
+/// Whether review item `item` belongs to its batch's newest round (`newest_rounds`, each
+/// batch's newest Start card): the round and its report are derived from the items in the
+/// state, so the archive keeps them until a newer Start, or the report would shrink or fall
+/// back to an older round.
+fn in_newest_round(item: &Item, newest_rounds: &BTreeMap<&BatchId, &QuestionId>) -> bool {
+    let started = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.started.as_ref());
+    item.batch
+        .as_ref()
+        .and_then(|batch| newest_rounds.get(batch))
+        .zip(started)
+        .is_some_and(|(newest, started)| **newest == started.card)
 }
 
 /// The key of Item `item`'s newest history line, in epoch milliseconds.

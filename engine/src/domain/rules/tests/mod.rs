@@ -95,6 +95,8 @@ mod end_paths;
 /// Review desk Task 13: the fast lane.
 mod fast_lane;
 mod lane_approval;
+/// The Review desk's final review: an ended review item the search lists again.
+mod listed_again;
 mod no_clone;
 /// User-flow P4 Task 5: own steps at five points.
 mod own_steps;

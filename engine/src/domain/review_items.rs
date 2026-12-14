@@ -11,8 +11,11 @@
 //! nothing: the poller's second complete miss in a row marks it `unlisted` ([`unlist`]) and the
 //! rules read its PR once. Each read of its PR is the one source of its ends ([`review_end`]:
 //! merged, closed, or the request withdrawn with no review of the user) and of what the user
-//! sent on GitHub ([`take_my_review`], the one writer of `approved_head`). A PR read is never an
-//! issue read: the work layer reads no issue and no rating facts of a review item.
+//! sent on GitHub ([`take_my_review`]). Two writers set `approved_head`: each PR read sets it
+//! again from GitHub ([`take_my_review`]), and the answer of Jarvis's own send sets it before any
+//! read (`review_write::sent`: the head for an Approve GitHub put on it, none for an approval of
+//! another commit or a change request). A PR read is never an issue read: the work layer reads
+//! no issue and no rating facts of a review item.
 //!
 //! Task 5: Jarvis never pushes to a teammate's PR. [`other_prs`] is the one seam every path that
 //! starts a Worker or a merge on a PR reads; [`approved_at_head`] is the one rule of the user's
@@ -689,14 +692,18 @@ pub(crate) fn review_end(item: &Item, read: &PrRead) -> Option<ReviewEnd> {
 }
 
 /// Marks review item `item` as no longer listed by the search; true when that is new, so its
-/// PR is read once. An ended item is left as it is: nothing reads its PR any more.
+/// PR is read once. An ended item's PR is read no more; one that ended on GitHub keeps the
+/// mark, so only a listing after the search dropped it brings it back (`carry`), never a search
+/// that has not yet seen the end.
 pub(crate) fn unlist(item: &mut Item) -> bool {
-    if matches!(item.class, Class::Done | Class::Skipped) {
-        return false;
-    }
+    let ended = matches!(item.class, Class::Done | Class::Skipped);
     let Some(review) = item.requested_review.as_mut() else {
         return false;
     };
+    if ended {
+        review.unlisted |= review.pr_ended;
+        return false;
+    }
     !std::mem::replace(&mut review.unlisted, true)
 }
 
