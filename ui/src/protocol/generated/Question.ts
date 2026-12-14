@@ -19,6 +19,7 @@ import type { QuickRead } from "./QuickRead";
 import type { RepoName } from "./RepoName";
 import type { ReviewAnswer } from "./ReviewAnswer";
 import type { SetupCard } from "./SetupCard";
+import type { StartAutomatic } from "./StartAutomatic";
 import type { StartRow } from "./StartRow";
 import type { Timestamp } from "./Timestamp";
 import type { UnsentReview } from "./UnsentReview";
@@ -347,6 +348,11 @@ rows: Array<StartRow>,
  * A line under the rows, such as how near a usage rule the week is.
  */
 note: string | null, 
+/**
+ * On the Reviews start card, the repositories whose Send review step is Automatic now;
+ * absent on any other card and when none is.
+ */
+automatic?: StartAutomatic, 
 /**
  * When it was asked; an answer quotes it.
  */

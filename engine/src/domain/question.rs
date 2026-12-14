@@ -379,6 +379,40 @@ pub struct StartRow {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub review: bool,
+    /// How Start reads a review row's PR (board R.2's Read column), counted by the same rule as
+    /// the card's note (`review_start::read_of`), so the column and the counts never disagree.
+    /// Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read: Option<StartRead>,
+}
+
+/// How Start reads a review row's PR: a new quick read, a read by rule from the change facts
+/// with no model call, or the read already stored at its head, kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum StartRead {
+    /// A quick read runs after Start.
+    New,
+    /// Read by rule at Start (`quick_read::by_rule`).
+    ByRule,
+    /// The read of its head is kept (`quick_read::kept`).
+    Kept,
+}
+
+/// The repositories of a Reviews start card's rows whose Send review step is Automatic now
+/// (board R.2's banner): Start approves their fast lane by itself, and in those whose Merge step
+/// is Automatic too the bot PRs then merge. A field, not words in the note, so Start reads it
+/// back for each row's `automatic` and the HUD draws it as its own line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct StartAutomatic {
+    /// The repositories whose fast lane Start approves by itself.
+    pub approves_in: Vec<RepoName>,
+    /// Of those, the ones whose bot PRs then merge by their Merge step.
+    pub merges_in: Vec<RepoName>,
 }
 
 /// Why a start waits (Ruling R34, R43): a start card's row that does not start now
@@ -684,6 +718,11 @@ pub enum Question {
         rows: Vec<StartRow>,
         /// A line under the rows, such as how near a usage rule the week is.
         note: Option<String>,
+        /// On the Reviews start card, the repositories whose Send review step is Automatic now;
+        /// absent on any other card and when none is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        automatic: Option<StartAutomatic>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },

@@ -423,7 +423,7 @@ fn a_moved_head_closes_the_open_card() {
     let next = patch.state.unwrap();
     assert!(review_cards(&next).is_empty(), "{:?}", review_cards(&next));
     assert!(
-        crate::domain::review_start::rows(&next)
+        crate::domain::review_start::rows(&next, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW)
     );
@@ -489,7 +489,7 @@ fn a_new_request_after_changes_asks_a_new_card_at_the_next_start() {
     let (mut state, inbox) = sent("requestChanges", ReviewEvent::RequestChanges);
     review_mut(&mut state).request = 1;
     assert!(
-        crate::domain::review_start::rows(&state)
+        crate::domain::review_start::rows(&state, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW)
     );
@@ -514,7 +514,7 @@ fn a_new_head_alone_after_changes_asks_no_card() {
 
     assert!(patch.asked.is_empty(), "{:?}", patch.asked);
     assert!(
-        !crate::domain::review_start::rows(&state)
+        !crate::domain::review_start::rows(&state, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW)
     );
@@ -530,7 +530,7 @@ fn after_a_comment_a_new_head_asks_at_the_next_start() {
     let mut state = same.state.unwrap_or(state);
     pushed(&mut state);
     assert!(
-        crate::domain::review_start::rows(&state)
+        crate::domain::review_start::rows(&state, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW)
     );
@@ -574,7 +574,7 @@ fn a_skipped_review_item_stays_skipped_while_the_search_lists_it() {
     assert_eq!(next.items[&item_id(REVIEW)].class, Class::Skipped);
     assert!(patch.asked.is_empty(), "{:?}", patch.asked);
     assert!(
-        crate::domain::review_start::rows(&next).is_empty(),
+        crate::domain::review_start::rows(&next, &now()).is_empty(),
         "no start row"
     );
 }
@@ -754,7 +754,7 @@ fn a_start_again_on_an_answered_round_asks_no_card() {
 
     assert!(read.asked.is_empty(), "{:?}", read.asked);
     assert!(
-        !crate::domain::review_start::rows(&state)
+        !crate::domain::review_start::rows(&state, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW),
         "an answered round is no row"
@@ -797,7 +797,7 @@ fn a_send_not_sent_for_a_moved_head_comes_back_on_the_next_starts_card() {
         Some(the_text())
     );
     assert!(
-        crate::domain::review_start::rows(&state)
+        crate::domain::review_start::rows(&state, &now())
             .iter()
             .any(|row| row.item.as_str() == REVIEW)
     );

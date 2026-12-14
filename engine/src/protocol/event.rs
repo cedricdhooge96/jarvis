@@ -304,6 +304,35 @@ pub struct SourcePreview {
     pub repo: Option<String>,
     /// Why it does not read.
     pub error: Option<String>,
+    /// The Reviews source's: how many repositories the PRs it counts are in (board R.1's "in 4
+    /// repositories"); absent for any other source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repos: Option<u32>,
+    /// The Reviews source's: how many draft PRs request the review; they are not counted and get
+    /// no row until they are marked ready. Absent for any other source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drafts: Option<u32>,
+    /// The Reviews source's first PRs, no draft, in GitHub's order (board R.1); absent for any
+    /// other source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ReviewRequestRow>>")]
+    pub rows: Vec<ReviewRequestRow>,
+}
+
+/// One PR of the Reviews source's preview (board R.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewRequestRow {
+    /// Its repository, `owner/name`.
+    pub repo: String,
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// Its author's login; a bot's ends in `[bot]`.
+    pub author: String,
 }
 
 /// One connected repository as the snapshot shows it: where its Setup stands, the Setup itself

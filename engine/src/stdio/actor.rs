@@ -156,7 +156,8 @@ use crate::github::pick::{PickFilter, Previewed};
 use crate::host::{HostEvent, Hosts};
 use crate::protocol::{
     CloneState, ErrorCode, Event, GatewayPairResult, HostTestResult, IssueList, IssueRow, Live,
-    ProtocolError, Reply, Request, ServeView, SnapshotFrame, SourcePreview, to_wire,
+    ProtocolError, Reply, Request, ReviewRequestRow, ServeView, SnapshotFrame, SourcePreview,
+    to_wire,
 };
 use crate::serve::ServeError;
 use crate::store::{AssetMeta, Store, StoreError};
@@ -5297,6 +5298,18 @@ fn looked_outcome(looked: Looked) -> Outcome {
             count: Some(preview.count),
             repo: preview.repo.map(|repo| repo.to_string()),
             error: None,
+            repos: preview.repos,
+            drafts: preview.drafts,
+            rows: preview
+                .rows
+                .into_iter()
+                .map(|row| ReviewRequestRow {
+                    repo: row.repo.to_string(),
+                    number: row.number,
+                    title: row.title,
+                    author: row.author,
+                })
+                .collect(),
         }),
         Looked::Preview(Previewed::NotASource(words) | Previewed::NoAccess(words)) => {
             serde_json::to_value(SourcePreview {
@@ -5304,6 +5317,9 @@ fn looked_outcome(looked: Looked) -> Outcome {
                 count: None,
                 repo: None,
                 error: Some(words),
+                repos: None,
+                drafts: None,
+                rows: Vec::new(),
             })
         }
         // The actor answers a preview's issue itself (`Actor::previewed`): it reads the store;

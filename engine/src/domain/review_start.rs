@@ -11,7 +11,9 @@
 //! left-out line, no skip, and the next card lists it again. The first card rings one
 //! `notify`; one that replaces an open card rings none. The batch never ends, so an answered
 //! card goes once a new card is asked or answered: its facts live on the items, and only the
-//! first Start's card stays, which `start_card::passed` reads.
+//! first Start's card stays, which `start_card::passed` reads. Each row says how Start reads its
+//! PR ([`read_of`], `StartRow.read`), and the card names the repositories whose Send review step
+//! is Automatic as its own fact (`StartAutomatic`), which Start reads back for each row.
 
 use std::collections::BTreeMap;
 
@@ -24,11 +26,8 @@ use super::review_write::ReviewEvent;
 use super::start_card::{self, Admission, GateStep};
 use super::{
     Class, HudState, InboxDoc, InboxId, Item, ItemId, Question, QuestionId, RepoName, Source,
-    StartRow, Timestamp,
+    StartAutomatic, StartRead, StartRow, Timestamp,
 };
-
-/// The note's words before the repositories whose fast lane approves by itself.
-const APPROVES_IN: &str = " Then approves the fast lane in ";
 
 #[must_use]
 pub(crate) fn is_reviews(state: &HudState) -> bool {
@@ -108,9 +107,23 @@ fn wants_a_row(item: &Item, batch: &super::BatchId) -> bool {
         && waits
 }
 
+/// How Start reads review item `item`'s PR at `now`: the read of its head kept, else a read by
+/// rule, else a new quick read. The one rule of the row's Read column, the note's counts and
+/// the Start record's `kept` and `by_rule`.
+#[must_use]
+pub(crate) fn read_of(item: &Item, now: &Timestamp) -> StartRead {
+    if quick_read::kept(item) {
+        StartRead::Kept
+    } else if quick_read::by_rule(item, now).is_some() {
+        StartRead::ByRule
+    } else {
+        StartRead::New
+    }
+}
+
 /// No Tier, machine or flow choice: Start reads the PR and starts no Worker, and a review item
 /// may take no other flow than Review request.
-fn row(id: &ItemId, item: &Item) -> StartRow {
+fn row(id: &ItemId, item: &Item, now: &Timestamp) -> StartRow {
     StartRow {
         item: id.clone(),
         title: item.title.clone(),
@@ -129,13 +142,15 @@ fn row(id: &ItemId, item: &Item) -> StartRow {
         usage_above: None,
         assigned_to: Vec::new(),
         review: true,
+        read: Some(read_of(item, now)),
     }
 }
 
-/// The Reviews start card's rows in `state` (the Reviews batch's view): one per review item of
-/// the batch that waits on the user ([`wants_a_row`]), in Item order. None in another batch.
+/// The Reviews start card's rows in `state` (the Reviews batch's view) at `now`: one per review
+/// item of the batch that waits on the user ([`wants_a_row`]), in Item order. None in another
+/// batch.
 #[must_use]
-pub(crate) fn rows(state: &HudState) -> Vec<StartRow> {
+pub(crate) fn rows(state: &HudState, now: &Timestamp) -> Vec<StartRow> {
     let Some(batch) = state.workspace.live().filter(|_| is_reviews(state)) else {
         return Vec::new();
     };
@@ -143,7 +158,7 @@ pub(crate) fn rows(state: &HudState) -> Vec<StartRow> {
         .items
         .iter()
         .filter(|(_, item)| wants_a_row(item, &batch.id))
-        .map(|(id, item)| row(id, item))
+        .map(|(id, item)| row(id, item, now))
         .collect()
 }
 
@@ -167,37 +182,12 @@ fn counted(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// `repos` in words: `a`, `a and b`, `a, b and c`.
-fn listed(repos: &[&RepoName]) -> String {
-    match repos {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
 /// The Reviews start card's note: of its rows, `new` ones no answered card listed and the rest
 /// waiting since an earlier card; then `kept` with a read at their head, `by_rule` read by rule
 /// and the rest quick reads (a count of none is left out), e.g. "27 new: 3 reads kept, 4 by
-/// rule, 20 quick reads" or "1 new, 26 waiting: 27 quick reads". Then each repository in
-/// `automatic_in` (its Send review step Automatic) " Then approves the fast lane in <repos>.",
-/// and each of those also in `merges_in` (its Merge step Automatic too) " Then the bot PRs in
-/// <repos> merge by their Merge step.". Start reads this note back for each item's `automatic`.
+/// rule, 20 quick reads" or "1 new, 26 waiting: 27 quick reads".
 #[must_use]
-pub(crate) fn note(
-    rows: &[StartRow],
-    new: usize,
-    kept: usize,
-    by_rule: usize,
-    automatic_in: &[RepoName],
-    merges_in: &[RepoName],
-) -> String {
+pub(crate) fn note(rows: &[StartRow], new: usize, kept: usize, by_rule: usize) -> String {
     let waiting = rows.len().saturating_sub(new);
     let quick = rows.len().saturating_sub(kept).saturating_sub(by_rule);
     let head: Vec<String> = [
@@ -215,49 +205,19 @@ pub(crate) fn note(
     .into_iter()
     .flatten()
     .collect();
-    let mut note = format!("{}: {}", head.join(", "), parts.join(", "));
-    let automatic: Vec<&RepoName> = automatic_in.iter().collect();
-    if !automatic.is_empty() {
-        note = format!("{note}.{APPROVES_IN}{}.", listed(&automatic));
-    }
-    let merges: Vec<&RepoName> = automatic_in
-        .iter()
-        .filter(|repo| merges_in.contains(repo))
-        .collect();
-    if !merges.is_empty() {
-        note = format!(
-            "{note} Then the bot PRs in {} merge by their Merge step.",
-            listed(&merges)
-        );
-    }
-    note
+    format!("{}: {}", head.join(", "), parts.join(", "))
 }
 
-/// Whether the card's `note` named `repo` as approving the fast lane by itself.
-fn approves_in(note: Option<&str>, repo: &RepoName) -> bool {
-    let Some((_, after)) = note.and_then(|note| note.split_once(APPROVES_IN)) else {
-        return false;
-    };
-    let names = after.split_once(". Then ").map_or_else(
-        || after.strip_suffix('.').unwrap_or(after),
-        |(names, _)| names,
-    );
-    names
-        .split(", ")
-        .flat_map(|part| part.split(" and "))
-        .any(|name| name == repo.as_str())
-}
-
-/// The note of a card over `rows` in `state` (with `inbox`) at `now`: the reads kept and by
-/// rule counted on the items' change facts, nothing stored; then the rows' repositories whose
-/// Send review step is Automatic now (their lane approves by itself after Start), and of those
-/// the ones whose Merge step is Automatic too.
+/// The note and the Send review Automatic fact of a card over `rows` in `state` (with
+/// `inbox`): the reads kept and by rule counted from the rows' `read` (nothing stored); then the
+/// rows' repositories whose Send review step is Automatic now (their lane approves by itself
+/// after Start), and of those the ones whose Merge step is Automatic too. None when no
+/// repository is on Automatic.
 fn card_note(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: &[StartRow],
-    now: &Timestamp,
-) -> String {
+) -> (String, Option<StartAutomatic>) {
     let items: Vec<&Item> = rows
         .iter()
         .filter_map(|row| state.items.get(&row.item))
@@ -275,15 +235,19 @@ fn card_note(
             .cloned()
             .collect()
     };
-    let automatic_in = automatic(BuiltInStep::SendReview);
-    let merges_in = automatic(BuiltInStep::Merge);
+    let approves_in = automatic(BuiltInStep::SendReview);
+    let merges_in: Vec<RepoName> = automatic(BuiltInStep::Merge)
+        .into_iter()
+        .filter(|repo| approves_in.contains(repo))
+        .collect();
     let new = items.iter().filter(|item| is_new(item)).count();
-    let kept = items.iter().filter(|item| quick_read::kept(item)).count();
-    let by_rule = items
-        .iter()
-        .filter(|item| !quick_read::kept(item) && quick_read::by_rule(item, now).is_some())
-        .count();
-    note(rows, new, kept, by_rule, &automatic_in, &merges_in)
+    let reads = |read: StartRead| rows.iter().filter(|row| row.read == Some(read)).count();
+    let note = note(rows, new, reads(StartRead::Kept), reads(StartRead::ByRule));
+    let automatic = (!approves_in.is_empty()).then_some(StartAutomatic {
+        approves_in,
+        merges_in,
+    });
+    (note, automatic)
 }
 
 /// Takes the Reviews batch's answered cards out of `state` but the first Start's: the items
@@ -305,7 +269,7 @@ pub(crate) fn card(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     now: &Timestamp,
 ) -> GateStep {
-    let rows = rows(state);
+    let rows = rows(state, now);
     let mut open: Vec<QuestionId> = start_card::replaceable_gates(state, inbox)
         .into_iter()
         .filter(|id| matches!(state.questions[id], Question::Start { .. }))
@@ -316,7 +280,7 @@ pub(crate) fn card(
         }
         return GateStep::NoRows;
     }
-    let note = card_note(state, inbox, &rows, now);
+    let (note, automatic) = card_note(state, inbox, &rows);
     let on_the_open_card = |item: &ItemId| {
         open.iter().any(|id| {
             matches!(&state.questions[id], Question::Start { rows, .. }
@@ -327,7 +291,7 @@ pub(crate) fn card(
         .iter()
         .any(|row| !on_the_open_card(&row.item) && state.items.get(&row.item).is_some_and(is_new));
     if new {
-        let step = start_card::ask(state, inbox, rows, Some(note), now);
+        let step = start_card::ask(state, inbox, rows, (Some(note), automatic), now);
         drop_answered_cards(state, inbox);
         return step;
     }
@@ -340,11 +304,13 @@ pub(crate) fn card(
     if let Some(Question::Start {
         rows: open_rows,
         note: open_note,
+        automatic: open_automatic,
         ..
     }) = state.questions.get_mut(&kept)
     {
         *open_rows = rows;
         *open_note = Some(note);
+        *open_automatic = automatic;
     }
     GateStep::Kept
 }
@@ -362,7 +328,10 @@ pub(crate) fn answered(
     left_out: &[ItemId],
     now: &Timestamp,
 ) {
-    let Question::Start { rows, note, .. } = asked else {
+    let Question::Start {
+        rows, automatic, ..
+    } = asked
+    else {
         return;
     };
     let Some(batch) = state.workspace.live().map(|batch| batch.id.clone()) else {
@@ -379,8 +348,7 @@ pub(crate) fn answered(
         let repo = item.repo_name();
         // The counts the card's note showed before the press: the round's report shows them
         // after, and a later read or head would count otherwise.
-        let kept = quick_read::kept(item);
-        let by_rule = !kept && quick_read::by_rule(item, now).is_some();
+        let read = read_of(item, now);
         let Some(review) = item.requested_review.as_mut() else {
             continue;
         };
@@ -394,46 +362,15 @@ pub(crate) fn answered(
                 request: review.request,
                 card: card.clone(),
                 at: now.clone(),
-                automatic: repo.is_some_and(|repo| approves_in(note.as_deref(), &repo)),
+                automatic: repo.is_some_and(|repo| {
+                    automatic
+                        .as_ref()
+                        .is_some_and(|automatic| automatic.approves_in.contains(&repo))
+                }),
                 answered: false,
-                kept,
-                by_rule,
+                kept: read == StartRead::Kept,
+                by_rule: read == StartRead::ByRule,
             });
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn repo(name: &str) -> RepoName {
-        RepoName::new(name).unwrap()
-    }
-
-    /// Start reads each repository back from the note, and no name inside another.
-    #[test]
-    fn start_reads_back_the_repositories_that_approve_by_themselves() {
-        let note = note(
-            &[],
-            0,
-            0,
-            0,
-            &[
-                repo("acme/api"),
-                repo("acme/web.app"),
-                repo("acme/engine-core"),
-            ],
-            &[repo("acme/api")],
-        );
-        for name in ["acme/api", "acme/web.app", "acme/engine-core"] {
-            assert!(approves_in(Some(&note), &repo(name)), "{name}: {note}");
-        }
-        assert!(!approves_in(Some(&note), &repo("acme/web")));
-        assert!(!approves_in(
-            Some("2 new: 2 quick reads"),
-            &repo("acme/api")
-        ));
-        assert!(!approves_in(None, &repo("acme/api")));
     }
 }

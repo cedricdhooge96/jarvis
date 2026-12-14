@@ -51,7 +51,7 @@ use super::ids::{BatchId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, UsageRules};
 use super::item::{Class, Item, has_live_worker};
 use super::probe::{PrKey, followed_prs};
-use super::question::{Question, StartRow, YesNo};
+use super::question::{Question, StartAutomatic, StartRow, YesNo};
 use super::repo_settings::bounds_of;
 use super::routing::{LadderStep, clamp};
 use super::worker::StartKind;
@@ -532,6 +532,7 @@ fn row(
             .and_then(|row| row.usage_above),
         assigned_to: item.assigned_to_others.clone(),
         review: false,
+        read: None,
     }
 }
 
@@ -589,6 +590,7 @@ fn rows(
                 usage_above: None,
                 assigned_to: Vec::new(),
                 review: false,
+                read: None,
             }
         }));
     }
@@ -707,7 +709,7 @@ pub(super) fn ask(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: Vec<StartRow>,
-    note: Option<String>,
+    (note, automatic): (Option<String>, Option<StartAutomatic>),
     now: &Timestamp,
 ) -> GateStep {
     let open = replaceable_gates(state, inbox);
@@ -724,11 +726,13 @@ pub(super) fn ask(
         if let Some(Question::Start {
             rows: open_rows,
             note: open_note,
+            automatic: open_automatic,
             ..
         }) = state.questions.get_mut(&same)
         {
             *open_rows = rows;
             *open_note = note;
+            *open_automatic = automatic;
         }
         return GateStep::Kept;
     }
@@ -752,6 +756,7 @@ pub(super) fn ask(
             item: None,
             rows,
             note,
+            automatic,
             asked_at: now.clone(),
         },
     );
@@ -813,7 +818,7 @@ fn first_card(
         }
         return GateStep::NoRows;
     }
-    ask(state, inbox, rows, facts.note.clone(), now)
+    ask(state, inbox, rows, (facts.note.clone(), None), now)
 }
 
 /// What a batch's `startAgain` asks (Ruling R31): after its first card was answered Not now
@@ -1007,6 +1012,7 @@ fn loose_cards_of(
                         item: Some(item),
                         rows: vec![row],
                         note: facts.note.clone(),
+                        automatic: None,
                         asked_at: now.clone(),
                     },
                 );
@@ -1090,7 +1096,7 @@ pub(crate) fn later_gate(
         return GateStep::NoRows;
     }
     let rows = rows(state, inbox, &todo, &prs, false, facts);
-    ask(state, inbox, rows, facts.note.clone(), now)
+    ask(state, inbox, rows, (facts.note.clone(), None), now)
 }
 
 /// The open start card of the batch `state` views, refreshed (its rows' Tier, machine and
@@ -1744,6 +1750,7 @@ mod tests {
             item: None,
             rows: Vec::new(),
             note: None,
+            automatic: None,
             asked_at: now(),
         };
         let old: Question = serde_json::from_value(json!({
@@ -1766,6 +1773,7 @@ mod tests {
             item: Some(item_id("acme-demo-7")),
             rows: Vec::new(),
             note: None,
+            automatic: None,
             asked_at: now(),
         };
         assert!(!is_gate(

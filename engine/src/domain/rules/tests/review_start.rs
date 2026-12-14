@@ -153,7 +153,7 @@ pub(super) fn review_mut<'a>(
 
 /// What the rows of `state` are now, through the domain's own rule.
 fn rows_now(state: &HudState) -> Vec<String> {
-    crate::domain::review_start::rows(state)
+    crate::domain::review_start::rows(state, &now())
         .into_iter()
         .map(|row| row.item.to_string())
         .collect()
@@ -488,14 +488,11 @@ fn the_note_counts_kept_and_by_rule_reads() {
     };
     let many: Vec<_> = rows.iter().cycle().take(27).cloned().collect();
     assert_eq!(
-        note(&many, 27, 3, 4, &[], &[]),
+        note(&many, 27, 3, 4),
         "27 new: 3 reads kept, 4 by rule, 20 quick reads"
     );
-    assert_eq!(note(&rows[..1], 1, 1, 0, &[], &[]), "1 new: 1 read kept");
-    assert_eq!(
-        note(&many, 1, 0, 0, &[], &[]),
-        "1 new, 26 waiting: 27 quick reads"
-    );
+    assert_eq!(note(&rows[..1], 1, 1, 0), "1 new: 1 read kept");
+    assert_eq!(note(&many, 1, 0, 0), "1 new, 26 waiting: 27 quick reads");
 }
 
 /// A Dependabot bump the change facts admit counts as a read by rule on the card, and nothing
@@ -535,53 +532,50 @@ fn a_read_by_rule_is_not_stored_before_start() {
     }
 }
 
-/// Rows of acme/api and acme/web-app.
-fn two_repositories() -> Vec<crate::domain::StartRow> {
-    let (_, state, inbox) = searched(
-        vec![review_row("acme/api", 1), review_row("acme/web-app", 2)],
+/// Each row says how Start reads its PR, by the rule the note counts with: a bot's bump the
+/// change facts admit by rule, a read of the head kept, else a new quick read.
+#[test]
+fn each_row_says_how_start_reads_its_pr() {
+    let (_, mut state, inbox) = searched(
+        vec![
+            review_row("acme/api", 1),
+            review_row("acme/api", 2),
+            review_row("acme/api", 3),
+        ],
         true,
     );
+    let review = review_mut(&mut state, "acme-api-1");
+    review.author = "dependabot[bot]".to_owned();
+    review.author_is_bot = true;
+    review.changes = Some(ChangeFacts {
+        head: HEAD.to_owned(),
+        kind: ChangeKind::Bump,
+        lines: 14,
+        files_complete: true,
+        bot_commits_only: true,
+        major: Some(false),
+        security: Some(false),
+    });
+    let by_rule = crate::domain::quick_read::by_rule(&state.items[&item_id("acme-api-1")], &now());
+    review_mut(&mut state, "acme-api-3").read = by_rule;
+
     let next = settle(&state, &inbox).unwrap().state.unwrap();
-    let Question::Start { rows, .. } = &next.questions[&qid("b1-1")] else {
+
+    let Question::Start { rows, note, .. } = &next.questions[&qid("b1-1")] else {
         panic!();
     };
-    rows.clone()
-}
-
-/// The note names each repository whose Send review step is Automatic, and only those.
-#[test]
-fn the_note_names_each_repository_on_automatic() {
-    let rows = two_repositories();
-    let api = RepoName::new("acme/api").unwrap();
+    let reads: Vec<_> = rows.iter().map(|row| row.read).collect();
     assert_eq!(
-        note(&rows, 2, 0, 0, std::slice::from_ref(&api), &[]),
-        "2 new: 2 quick reads. Then approves the fast lane in acme/api."
-    );
-}
-
-/// The note names the repositories whose bot PRs then merge by their Merge step: each one on
-/// Automatic whose Merge step is Automatic too.
-#[test]
-fn the_note_names_the_repositories_that_then_merge() {
-    let rows = two_repositories();
-    let api = RepoName::new("acme/api").unwrap();
-    let web = RepoName::new("acme/web-app").unwrap();
-    assert_eq!(
-        note(
-            &rows,
-            2,
-            0,
-            0,
-            &[api.clone(), web.clone()],
-            std::slice::from_ref(&web)
-        ),
-        "2 new: 2 quick reads. Then approves the fast lane in acme/api and acme/web-app. \
-         Then the bot PRs in acme/web-app merge by their Merge step."
+        reads,
+        [
+            Some(crate::domain::StartRead::ByRule),
+            Some(crate::domain::StartRead::New),
+            Some(crate::domain::StartRead::Kept),
+        ]
     );
     assert_eq!(
-        note(&rows, 2, 0, 0, std::slice::from_ref(&api), &[web]),
-        "2 new: 2 quick reads. Then approves the fast lane in acme/api.",
-        "a merge with no approval by itself is not named"
+        note.as_deref(),
+        Some("3 new: 1 read kept, 1 by rule, 1 quick read")
     );
 }
 

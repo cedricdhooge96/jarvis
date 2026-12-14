@@ -4,6 +4,7 @@ import type { HostName } from "./HostName";
 import type { ItemId } from "./ItemId";
 import type { Risk } from "./Risk";
 import type { Size } from "./Size";
+import type { StartRead } from "./StartRead";
 import type { StartWait } from "./StartWait";
 import type { Tier } from "./Tier";
 
@@ -93,4 +94,10 @@ assignedTo?: Array<string>,
  * A review item's row on the Reviews start card (Review desk Task 6a): Start reads its PR,
  * it starts no Worker, so the HUD counts it as a read. Absent on every other row.
  */
-review?: boolean, };
+review?: boolean, 
+/**
+ * How Start reads a review row's PR (board R.2's Read column), counted by the same rule as
+ * the card's note (`review_start::read_of`), so the column and the counts never disagree.
+ * Absent on every other row.
+ */
+read?: StartRead, };

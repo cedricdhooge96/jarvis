@@ -840,21 +840,51 @@ fn on_automatic_the_start_card_says_so() {
 
     crate::domain::review_start::card(&mut after, &inbox, &now());
 
-    let note = after
+    let (note, automatic) = after
         .questions
         .values()
         .find_map(|question| match question {
-            Question::Start { note, .. } => note.clone(),
+            Question::Start {
+                note, automatic, ..
+            } => Some((note.clone(), automatic.clone())),
             _ => None,
         })
         .unwrap();
-    assert!(
-        note.ends_with(
-            ". Then approves the fast lane in acme/api. Then the bot PRs in acme/api merge by \
-             their Merge step."
-        ),
-        "{note}"
+    let api = RepoName::new("acme/api").unwrap();
+    assert_eq!(
+        automatic,
+        Some(crate::domain::StartAutomatic {
+            approves_in: vec![api.clone()],
+            merges_in: vec![api],
+        })
     );
+    // The fact is its own field: the note says only the reads.
+    assert_eq!(note.as_deref(), Some("2 new: 2 reads kept"));
+}
+
+/// A repository whose Merge step is Automatic but whose Send review step is not is no part of
+/// the fact: nothing is approved there by itself, so nothing merges by it.
+#[test]
+fn on_automatic_merge_alone_the_start_card_names_nothing() {
+    let (mut state, mut inbox) = two_rows();
+    for item in [API, WEB] {
+        let review = review_mut(&mut state, item);
+        review.started = None;
+        review.listed_at = None;
+    }
+    automatic_in(&mut inbox, "acme/web-app", &["merge"]);
+    let mut after = crate::domain::batch_view::view(&state, &Focus::Batch(first_batch()));
+
+    crate::domain::review_start::card(&mut after, &inbox, &now());
+
+    let automatic = after
+        .questions
+        .values()
+        .find_map(|question| match question {
+            Question::Start { automatic, .. } => Some(automatic.clone()),
+            _ => None,
+        });
+    assert_eq!(automatic, Some(None));
 }
 
 /// A held row of an Automatic repository is approved by nobody: it asks its card.

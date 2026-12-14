@@ -189,7 +189,7 @@ pub(crate) use probe::{BoardChange, GoneAs, ProbeDiff, PullLine, gone_as};
 pub use probe::{BoardProbe, PrKey, ProbeKey, ProbeLine, ReviewLines, probe_diff};
 pub(crate) use question::question_title;
 pub use question::{QaRun, QaRunResult, QaRunVerdict, QaTest};
-pub use question::{Question, StartRow, StartWait};
+pub use question::{Question, StartAutomatic, StartRead, StartRow, StartWait};
 pub use rating::{
     BranchCheck, COST_CAP_STOP, ChangedFile, Comment, LinkedPrFacts, ParentFacts, RATER_BUDGET,
     RATER_TIMEOUT, RaterInput, Rating, RatingFacts, RatingRefusal, RatingRules, TASK_LEAD,
