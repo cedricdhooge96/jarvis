@@ -1319,8 +1319,8 @@ fn every_fixture_seeds_a_store() -> TestResult {
             seeded += 1;
         }
     }
-    // P3's HUD track added `paused.json` and `working-quiet.json`.
-    assert_eq!(seeded, 10, "fixture states seeded");
+    // P3's HUD track added `paused.json` and `working-quiet.json`; the Review desk, `reviews.json`.
+    assert_eq!(seeded, 11, "fixture states seeded");
     Ok(())
 }
 
