@@ -325,6 +325,34 @@ describe("the desk", () => {
     await waitFor(() => expect(within(column).getByTestId("question-review-acme-api-497-4f1c2a9b7e3d")).toBeTruthy());
   });
 
+  // Final fix review, Minor 3: the engine took the press's doc and refused it with a note (no card). A card another
+  // device asks later is not this page's: it leaves the focus where it is.
+  test("an approve n press the engine refuses with a note claims no later card's focus", async () => {
+    const { app, desk } = await onDesk();
+    act(() => app.transport.setReviewViews({ "acme-api-482": { lane: { inLane: true, approvesByItself: false, sending: false } } }));
+    fireEvent.click(await within(desk).findByRole("button", { name: "Approve 1" }));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    const first = await within(column).findByTestId("question-b7-approve-1");
+    const asked = loadFixture("reviews").now;
+    const askedAt = new Date(asked).toISOString();
+    // The card was dismissed: closed for the HUD, but the engine counts it open, so the next press is refused.
+    act(() => app.transport.take([{ id: "1793534400900-dismiss-l", kind: "dismiss", question: "b7-approve-1", questionAskedAt: askedAt, at: askedAt, doneAt: askedAt, note: null }]));
+    await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());
+    expect(first).toBeTruthy();
+    fireEvent.click(within(desk).getByRole("button", { name: "Approve 1" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "batchSettings" && entry.approveLane === true && entry.note !== null)).toBe(true));
+    within(desk).getByRole("button", { name: "Approve 1" }).focus();
+
+    const pr = loadFixture("reviews").hud.items["acme-api-482"]!;
+    const row = { item: "acme-api-482", repo: pr.repo, n: 482, title: pr.title, head: pr.requestedReview!.head };
+    const card = { kind: "choice", item: null, question: "Approve 1 PR in the fast lane?", recommended: null, evidence: "", options: ["Back", "Confirm 1"], draft: null, lane: { rows: [row], line: "1 approval." }, askedAt };
+    act(() => app.transport.apply({ questions: { "b7-approve-2": card } }));
+
+    const later = await within(column).findByTestId("question-b7-approve-2");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).not.toBe(within(later).getByRole("button", { name: "Back · Esc" }));
+  });
+
   test("under another chip, Open cards on names the Review cards it holds back", async () => {
     mountApp({ fixture: "reviews" });
     await screen.findByTestId("hive");

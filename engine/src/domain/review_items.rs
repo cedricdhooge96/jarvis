@@ -706,9 +706,10 @@ pub(crate) fn may_reopen(item: &Item) -> bool {
 }
 
 /// Marks review item `item` as no longer listed by the search; true when that is new, so its
-/// PR is read once. An ended item's PR is read no more; one that ended on GitHub keeps the
-/// mark, so only a listing after the search dropped it brings it back (`carry`), never a search
-/// that has not yet seen the end.
+/// PR is read once. An ended item's PR is read no more, except a closed one the search still
+/// lists, whose read can find a reopen ([`may_reopen`]). One that ended on GitHub keeps the
+/// mark, so a listing after the search dropped it brings it back (`carry`), never a search that
+/// has not yet seen the end.
 pub(crate) fn unlist(item: &mut Item) -> bool {
     let ended = matches!(item.class, Class::Done | Class::Skipped);
     let Some(review) = item.requested_review.as_mut() else {

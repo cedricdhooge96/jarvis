@@ -43,7 +43,7 @@ import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
 import { reviewsBatchOpen } from "../model/sources";
 import { desk, openCardsOn, type DeskRow } from "../model/desk";
 import type { BatchId } from "../protocol/generated/BatchId";
-import { laneCardBatch } from "../model/laneCard";
+import { laneCardBatch, lanePressRefused } from "../model/laneCard";
 import type { StoredQuestion } from "../model/types";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { ItemId } from "../protocol/generated/ItemId";
@@ -245,8 +245,15 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const pause = usePause({ send: store.send, now: clock.now, onNotice: setNotice });
   // The answered Question whose row takes the focus once it shows.
   const focusRow = useRef<QuestionId | null>(null);
-  // The batch whose APPROVE n this page pressed, until its confirm card claims the focus (`claimLaneFocus`).
-  const lanePressed = useRef<BatchId | null>(null);
+  // The batch whose APPROVE n this page pressed, and when, until its confirm card claims the focus (`claimLaneFocus`) or
+  // the engine refuses the press with a note.
+  const lanePressed = useRef<{ batch: BatchId; at: number } | null>(null);
+  useEffect(() => {
+    const press = lanePressed.current;
+    if (press !== null && lanePressRefused(snapshot?.inbox ?? NO_INBOX, press.batch, press.at)) {
+      lanePressed.current = null;
+    }
+  });
   useEffect(() => {
     const id = focusRow.current;
     const toggle = id === null ? null : document.getElementById(`toggle-${id}`);
@@ -484,11 +491,11 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     if (deskView?.laneCard) {
       openFromNotification({ item: null, question: deskView.laneCard });
     } else if (reviews !== null && deskView !== null) {
-      const batch = reviews;
-      lanePressed.current = batch;
-      void batchChanges.change(batch, { approveLane: true }, `Approve ${deskView.approve}`).then((sent) => {
+      const press = { batch: reviews, at: clock.now() };
+      lanePressed.current = press;
+      void batchChanges.change(press.batch, { approveLane: true }, `Approve ${deskView.approve}`).then((sent) => {
         // A press that asked no card must not hand the focus to a card another device asks later.
-        if (!sent && lanePressed.current === batch) {
+        if (!sent && lanePressed.current === press) {
           lanePressed.current = null;
         }
       });
@@ -496,7 +503,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   }
   /** Whether this page's APPROVE n asked the lane card `question`: true once, so the card takes the focus only then. */
   function claimLaneFocus(question: StoredQuestion): boolean {
-    const asked = lanePressed.current !== null && laneCardBatch(question) === lanePressed.current;
+    const asked = lanePressed.current !== null && laneCardBatch(question) === lanePressed.current.batch;
     if (asked) {
       lanePressed.current = null;
     }

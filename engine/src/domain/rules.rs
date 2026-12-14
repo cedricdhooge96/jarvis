@@ -4001,27 +4001,6 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
         .collect()
 }
 
-/// What one read of Item `id`'s PR `#number` commits (Plan 3A, Task 6): dropped unless the
-/// Run still reads that PR ([`reads_its_pr`]: `in-review` on it, or blocked by the Run on it),
-/// read or not. On a Run-blocked Item (Ruling 3B-P11) `Merged` and `Closed` act as below and end
-/// the block, and `Open` writes its gates, wait and head only ([`pr_facts_read`]). Not read: the
-/// line
-/// [`could_not_read_pr`], once per distinct reason (a PR the token cannot see fails the same
-/// way at every read), and nothing else, but over a `done` row ([`follow::board_read_done`]) the
-/// Item ends `done`, its Worker stopped: such a read comes for good, and nothing reads it
-/// again. Read: [`PrRead::Open`] writes `pr.review`, `pr.gates`, `pr.wait`,
-/// `pr.head` and `pr.fork` (nothing when nothing changed), a draft `next`
-/// [`follow::PR_IS_A_DRAFT`]; [`PrRead::Merged`] as [`follow::merged_step`] says (the
-/// follow-up is Task 13's); [`PrRead::Closed`] `blocked` [`follow::PR_CLOSED`], the Worker
-/// kept, or `done` when the board read the issue done before ([`follow::board_read_done`]);
-/// an `Open` read then is `done` too, its line [`follow::pr_stays_open`] (the issue closed
-/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9); a second read of
-/// its head with zero checks writes its line, and where CI did not start Jarvis starts it once
-/// or asks the CI card ([`zero_checks_read_twice`], [`ci_waits`], issue #152), which also asks an
-/// approved PR that waited on CI for over an hour; a `Closed` read while Jarvis's start of CI
-/// goes is its own close, dropped ([`ci_start_goes`]). A review item's read goes through its own
-/// rule first (`review_items::read`, the Review desk): the user's review on GitHub taken, and its
-/// end by its PR; the follow reads what stays.
 /// A read of closed review item `id`'s PR #`number` (`review_items::may_reopen`): open again,
 /// the item comes back as a fresh review item that waits for its Start card, by the same rule
 /// as a listing after its end (`carry::review_listed_again`). A read still closed or merged,
@@ -4046,6 +4025,27 @@ fn reopened(
     })
 }
 
+/// What one read of Item `id`'s PR `#number` commits (Plan 3A, Task 6): dropped unless the
+/// Run still reads that PR ([`reads_its_pr`]: `in-review` on it, or blocked by the Run on it),
+/// read or not. On a Run-blocked Item (Ruling 3B-P11) `Merged` and `Closed` act as below and end
+/// the block, and `Open` writes its gates, wait and head only ([`pr_facts_read`]). Not read: the
+/// line
+/// [`could_not_read_pr`], once per distinct reason (a PR the token cannot see fails the same
+/// way at every read), and nothing else, but over a `done` row ([`follow::board_read_done`]) the
+/// Item ends `done`, its Worker stopped: such a read comes for good, and nothing reads it
+/// again. Read: [`PrRead::Open`] writes `pr.review`, `pr.gates`, `pr.wait`,
+/// `pr.head` and `pr.fork` (nothing when nothing changed), a draft `next`
+/// [`follow::PR_IS_A_DRAFT`]; [`PrRead::Merged`] as [`follow::merged_step`] says (the
+/// follow-up is Task 13's); [`PrRead::Closed`] `blocked` [`follow::PR_CLOSED`], the Worker
+/// kept, or `done` when the board read the issue done before ([`follow::board_read_done`]);
+/// an `Open` read then is `done` too, its line [`follow::pr_stays_open`] (the issue closed
+/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9); a second read of
+/// its head with zero checks writes its line, and where CI did not start Jarvis starts it once
+/// or asks the CI card ([`zero_checks_read_twice`], [`ci_waits`], issue #152), which also asks an
+/// approved PR that waited on CI for over an hour; a `Closed` read while Jarvis's start of CI
+/// goes is its own close, dropped ([`ci_start_goes`]). A review item's read goes through its own
+/// rule first (`review_items::read`, the Review desk): the user's review on GitHub taken, and its
+/// end by its PR; the follow reads what stays.
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,

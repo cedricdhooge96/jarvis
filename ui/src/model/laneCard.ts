@@ -5,6 +5,7 @@
  */
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { LaneFacts } from "../protocol/generated/LaneFacts";
+import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { StoredQuestion } from "./types";
@@ -85,4 +86,13 @@ export function newestLaneCard<Q extends LaneCardKey & { askedAt?: string }>(que
 export function laneResult<Q extends LaneCardKey & { askedAt?: string; lane?: LaneFacts }>(questions: readonly Q[], batch: BatchId | null): string | null {
   const result = newestLaneCard(questions, batch)?.lane?.result;
   return result === undefined ? null : `${result}.`;
+}
+
+/**
+ * Whether the engine took a `batchSettings` doc of `batch` with `approveLane`, written at or after `since` (epoch ms), and
+ * refused it with a note: that press asked no card ("a confirm card of the fast lane is open", no row waits), so a card
+ * asked later is not its own.
+ */
+export function lanePressRefused(inbox: readonly InboxEntry[], batch: BatchId, since: number): boolean {
+  return inbox.some((entry) => entry.kind === "batchSettings" && entry.batch === batch && entry.approveLane === true && entry.doneAt !== null && entry.note !== null && Date.parse(entry.at) >= since);
 }
