@@ -116,6 +116,10 @@
   /* A repository's setup card asks the user to confirm how Jarvis works there (user-flow P1, Decision D1): gold, as START?. */
   --color-state-setup: var(--color-gold);
   --color-state-setup-tint: var(--color-gold-tint);
+  /* A Review card waits for the user's review of a PR (the Review desk, board R.0's REVIEW?): gold, as a Question. */
+  --color-state-review: var(--color-gold);
+  --color-state-review-tint: var(--color-gold-tint);
+  --color-state-review-edge: var(--color-gold-edge);
   /* A plan the reviewer doubts, asked of the user. */
   --color-state-plan: var(--color-violet);
   --color-state-plan-tint: var(--color-violet-tint);
@@ -550,6 +554,13 @@
     --cell-ring-width: 2.4px;
   }
 
+  .cell-review {
+    --cell-fill: var(--color-state-review-tint);
+    --cell-ink: var(--color-state-review);
+    --cell-ring: var(--color-state-review);
+    --cell-ring-width: 2.4px;
+  }
+
   .cell-permission {
     --cell-fill: var(--color-state-permission-tint);
     --cell-ink: var(--color-state-permission);
@@ -816,11 +827,11 @@
    * sweeps its check once. Only where motion is allowed, so no rule here can outrank the reduced-motion one below.
    */
   @media (prefers-reduced-motion: no-preference) {
-    :is(.cell-start, .cell-question, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-ring {
+    :is(.cell-start, .cell-question, .cell-review, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-ring {
       animation: var(--animate-state-ring);
     }
 
-    :is(.cell-start, .cell-question, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-glow {
+    :is(.cell-start, .cell-question, .cell-review, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-glow {
       animation: var(--animate-state-glow);
     }
 

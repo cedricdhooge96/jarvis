@@ -970,6 +970,59 @@ function parity() {
     };
 }
 
+/** Board R.5's Review card head: the full oid the cards are of. */
+const REVIEW_HEAD = "4f1c2a9b7e3d4f1c2a9b7e3d4f1c2a9b7e3d4f1c";
+
+/**
+ * The Review desk (board R.5): the parity state with an open Reviews batch `b7` and three review items, each with its
+ * open Review card: a Dependabot bump whose checks fail (Take over proposed), a teammate's PR (Approve, with a draft for
+ * a change request) and a failed read. Its own state, not parity's: an open Reviews batch changes the chips, the hive
+ * counts and New batch's sources that boards 0.1, 4.3, 5.1 and 6.3 photograph. `?fixture=reviews`, then the Reviews chip.
+ */
+function reviews() {
+    const state = parity();
+    const cards = [
+        { repo: "acme/api", n: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]", size: { files: 6, additions: 41, deletions: 12 }, checks: { pass: 10, fail: 2, pending: 0, skipping: 0, cancel: 0 }, read: { summary: "A minor bump. Two tests fail because 3.5 removes a deprecated mapper option. The fix is small, but the bot cannot make it.", risk: "medium", proposed: "approve" }, answers: ["approve", "requestChanges", "comment", "takeOver"], proposed: "takeOver" },
+        { repo: "acme/engine-core", n: 324, title: "Add a timeout to the example runner", author: "teammate-a", size: { files: 4, additions: 64, deletions: 8 }, checks: { pass: 6, fail: 0, pending: 0, skipping: 0, cancel: 0 }, read: { summary: "Adds a timeout option. The default keeps today's behaviour.", risk: "low", proposed: "approve", draft: "Please stop the child process when the timeout ends, and add a test for the timeout path." }, answers: ["approve", "requestChanges", "comment"], proposed: "approve" },
+        { repo: "acme/api", n: 497, title: "Validate the import header", author: "teammate-a", size: { files: 7, additions: 120, deletions: 30 }, checks: { pass: 8, fail: 0, pending: 0, skipping: 0, cancel: 0 }, read: { summary: "", risk: "medium", error: "the model call timed out" }, answers: ["approve", "requestChanges", "comment"], proposed: null },
+    ];
+    const asked = "2026-10-30T09:55:00.000Z";
+    const id = ({ repo, n }) => `${repo.replace("/", "-")}-${n}`;
+    state.hud.workspace.batches.b7 = { id: "b7", name: "Reviews", mark: "R", source: { type: "reviews" }, iteration: null, state: "open", newItems: "ask", repos: ["acme/api", "acme/engine-core"], beganAt: Date.parse("2026-10-30T09:40:00.000Z") };
+    for (const card of cards) {
+        state.hud.items[id(card)] = {
+            n: card.n,
+            repo: card.repo,
+            title: card.title,
+            type: "Feature",
+            source: "board",
+            class: "in-review",
+            flow: "review-request",
+            tldr: `${card.title}.`,
+            worker: null,
+            pr: null,
+            next: "",
+            history: {},
+            batch: "b7",
+            requestedReview: { author: card.author, authorIsBot: card.author.endsWith("[bot]"), createdAt: "2026-10-30T08:40:00.000Z", head: REVIEW_HEAD, base: "main", draft: false, headInFork: false },
+        };
+        state.hud.questions[`review-${id(card)}-${REVIEW_HEAD.slice(0, 12)}`] = {
+            kind: "review",
+            item: id(card),
+            repo: card.repo,
+            head: REVIEW_HEAD,
+            author: card.author,
+            size: card.size,
+            checks: card.checks,
+            read: { head: REVIEW_HEAD, ...card.read, at: "2026-10-30T09:50:00.000Z" },
+            answers: card.answers,
+            proposed: card.proposed,
+            askedAt: asked,
+        };
+    }
+    return state;
+}
+
 /** The fixture states by name; `fixtures/fixtures.test.js` checks each file against them. */
 export const STATES = {
     working: working(),
@@ -983,6 +1036,7 @@ export const STATES = {
     "agent-reset": working({ agent: buildAgent("reset") }),
     starting: starting(),
     parity: parity(),
+    reviews: reviews(),
 };
 
 // Written only when run as a script, so the test can import the states without touching the files.

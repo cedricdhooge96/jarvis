@@ -51,6 +51,7 @@ const GOLD_TINT = "rgb(23, 19, 10)";
 const KINDS: { kind: AskKind; name: string; border: string; style: string; ground: string; glow: string }[] = [
   { kind: "start", name: "a start card is gold on its tint", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
   { kind: "question", name: "a question card is gold on its tint", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
+  { kind: "review", name: "a Review card is gold on its tint (board R.5)", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
   { kind: "permission", name: "a permission card is dashed gold on its tint", border: GOLD, style: "dashed", ground: GOLD_TINT, glow: "1.2s" },
   { kind: "plan", name: "a plan card is violet on its tint", border: "rgb(195, 155, 255)", style: "solid", ground: "rgb(26, 19, 48)", glow: "2.4s" },
   { kind: "qa", name: "a QA card is orange on its tint", border: "rgb(255, 140, 66)", style: "solid", ground: "rgb(31, 16, 8)", glow: "2.4s" },
@@ -404,4 +405,157 @@ test("Card.Ruled sets what follows under the kind's rule, with no label (board 5
   // The design card's violet edge (`k-pl`'s rule, #3a2f5c), as the plan card's.
   expect(getComputedStyle(ruled).borderTopColor).toBe("rgb(58, 47, 92)");
   expect(getComputedStyle(ruled).borderTopWidth).toBe("1px");
+});
+
+// Board R.7: the rows a Confirm approves are 12px mono, so each stays on one line at 1440.
+test("Card.MonoLines small is 12px", () => {
+  render(
+    <Card kind="review" entering={false} waits data-testid="question-b7-approve-1">
+      <Card.Head label="Approve 2? · Reviews" time="fast lane" />
+      <Card.Title>Approve these 2 PRs?</Card.Title>
+      <Card.MonoLines data-part="lane-rows" size="small" lines={["acme/web-app #415 Bump vite from 7.1 to 7.2"]} />
+    </Card>,
+  );
+  const lines = screen.getByTestId("question-b7-approve-1").querySelector<HTMLElement>("[data-part=lane-rows]")!;
+  expect(getComputedStyle(lines).fontSize).toBe("12px");
+});
+
+// Board R.7: the rows a Confirm approves, ruled above and under in the gold card's edge (#3a2f14).
+test("Card.Ruled around rules its part above and under", () => {
+  render(
+    <Card kind="review" entering={false} waits data-testid="question-b7-approve-1">
+      <Card.Head label="Approve 2? · Reviews" time="fast lane" />
+      <Card.Title>Approve these 2 PRs?</Card.Title>
+      <Card.Ruled look="around">
+        <span>acme/web-app #415 Bump vite</span>
+      </Card.Ruled>
+    </Card>,
+  );
+  const ruled = getComputedStyle(screen.getByText("acme/web-app #415 Bump vite").parentElement!);
+  expect(ruled.borderTopColor).toBe("rgb(58, 47, 20)");
+  expect(ruled.borderBottomColor).toBe("rgb(58, 47, 20)");
+  expect(ruled.borderBottomWidth).toBe("1px");
+});
+
+// The Review desk Task 12 (board R.5): the Review card's answers two abreast, stacked on the phone's More answers, and the
+// two skips at the row's ends.
+test("Card.Answers puts its answers two abreast, or one under the other; Card.Spread puts two controls at the row's ends", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Bump spring-boot from 3.4 to 3.5</Card.Title>
+      <Card.Answers>
+        <Button>Approve</Button>
+        <Button>Comment</Button>
+      </Card.Answers>
+      <Card.Answers look="stack">
+        <Button>Take over</Button>
+        <Button>Request changes</Button>
+      </Card.Answers>
+      <Card.Spread>
+        <Button>Skip for now</Button>
+        <Button>Skip</Button>
+      </Card.Spread>
+    </Card>,
+  );
+  const box = (name: string) => screen.getByRole("button", { name }).getBoundingClientRect();
+  expect(box("Approve").top).toBe(box("Comment").top);
+  expect(box("Approve").width).toBe(box("Comment").width);
+  expect(box("Request changes").top).toBeGreaterThan(box("Take over").bottom - 1);
+  const card = screen.getByRole("article").getBoundingClientRect();
+  expect(card.right - box("Skip").right).toBeLessThan(card.right - box("Skip for now").right);
+  expect(box("Skip").right).toBeGreaterThan(card.right - 30);
+});
+
+// The Review desk Task 12 fix round 1 (board R.5): the skip line at the card's end, and risk and proposal apart.
+test("Card.Evidence aligns to the end, and Card.Size spaced puts its parts apart with no separator", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout</Card.Title>
+      <Card.Size look="spaced">
+        <span>Risk low</span>
+        <span>Proposed: approve</span>
+      </Card.Size>
+      <Card.Evidence align="end">Skip ends the item.</Card.Evidence>
+      <Card.Evidence>Why Jarvis asks.</Card.Evidence>
+    </Card>,
+  );
+  expect(getComputedStyle(screen.getByText("Skip ends the item.")).textAlign).toBe("right");
+  expect(getComputedStyle(screen.getByText("Why Jarvis asks.")).textAlign).not.toBe("right");
+  const [risk, proposal] = [screen.getByText("Risk low").getBoundingClientRect(), screen.getByText("Proposed: approve").getBoundingClientRect()];
+  expect(proposal.top).toBe(risk.top);
+  expect(proposal.left - risk.right).toBe(10);
+});
+
+// The Review desk Task 19b (board R.6): a deep review's thread, its place in cyan mono, its mark and controls on one row,
+// its words under them, in the draft box.
+test("Card.Thread draws a draft thread in the draft box", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout to the example runner</Card.Title>
+      <Card.Thread place="runner/exec.rs:88" mark={<span>Blocks</span>} actions={<Button variant="dim">Drop</Button>}>
+        On timeout the child keeps running.
+      </Card.Thread>
+    </Card>,
+  );
+  const place = screen.getByText("runner/exec.rs:88");
+  expect(getComputedStyle(place).color).toBe("rgb(79, 216, 255)");
+  expect(getComputedStyle(place).fontFamily).toMatch(/Mono/);
+  const box = screen.getByText("On timeout the child keeps running.").closest("[data-part=draft-thread]")!;
+  expect(getComputedStyle(box).borderTopColor).toBe("rgb(30, 58, 82)");
+  expect(box.contains(screen.getByRole("button", { name: "Drop" }))).toBe(true);
+});
+
+// The Review desk Task 19b fix round 1 (board R.6, `.opt` at 1fr 1fr 1fr): a draft's three answers in one row.
+test("Card.Answers row puts three answers abreast", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout to the example runner</Card.Title>
+      <Card.Answers look="row">
+        <Button>Request changes</Button>
+        <Button>Comment</Button>
+        <Button>Approve</Button>
+      </Card.Answers>
+    </Card>,
+  );
+  const box = (name: string) => screen.getByRole("button", { name }).getBoundingClientRect();
+  expect([box("Comment").top, box("Approve").top]).toEqual([box("Request changes").top, box("Request changes").top]);
+});
+
+// The Review desk Task 19b fix round 2 (board R.6's fork card): the draft box holds a line and a field under it.
+test("Card.DraftBox frames a line and a field in the draft box", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Fix the help text of the import command</Card.Title>
+      <Card.DraftBox>
+        <span>Head in a fork: only the reviewers read the code.</span>
+        <textarea aria-label="Summary" defaultValue="1 finding." />
+      </Card.DraftBox>
+    </Card>,
+  );
+  const box = screen.getByRole("textbox", { name: "Summary" }).parentElement!;
+  expect(box.contains(screen.getByText("Head in a fork: only the reviewers read the code."))).toBe(true);
+  expect(getComputedStyle(box).borderTopColor).toBe("rgb(30, 58, 82)");
+  expect(screen.getByText("Head in a fork: only the reviewers read the code.").getBoundingClientRect().bottom).toBeLessThanOrEqual(screen.getByRole("textbox").getBoundingClientRect().top);
+});
+
+// Fix round 2: in the row, each answer starts from its label's width and never wraps: "Request changes" on one line at
+// the Review card's width at 1440 (about 396px free).
+test("Card.Answers row keeps each label on one line", () => {
+  render(
+    <div style={{ width: "396px" }}>
+      <Card kind="review" entering={false} waits={false}>
+        <Card.Title>Add a timeout to the example runner</Card.Title>
+        <Card.Answers look="row">
+          <Button variant="attention-primary">Request changes</Button>
+          <Button variant="attention-secondary">Comment</Button>
+          <Button variant="attention-secondary">Approve</Button>
+        </Card.Answers>
+      </Card>
+    </div>,
+  );
+  const change = screen.getByRole("button", { name: "Request changes" });
+  expect(getComputedStyle(change).whiteSpace).toBe("nowrap");
+  // One line: the boxed button's 44px; a wrapped label would make it taller.
+  expect(change.getBoundingClientRect().height).toBe(44);
+  expect(change.getBoundingClientRect().top).toBe(screen.getByRole("button", { name: "Approve" }).getBoundingClientRect().top);
 });

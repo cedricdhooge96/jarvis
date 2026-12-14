@@ -122,6 +122,35 @@ test("MonoChip.Outcome's noPr reads NO PR in green: an Item done without a PR (i
   expect([style.borderTopColor, style.color, style.textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
 });
 
+// Task 19b (board R.0, colour says who acts): an approval and a take over green as MERGE?, a change request cyan on the
+// cyan-dim ring as WAITING FOR (the author acts), a comment muted (nobody's move).
+test("MonoChip.Outcome draws a review round's outcomes by who acts", () => {
+  render(
+    <>
+      <MonoChip.Outcome outcome="approved" />
+      <MonoChip.Outcome outcome="takenOver" />
+      <MonoChip.Outcome outcome="changesAsked" />
+      <MonoChip.Outcome outcome="commented" />
+    </>,
+  );
+  const look = (text: string) => {
+    const style = getComputedStyle(screen.getByText(text));
+    return [style.borderTopColor, style.color];
+  };
+  const GREEN = "rgb(91, 227, 154)";
+  expect(look("approved")).toEqual([GREEN, GREEN]);
+  expect(look("taken over")).toEqual([GREEN, GREEN]);
+  expect(look("changes asked")).toEqual(["rgb(42, 143, 176)", "rgb(79, 216, 255)"]);
+  expect(look("commented")).toEqual(["rgb(30, 58, 82)", "rgb(143, 166, 186)"]);
+});
+
+// Board R.6: a deep review's thread whose finding blocks, in the risk's orange, at its line's height.
+test("MonoChip.Blocks marks a draft thread that blocks", () => {
+  render(<MonoChip.Blocks />);
+  const style = getComputedStyle(screen.getByText("Blocks"));
+  expect([style.borderTopColor, style.color, style.textTransform]).toEqual(["rgb(255, 140, 66)", "rgb(255, 140, 66)", "uppercase"]);
+});
+
 test("MonoChip.State says a machine's state in board 0.1's capitals: red when gone, gold when it waits for a tick", () => {
   render(
     <>
@@ -139,4 +168,25 @@ test("MonoChip.State in green says a state that holds by itself: Tailscale found
   render(<MonoChip.State tone="success">paired by itself</MonoChip.State>);
   const chip = screen.getByText("paired by itself");
   expect([getComputedStyle(chip).color, getComputedStyle(chip).borderTopColor, getComputedStyle(chip).textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
+});
+
+test("MonoChip.Word draws a desk row's words in the colour of who acts (board R.0)", () => {
+  render(
+    <>
+      <MonoChip.Word look="review" word="REVIEW?" />
+      <MonoChip.Word look="others" word="WAITING FOR" sub="CI" />
+      <MonoChip.Word look="idle" word="TODO" sub="READING" />
+      <MonoChip.Word look="merge" word="MERGE?" />
+      <MonoChip.Word look="merged" word="MERGED" />
+    </>,
+  );
+  const review = screen.getByText("REVIEW?");
+  expect([getComputedStyle(review).borderColor, getComputedStyle(review).color, getComputedStyle(review).backgroundColor]).toEqual(["rgb(242, 184, 75)", "rgb(242, 184, 75)", "rgb(23, 19, 10)"]);
+  const others = screen.getByText(/WAITING FOR/);
+  expect(others.textContent).toBe("WAITING FOR · CI");
+  expect([getComputedStyle(others).borderColor, getComputedStyle(others).color]).toEqual(["rgb(42, 143, 176)", "rgb(79, 216, 255)"]);
+  expect(getComputedStyle(screen.getByText("READING")).color).toBe("rgb(79, 216, 255)");
+  expect(getComputedStyle(screen.getByText(/^TODO/)).color).toBe("rgb(143, 166, 186)");
+  expect(getComputedStyle(screen.getByText("MERGE?")).backgroundColor).toBe("rgb(12, 31, 22)");
+  expect(getComputedStyle(screen.getByText("MERGED")).color).toBe("rgb(127, 211, 165)");
 });

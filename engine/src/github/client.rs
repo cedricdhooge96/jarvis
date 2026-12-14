@@ -143,6 +143,38 @@ pub enum Mutation<R> {
     Guarded,
 }
 
+/// Why [`GithubClient::mutate_once`] got no answer that reads, split by whether its request
+/// left the engine: a write that is not safe to repeat may only be tried again when it never
+/// left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MutationError {
+    /// The client held it back before it was sent (its budget, the reserve, no token, a body
+    /// that does not encode): GitHub never saw it.
+    NotSent(GithubError),
+    /// It was sent: GitHub may have applied it, whatever came back (a limit too, as GitHub can
+    /// limit the answer of a write it took).
+    Sent(GithubError),
+}
+
+impl MutationError {
+    /// The error, whether or not the request left.
+    #[must_use]
+    pub fn into_error(self) -> GithubError {
+        match self {
+            Self::NotSent(error) | Self::Sent(error) => error,
+        }
+    }
+}
+
+/// What [`GithubClient::mutate_once`] came to, and when its request left.
+#[derive(Debug)]
+pub struct Attempt<T> {
+    /// The answer, or why there is none.
+    pub result: Result<T, MutationError>,
+    /// The client's clock as the request was handed to the network; none when it never was.
+    pub left_at: Option<Timestamp>,
+}
+
 /// The engine's one GitHub client. Cheap to clone: the clones share the budgets, the lanes and
 /// the state.
 #[derive(Clone)]
@@ -356,6 +388,21 @@ impl GithubClient {
         variables: V,
         kind: CallKind,
     ) -> Result<GraphqlData<R>, GithubError> {
+        self.graphql_once(operation, query, variables, kind, &mut None)
+            .await
+            .map_err(MutationError::into_error)
+    }
+
+    /// [`GithubClient::graphql`], its error split by whether the request left, and `left` set
+    /// to the client's clock as the request is handed to the network.
+    async fn graphql_once<V: Serialize, R: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &str,
+        variables: V,
+        kind: CallKind,
+        left: &mut Option<Timestamp>,
+    ) -> Result<GraphqlData<R>, MutationError> {
         debug_assert!(
             kind == CallKind::Mutation
                 || query
@@ -370,12 +417,15 @@ impl GithubClient {
             "operationName": operation,
             "variables": variables,
         }))
-        .map_err(|error| GithubError::Shape(format!("{operation}: {error}")))?;
-        let url = self.url("/graphql")?;
+        .map_err(|error| {
+            MutationError::NotSent(GithubError::Shape(format!("{operation}: {error}")))
+        })?;
+        let url = self.url("/graphql").map_err(MutationError::NotSent)?;
         tracing::debug!(operation, ?kind, "github graphql");
         let cost = self.shared().costs.get(operation).copied().unwrap_or(1);
         let data = self
-            .call(
+            .attempt(
+                left,
                 Resource::Graphql,
                 kind,
                 cost,
@@ -396,7 +446,9 @@ impl GithubClient {
             .data
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|error| GithubError::Shape(format!("{operation}: {error}")))?;
+            .map_err(|error| {
+                MutationError::Sent(GithubError::Shape(format!("{operation}: {error}")))
+            })?;
         Ok(GraphqlData { data, errors, cost })
     }
 
@@ -598,9 +650,39 @@ impl GithubClient {
         query: &'static str,
         variables: V,
     ) -> Result<Mutation<R>, GithubError> {
+        self.mutate_once(operation, query, variables)
+            .await
+            .result
+            .map_err(MutationError::into_error)
+    }
+
+    /// [`GithubClient::mutate`] for a write that is not safe to send twice: its error says
+    /// whether the request left ([`MutationError`]), and when it left, if it did. That time is
+    /// taken after every wait (the account, the back-off): a write held back for hours left
+    /// only then.
+    pub async fn mutate_once<V: Serialize, R: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: V,
+    ) -> Attempt<Mutation<R>> {
+        let mut left_at = None;
+        let result = self
+            .mutation_once(operation, query, variables, &mut left_at)
+            .await;
+        Attempt { result, left_at }
+    }
+
+    async fn mutation_once<V: Serialize, R: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: V,
+        left: &mut Option<Timestamp>,
+    ) -> Result<Mutation<R>, MutationError> {
         if self.inner.options.write_guard {
             let variables = serde_json::to_string(&variables)
-                .map_err(|error| GithubError::Shape(error.to_string()))?;
+                .map_err(|error| MutationError::NotSent(GithubError::Shape(error.to_string())))?;
             tracing::info!(operation, %variables, "write guard: the mutation was not sent");
             return Ok(Mutation::Guarded);
         }
@@ -609,7 +691,7 @@ impl GithubClient {
             tracing::info!(operation, %line, "a GitHub write waits for one account");
         }
         self.inner.tokens.one_account().await;
-        self.graphql(operation, query, variables, CallKind::Mutation)
+        self.graphql_once(operation, query, variables, CallKind::Mutation, left)
             .await
             .map(Mutation::Sent)
     }
@@ -625,21 +707,42 @@ impl GithubClient {
         build: impl Fn(&reqwest::Client, &Token) -> RequestBuilder,
         read: impl FnOnce(&Raw, &Timestamp) -> Result<T, Classified>,
     ) -> Result<T, GithubError> {
+        self.attempt(&mut None, resource, kind, cost, build, read)
+            .await
+            .map_err(MutationError::into_error)
+    }
+
+    /// [`GithubClient::call`], its error split by whether the request was handed to the
+    /// network: everything before `send` never reached GitHub. `left` is set to the client's
+    /// clock right before `send`.
+    async fn attempt<T>(
+        &self,
+        left: &mut Option<Timestamp>,
+        resource: Resource,
+        kind: CallKind,
+        cost: u32,
+        build: impl Fn(&reqwest::Client, &Token) -> RequestBuilder,
+        read: impl FnOnce(&Raw, &Timestamp) -> Result<T, Classified>,
+    ) -> Result<T, MutationError> {
         let mut lane = self.lane(resource).lock().await;
-        self.check_budget(resource, kind, cost)?;
+        self.check_budget(resource, kind, cost)
+            .map_err(MutationError::NotSent)?;
         // Read, wait, then clear: a call dropped during the wait leaves the back-off in place.
         if let Some(until) = lane.until {
             tokio::time::sleep_until(until).await;
             lane.until = None;
             // The wait may have ended at a reset, or past one that a refusal reported.
-            self.check_budget(resource, kind, cost)?;
+            self.check_budget(resource, kind, cost)
+                .map_err(MutationError::NotSent)?;
         }
         let http = match self.http() {
             Ok(http) => http,
             Err(reason) => {
                 let failed = Classified::Unreachable { reason };
                 let error = self.settle(&mut lane, resource, &failed);
-                return Err(error.unwrap_or_else(|| unreachable_error(&failed)));
+                return Err(MutationError::NotSent(
+                    error.unwrap_or_else(|| unreachable_error(&failed)),
+                ));
             }
         };
         let token = match self.token().await {
@@ -649,14 +752,17 @@ impl GithubClient {
                     reason: error.to_string(),
                 };
                 self.settle(&mut lane, resource, &failed);
-                return Err(error);
+                return Err(MutationError::NotSent(error));
             }
         };
+        *left = Some(self.inner.clock.now());
         let raw = match self.send(build(&http, &token)).await {
             Ok(raw) => raw,
             Err(failed) => {
                 let error = self.settle(&mut lane, resource, &failed);
-                return Err(error.unwrap_or_else(|| unreachable_error(&failed)));
+                return Err(MutationError::Sent(
+                    error.unwrap_or_else(|| unreachable_error(&failed)),
+                ));
             }
         };
         if let Some(rate) = &raw.rate {
@@ -693,10 +799,10 @@ impl GithubClient {
             }
             Err(Classified::Refused { status }) => {
                 self.settle(&mut lane, resource, &Classified::Refused { status });
-                Err(GithubError::Refused {
+                Err(MutationError::Sent(GithubError::Refused {
                     status,
                     message: message_of(&raw.body),
-                })
+                }))
             }
             Err(failed) => {
                 if failed == Classified::Unauthorized {
@@ -704,7 +810,9 @@ impl GithubClient {
                     self.shared().token = None;
                 }
                 let error = self.settle(&mut lane, resource, &failed);
-                Err(error.unwrap_or_else(|| unreachable_error(&failed)))
+                Err(MutationError::Sent(
+                    error.unwrap_or_else(|| unreachable_error(&failed)),
+                ))
             }
         }
     }

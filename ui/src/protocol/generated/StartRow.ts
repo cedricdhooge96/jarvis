@@ -4,6 +4,7 @@ import type { HostName } from "./HostName";
 import type { ItemId } from "./ItemId";
 import type { Risk } from "./Risk";
 import type { Size } from "./Size";
+import type { StartRead } from "./StartRead";
 import type { StartWait } from "./StartWait";
 import type { Tier } from "./Tier";
 
@@ -88,4 +89,20 @@ usageAbove?: number,
  * issue, whose claim asks before it adds the user. Absent when the user has it, or nobody
  * does.
  */
-assignedTo?: Array<string>, };
+assignedTo?: Array<string>, 
+/**
+ * A review item's row on the Reviews start card (Review desk Task 6a): Start reads its PR,
+ * it starts no Worker, so the HUD counts it as a read. Absent on every other row.
+ */
+review?: boolean, 
+/**
+ * How Start reads a review row's PR (board R.2's Read column), counted by the same rule as
+ * the card's note (`review_start::read_of`), so the column and the counts never disagree.
+ * Absent on every other row.
+ */
+read?: StartRead, 
+/**
+ * A review row no answered card listed in its request round (`review_start::is_new`): a new
+ * PR or the author's new request, which board R.2's head counts. Absent on every other row.
+ */
+newRow?: boolean, };

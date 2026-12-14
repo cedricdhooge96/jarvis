@@ -507,6 +507,7 @@ pub fn card(
             sha: sha12(sha).to_owned(),
         }),
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }

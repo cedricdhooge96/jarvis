@@ -498,6 +498,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         parent: None,
         worker: None,
         pr: None,
+        requested_review: None,
         next: None,
         history: History::default(),
     }
@@ -585,10 +586,12 @@ fn accepted(
         flow: Some(flow), ..
     } = doc
     {
-        if super::flow::has_flow(state, inbox, repo.as_str(), flow) {
-            super::flow::pick(&mut item, flow);
-        } else {
+        if !super::flow::has_flow(state, inbox, repo.as_str(), flow) {
             unknown = Some(super::flow::no_flow(repo.as_str(), flow));
+        } else if let Some(refusal) = super::flow::flow_refusal_for(&item, flow) {
+            unknown = Some(refusal.to_owned());
+        } else {
+            super::flow::pick(&mut item, flow);
         }
     }
     next.items.insert(item_id.clone(), item);
@@ -659,6 +662,7 @@ fn ask(
             round: None,
             dispute: None,
             link: None,
+            lane: None,
             asked_at: now.clone(),
         },
     );
@@ -975,14 +979,17 @@ fn add_work_read(
     // the repository does not have is named on the doc's note (review m7).
     let mut unknown = None;
     if let Some((ordinal, flow)) = doc.and_then(|doc| picked_for(doc, key)) {
-        if super::flow::has_flow(state, inbox, key.repo.as_str(), &flow) {
-            super::flow::pick(&mut item, &flow);
+        let refusal = if super::flow::has_flow(state, inbox, key.repo.as_str(), &flow) {
+            super::flow::flow_refusal_for(&item, &flow).map(str::to_owned)
         } else {
-            let reason = format!(
-                "link {ordinal}: {}",
-                super::flow::no_flow(key.repo.as_str(), &flow)
-            );
-            unknown = doc.map(|doc| (doc.clone(), reason));
+            Some(super::flow::no_flow(key.repo.as_str(), &flow))
+        };
+        match refusal {
+            None => super::flow::pick(&mut item, &flow),
+            Some(why) => {
+                let reason = format!("link {ordinal}: {why}");
+                unknown = doc.map(|doc| (doc.clone(), reason));
+            }
         }
     }
     item.add_line(now, ADDED.to_owned());
@@ -1710,6 +1717,7 @@ mod tests {
             blockers: Vec::new(),
             labels: Vec::new(),
             unfinished: None,
+            review: None,
         }
     }
 

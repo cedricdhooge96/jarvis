@@ -6,6 +6,6 @@ The data may list the user's decisions on this Item, each with a key (D1, W1). A
 
 Your answer is one block, and nothing after it: one line per finding, 'FINDING <Critical|Important|Minor> <path>:<line> — <what is wrong, and why>', then the line 'END FINDINGS'. With no finding, the block is the line 'END FINDINGS' alone. When this call asks for a JSON answer, give the same findings in it instead.
 
-Review the change for GitHub issue #{n} in {repo}.
+Review the change for {subject} in {repo}.
 
 {editable}

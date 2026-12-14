@@ -695,3 +695,234 @@ fn source_of(scope: &Value) -> Value {
     }
     source
 }
+
+/// Review desk Task 4 (Review Focus 2): the start step's read of the Reviews batch (made in the
+/// store, `common::make_b1_the_reviews_batch`) makes the review item of
+/// acme/api#482 and reads no issue of it: its number is a PR's.
+#[test]
+fn the_start_step_reads_no_review_item_as_an_issue() {
+    let site = Site::new();
+    let fake = fake();
+    common::serve_reviews(&site, &fake);
+    let mut engine = in_process::serve(&site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(&site);
+    let from = fake.requests().len();
+
+    let mut engine = in_process::serve(&site, &fake);
+    let read = engine.until(|frame| common::item(frame, "acme-api-482")["class"] == "in-review");
+
+    assert_eq!(common::item(&read, "acme-api-482")["batch"], "b1");
+    let asked = |operation: &str| {
+        fake.requests()
+            .iter()
+            .skip(from)
+            .any(|request| common::asks_for(request, operation, 482))
+    };
+    assert!(!asked("ReadIssues"), "no issue read");
+    assert!(!asked("ReadRatingFacts"), "no rating facts read");
+    assert!(
+        fake.requests()[..from]
+            .iter()
+            .any(|request| common::asks_for(request, "ReadIssues", 17)),
+        "the board's batch before read its issues so"
+    );
+}
+
+/// The bot's branch a take over's Worker starts on (Review desk Task 18a).
+const TAKEN_BRANCH: &str = "dependabot/cargo/serde-1.0.215";
+
+/// A batch settled at its gate, then its acme-demo-17 left by the engine with a Worker start on
+/// [`TAKEN_BRANCH`] pinned to `pinned` (a take over's start, `StartKind::Branch`'s `head`): the
+/// branch is pushed to the clone's origin first, at the commit this returns.
+fn a_start_pinned_to(site: &Site, fake: &FakeGithub, pinned: Option<&str>) -> String {
+    site.publishable();
+    let clone = site.path("code/demo");
+    let git = |args: &[&str]| testkit::proc::git(&clone, args);
+    git(&["checkout", "-q", "-b", TAKEN_BRANCH]);
+    git(&[
+        "-c",
+        "user.name=dependabot",
+        "-c",
+        "user.email=bot@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Bump serde",
+    ]);
+    let pushed = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    git(&[
+        "push",
+        "-q",
+        &site.origin_of("demo").to_string_lossy(),
+        TAKEN_BRANCH,
+    ]);
+    git(&["checkout", "-q", "main"]);
+    let mut engine = in_process::serve(site, fake);
+    engine.start_with(START_ID, 1);
+    engine.settled(START_ID);
+    drop(engine);
+    let path = site.path("data/store.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    stored["hud"]["items"]["acme-demo-17"]["worker"] = json!({
+        "state": "working", "id": null, "port": null,
+        "pending": {"type": "restart", "stop": null, "start": {"type": "branch",
+            "branch": TAKEN_BRANCH, "text": "Make the checks of this PR pass.", "doc": null,
+            "head": pinned.unwrap_or(&pushed)}}
+    });
+    fs::write(&path, stored.to_string()).unwrap();
+    pushed
+}
+
+fn starts_of(site: &Site, name: &str) -> usize {
+    site.bg_calls()
+        .iter()
+        .filter(|call| {
+            call["argv"]
+                .as_array()
+                .unwrap()
+                .windows(2)
+                .any(|pair| pair[0] == "--name" && pair[1] == name)
+        })
+        .count()
+}
+
+/// Review desk Task 18a: a push to the bot's branch between the take over and the start stops
+/// the start before `--bg`, and the item says why.
+#[test]
+fn a_take_overs_start_stops_when_the_branch_moved() {
+    let site = Site::new();
+    let fake = fake();
+    a_start_pinned_to(
+        &site,
+        &fake,
+        Some("0123456789abcdef0123456789abcdef01234567"),
+    );
+
+    let mut engine = in_process::serve(&site, &fake);
+    let stopped = engine.until(|frame| {
+        common::item(frame, "acme-demo-17")["history"]
+            .as_object()
+            .is_some_and(|lines| {
+                lines.values().any(|line| {
+                    line.as_str()
+                        .is_some_and(|line| line.contains("head moved after the take over"))
+                })
+            })
+    });
+
+    assert_ne!(
+        common::item(&stopped, "acme-demo-17")["worker"]["state"],
+        "working"
+    );
+    assert_eq!(starts_of(&site, "gh-17"), 0, "{:#?}", site.bg_calls());
+}
+
+/// Review desk Task 18a: at the head the user took over, the start goes on to its `--bg`.
+#[test]
+fn a_take_overs_start_goes_at_the_head_it_was_pinned_to() {
+    let site = Site::new();
+    let fake = fake();
+    a_start_pinned_to(&site, &fake, None);
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.until(|frame| common::item(frame, "acme-demo-17")["worker"]["id"].is_string());
+
+    assert_eq!(starts_of(&site, "gh-17"), 1, "{:#?}", site.bg_calls());
+}
+
+/// Fix round 1 of Task 18a: a real review item, Dependabot's acme/api#482 in the Reviews batch
+/// with its Review card open, is taken over: the press reads the PR, the read starts the Worker
+/// pinned to the head, and the start fills with no rating and goes out as a `--bg` start.
+#[test]
+fn a_taken_over_review_item_starts_its_worker() {
+    let site = Site::new();
+    let fake = fake();
+    common::serve_reviews(&site, &fake);
+    site.publishable();
+    let clone = site.path("code/api");
+    let git = |args: &[&str]| testkit::proc::git(&clone, args);
+    let branch = "dependabot/cargo/serde-1.0.215";
+    git(&["checkout", "-q", "-b", branch]);
+    git(&[
+        "-c",
+        "user.name=dependabot",
+        "-c",
+        "user.email=bot@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Bump serde",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    git(&[
+        "push",
+        "-q",
+        &site.origin_of("api").to_string_lossy(),
+        branch,
+    ]);
+    git(&["checkout", "-q", "main"]);
+    common::change_review(&site, &fake, 482, |pr| {
+        pr["headRefOid"] = json!(head);
+        pr["headRefName"] = json!(branch);
+        pr["author"] = json!({"__typename": "Bot", "login": "dependabot"});
+        // A red check keeps the bump out of the fast lane, so its Review card stays open.
+        let rollup = &mut pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+        rollup["state"] = json!("FAILURE");
+        rollup["contexts"]["nodes"][0]["conclusion"] = json!("FAILURE");
+    });
+    let mut engine = in_process::serve(&site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(&site);
+
+    let card_id = format!("review-acme-api-482-{}", &head[..12]);
+    let path = site.path("data/store.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut item: Value = serde_json::from_str(include_str!(
+        "../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    item["batch"] = json!("b1");
+    item["pr"]["number"] = json!(482);
+    let review = &mut item["requestedReview"];
+    review["head"] = json!(head);
+    review["changes"]["head"] = json!(head);
+    review["read"]["head"] = json!(head);
+    review["started"] = json!({"head": head, "request": 0, "card": "b1-1",
+        "at": "2026-12-07T09:00:00.000Z", "automatic": false, "answered": false});
+    let mut card: Value =
+        serde_json::from_str(include_str!("../../fixtures/samples/question-review.json")).unwrap();
+    card["head"] = json!(head);
+    card["read"]["head"] = json!(head);
+    stored["hud"]["items"] = json!({"acme-api-482": item});
+    stored["hud"]["questions"] = json!({card_id.clone(): card});
+    fs::write(&path, stored.to_string()).unwrap();
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.send(
+        &json!({"type": "inbox.add", "req": "t", "id": "1793534400900-reviewAnswer-t",
+        "doc": {"kind": "reviewAnswer", "question": card_id,
+            "questionAskedAt": "2026-12-07T09:31:00.000Z", "answer": "takeOver", "body": null,
+            "threads": [], "at": "2026-12-07T09:40:00.000Z", "doneAt": null, "note": null}}),
+    );
+    let reply = engine.reply_to("t");
+    assert!(reply["error"].is_null(), "{reply}");
+    let started = engine.until(|frame| {
+        common::item(frame, "acme-api-482")["worker"]["id"].is_string()
+            || common::item(frame, "acme-api-482")["class"] == "blocked"
+    });
+
+    let item = common::item(&started, "acme-api-482");
+    assert!(item["worker"]["id"].is_string(), "{item}");
+    assert_eq!(starts_of(&site, "gh-482"), 1, "{:#?}", site.bg_calls());
+}

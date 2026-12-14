@@ -52,7 +52,7 @@ function view<T>(name: string): T {
   return set.reduce<unknown>((shown, [path, to]) => setAt(shown, path, structuredClone(to)), view<unknown>(base)) as T;
 }
 
-/** A repository's flows with no `flows` doc: the engine's five built-in flows, no label rule, no flow file. */
+/** A repository's flows with no `flows` doc: the engine's six built-in flows, no label rule, no flow file. */
 export function defaultRepoFlows(): RepoFlows {
   return view<RepoFlows>(GOLDEN.defaults.repoFlows);
 }

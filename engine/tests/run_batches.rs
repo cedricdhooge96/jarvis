@@ -844,3 +844,38 @@ fn a_closed_batchs_remove_leaves_no_field_that_names_it() {
         .collect();
     assert_eq!(named, Vec::<&String>::new(), "the store names b1 nowhere");
 }
+
+/// Review desk Task 6a: a Reviews batch begins from its `newBatch` doc, reads the review search
+/// and asks its start card, which rings once: one row per PR that requests the user's review,
+/// each a read (`review`), on the Review request flow, unrated and on no machine.
+#[test]
+fn a_reviews_batch_asks_its_start_card_through_serve() {
+    let site = Site::new();
+    let fake = fake();
+    common::serve_reviews(&site, &fake);
+    let mut engine = Engine::serve(&site, &fake);
+    let doc = json!({
+        "kind": "newBatch", "source": {"type": "reviews"}, "name": null, "newItems": "ask",
+        "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null});
+    engine.send(&json!({"type": "inbox.add", "req": "s", "id": START_ID, "doc": doc}));
+
+    let frame = engine.until(|frame| at_its_gate(frame, "b1"));
+    let card = card_of(&frame, "b1");
+    let rows = card["rows"].as_array().unwrap();
+    assert!(!rows.is_empty(), "{card}");
+    for row in rows {
+        assert_eq!(row["review"], true, "{row}");
+        assert_eq!(row["flow"], "review-request", "{row}");
+        assert!(row["tier"].is_null(), "{row}");
+        assert!(row["host"].is_null(), "{row}");
+        assert!(item(&frame, row["item"].as_str().unwrap())["tier"].is_null());
+    }
+    let id = frame["state"]["questions"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(id, asked)| common::batch_gate(id) && asked["kind"] == "start")
+        .map(|(id, _)| id.clone())
+        .unwrap();
+    engine.notice(&id);
+}

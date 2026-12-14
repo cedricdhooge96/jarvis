@@ -23,6 +23,7 @@ import {
   startFooter,
   type StartFacts,
 } from "./startCard";
+import { clockTime } from "./time";
 import type { StoredQuestion } from "./types";
 
 const CLASSES = { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" };
@@ -386,5 +387,105 @@ describe("rateCardOf", () => {
       assignees: "Filter: assigned to me",
     });
     expect(rateCardOf({ ...rate, id: "b4-1" } as StoredQuestion, { batches: {} })).toBeNull();
+  });
+});
+
+/** A review item's row on the Reviews start card, as the engine's `review_start::row` writes it. */
+const reviewRow = (n: number, title: string, read: StartRow["read"] = "new", newRow = true): StartRow => ({
+  ...row(n, { title, flows: [], tier: null, host: null, size: null, risk: null, startsNow: false }),
+  item: `acme-api-${n}`,
+  flow: "review-request",
+  review: true,
+  read,
+  ...(newRow ? { newRow } : {}),
+});
+
+const reviewItem = (n: number, author: string): [ItemId, Item] => [
+  `acme-api-${n}`,
+  { ...item, repo: "acme/api", n, worker: null, pr: null, batch: "b7", requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: "2026-12-14T08:00:00Z", head: "a".repeat(40), base: "main", draft: false } } as Item,
+];
+
+const reviewsFacts = facts({
+  items: new Map([reviewItem(482, "dependabot[bot]"), reviewItem(497, "teammate-a")]),
+  batches: { b7: { ...batch, id: "b7", name: "Reviews", source: { type: "reviews" }, repos: ["acme/api"] } },
+});
+
+const reviewsCard = (note: string | null, automatic?: Extract<Question, { kind: "start" }>["automatic"]) =>
+  ({
+    ...sample,
+    id: "b7-1",
+    batch: "b7",
+    item: null,
+    rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5", "byRule"), reviewRow(497, "Validate the import header")],
+    note,
+    ...(automatic ? { automatic } : {}),
+    status: "open",
+  }) as StoredQuestion;
+
+describe("the Reviews start card (board R.2)", () => {
+  test("a review row counts as a read, not a start", () => {
+    const view = startCardOf(reviewsCard("2 new: 2 quick reads"), { ...reviewsFacts, plansFirst: new Set(["acme-api-482"]) })!;
+
+    // Board R.2: the head counts the new rows; with no Start before, no time stands where a batch's repositories would.
+    expect(view).toMatchObject({ shape: "batch", reads: true, head: "START? · Reviews · 2 NEW", place: null, title: "Read these 2 PRs?", counted: 2 });
+    // Start reads each PR and starts no Worker: no planner either, and the footer counts reads, not starts or waits.
+    expect(view.rows.map((each) => each.plansFirst)).toEqual([false, false]);
+    expect(startFooter(view, reviewsFacts)).toBe("2 reads · 1 by rule · 1 new");
+    // Start selected leaves rows out as on any start card; no row carries a chip pick.
+    expect(startAnswer(reviewsCard(null), view, "start-selected", new Set(["acme-api-497"]), new Map(), 0)).toMatchObject({ answer: "Start", leftOut: ["acme-api-497"] });
+  });
+
+  test("a review row shows no tier and no machine", () => {
+    const [bump, header] = startCardOf(reviewsCard(null), reviewsFacts)!.rows;
+
+    // Board R.2: the PR by its repository's name and number, its author (a bot's without `[bot]`), no chip to change.
+    expect(bump).toMatchObject({ number: "api #482", author: "dependabot", review: true, tiers: [], hosts: [], flows: [], tierWords: null, sizeRisk: null });
+    expect(header).toMatchObject({ number: "api #497", author: "teammate-a" });
+  });
+
+  test("each review row says how Start reads its PR, the board's Read column", () => {
+    const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(1, "A", "new"), reviewRow(2, "B", "byRule", false), reviewRow(3, "C", "kept", false), reviewRow(4, "D", "kept", false)] } as StoredQuestion, reviewsFacts)!;
+
+    expect(view.rows.map((each) => [each.read, each.readWords])).toEqual([
+      ["new", "new read"],
+      ["byRule", "by rule"],
+      ["kept", "kept"],
+      ["kept", "kept"],
+    ]);
+    expect(view.head).toBe("START? · Reviews · 1 NEW");
+    expect(startFooter(view, reviewsFacts)).toBe("4 reads · 2 kept · 1 by rule · 1 new");
+  });
+
+  test("the Send review Automatic line is the card's own fact, not the note's", () => {
+    const api = { approvesIn: ["acme/api"], mergesIn: [] };
+    expect(startCardOf(reviewsCard("2 new: 2 quick reads", api), reviewsFacts)?.automatic).toBe("Send review is Automatic in acme/api. Start reads 2 and approves the lane in acme/api.");
+    // Board R.2: the Merge step's repositories are named whatever their Send review step says, by their short names.
+    const merges = { approvesIn: ["acme/api"], mergesIn: ["acme/web-app", "acme/engine-core"] };
+    expect(startCardOf(reviewsCard(null, merges), reviewsFacts)?.automatic).toBe(
+      "Send review is Automatic in acme/api. Start reads 2 and approves the lane in acme/api. Then the bot PRs you approve in web-app and engine-core merge by their Merge step.",
+    );
+    // Merge alone: nothing is approved by itself, only what the user approves merges.
+    expect(startCardOf(reviewsCard(null, { approvesIn: [], mergesIn: ["acme/web-app"] }), reviewsFacts)?.automatic).toBe("The bot PRs you approve in web-app merge by their Merge step.");
+    expect(startCardOf(reviewsCard(null), reviewsFacts)?.automatic).toBeNull();
+  });
+
+  test("one PR reads in the singular", () => {
+    const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(482, "Bump")] } as StoredQuestion, reviewsFacts)!;
+
+    expect(view).toMatchObject({ head: "START? · Reviews · 1 NEW", title: "Read this PR?" });
+    expect(startFooter(view, reviewsFacts)).toBe("1 read · 1 new");
+  });
+
+  test("the head counts the new rows since the batch's last Start, its time in the place", () => {
+    const since = "2026-12-14T08:12:00.000Z";
+    const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(1, "A", "kept", false), reviewRow(2, "B", "new", true)], since } as StoredQuestion, reviewsFacts)!;
+
+    expect(view).toMatchObject({ head: "START? · Reviews · 1 NEW", place: `since ${clockTime(since)}` });
+    // The footer counts the new reads, not the new rows.
+    expect(startFooter(view, reviewsFacts)).toBe("2 reads · 1 kept · 1 new");
+  });
+
+  test("a batch's card of Items reads no PRs", () => {
+    expect(startCardOf(card([row(102)]), facts())).toMatchObject({ reads: false });
   });
 });

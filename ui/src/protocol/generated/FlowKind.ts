@@ -3,4 +3,4 @@
 /**
  * A flow's kind: which steps it has (D6).
  */
-export type FlowKind = "code" | "research" | "brainstorm";
+export type FlowKind = "code" | "research" | "brainstorm" | "reviewRequest";

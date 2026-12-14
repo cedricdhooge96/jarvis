@@ -360,6 +360,12 @@ pub(super) fn escalate(
     now: &Timestamp,
     when: PlanRule,
 ) -> Vec<Work> {
+    // A take over's Worker starts again only pinned to the head taken over (Task 18a).
+    if super::flow::taken_over(item) {
+        let stop = stop_live(id, item);
+        let again = super::take_over::again(id, item).unwrap_or_default();
+        return stop.into_iter().chain(again).collect();
+    }
     if room.is_some() {
         let kind = StartKind::Escalation {
             reason: reason.to_owned(),
@@ -379,6 +385,8 @@ pub(super) fn escalate(
     let kind = match (pr_merge::cherry_pick_start(item), &on_its_pr) {
         (Some(cherry_pick), _) => cherry_pick,
         (None, Some((number, Some(branch), fork))) => StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: branch.clone(),
             // With a hand-over pending its fenced note carries the reason, which the old
             // Worker's text reaches: never in the message (review I4).
@@ -447,18 +455,21 @@ pub(super) fn held_line(
 
 /// Whether an escalation may start a new Worker for `item`: its PR, when it has one, takes a
 /// Worker's push now ([`follow::may_fix`]): its own, or another's under the current `otherPRs:
-/// follow`. With another value a `BLOCKED:` blocks the Item, and a `retry` starts nothing.
+/// follow` as `review_items::other_prs` reads it (a review item's PR is never another's to
+/// push to). With another value a `BLOCKED:` blocks the Item, and a `retry` starts nothing.
 pub(super) fn may_escalate(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &Item,
 ) -> bool {
     let began_at = state.workspace.began_at();
+    // A taken-over PR is the Worker's to push to (Task 18a), whatever its follow says.
     item.pr.is_none()
+        || super::flow::taken_over(item)
         || (item.repo_name().is_some()
             && follow::may_fix(
                 follow::is_own(item, began_at),
-                flow::of_item(state, inbox, item).other_prs(),
+                super::review_items::other_prs(state, item, &flow::of_item(state, inbox, item)),
             ))
 }
 
@@ -583,7 +594,7 @@ fn take_a_command(
     // The workspace's pause waits for no batch's Board commit (P3 Task 5).
     match command {
         CommandType::Pause => return Some(pause::take_pause(state, id, doc, now)),
-        CommandType::Resume => return Some(pause::take_resume(state, id, doc, now)),
+        CommandType::Resume => return Some(pause::take_resume(state, inbox, id, doc, now)),
         // The first launch's end (user-flow P5, D1) is the workspace's, as the pause.
         CommandType::SetupPassed => {
             return Some(super::machine_setup::take_setup_passed(state, id, doc, now));
@@ -877,7 +888,19 @@ fn take_a_command(
                 Some(Err(note)) => return only(note),
                 None => {}
             }
-            if waits_to_escalate(item) && may_escalate(state, inbox, item) {
+            // A take over's Worker starts again through the read that pins it (Task 18a),
+            // never as an escalation's unpinned start on the bot's branch.
+            if let Some(work) = super::take_over::again(item_id, item) {
+                return Some(Taking::Taken(Patch {
+                    state: Some(next),
+                    inbox: notes,
+                    work,
+                    ..Patch::default()
+                }));
+            }
+            // The whole state: a review item of another batch may hold the PR.
+            if waits_to_escalate(item) && may_escalate(ctx.workspace.unwrap_or(state), inbox, item)
+            {
                 if before_the_yes {
                     return only(start_card::WAITS_FOR_A_GATE);
                 }
@@ -1021,7 +1044,7 @@ fn take_a_command(
         }
         CommandType::Skip => {
             // The pause's held work of it goes with it (P3 Task 5); a held stop still stops.
-            let held_stops = pause::drop_held(&mut next, item_id);
+            let held_stops = pause::drop_held(&mut next, item_id, now, true);
             let item = next.items.get_mut(item_id)?;
             // Its worktrees are cleaned up as a merged Item's are (P3 Task 6), its live Worker
             // stopped first.
@@ -1059,6 +1082,12 @@ fn take_a_command(
             let flow = flow.as_ref()?;
             if !super::flow::has_flow(state, inbox, &item.repo, flow) {
                 return only(&super::flow::no_flow(&item.repo, flow));
+            }
+            if super::review_items::is_review_item(item) {
+                return only(super::flow::REVIEW_ITEM_FLOW);
+            }
+            if let Some(refusal) = super::flow::flow_refusal_for(item, flow) {
+                return only(refusal);
             }
             // The user's pick (P4 Task 6): no longer the proposal, so a rating keeps it.
             super::flow::pick(item, flow);
@@ -1150,7 +1179,39 @@ fn take_a_command(
             Err(note) => return only(note),
         },
         CommandType::MergePr => {
-            match super::pr_actions::take_merge(state, inbox, item_id, &mut next, now) {
+            match super::pr_actions::take_merge(
+                (state, ctx.workspace.unwrap_or(state)),
+                inbox,
+                item_id,
+                &mut next,
+                now,
+            ) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
+        CommandType::OutOfLane => {
+            let item = next.items.get_mut(item_id)?;
+            if let Err(note) = super::fast_lane::take_out(item) {
+                return only(note);
+            }
+            // The row's card comes from the read of its PR that the dispatch asks for.
+            Vec::new()
+        }
+        CommandType::DeepReview => {
+            match super::deep_review::take((state, inbox), item_id, &mut next, now, guarded) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
+        CommandType::DeepReviewQa => {
+            match super::deep_review::qa::take(
+                (state, inbox),
+                item_id,
+                &mut next,
+                (now, guarded),
+                (ctx.workspace.unwrap_or(state), &ctx.ports.listening),
+            ) {
                 Ok(work) => work,
                 Err(note) => return only(note),
             }
@@ -1273,7 +1334,7 @@ fn stop_the_agent(
         return only(STARTING);
     }
     let mut next = state.clone();
-    let held_stops = pause::drop_held(&mut next, item_id);
+    let held_stops = pause::drop_held(&mut next, item_id, now, false);
     let Some(item) = next.items.get_mut(item_id) else {
         return only(NO_SUCH_ITEM);
     };

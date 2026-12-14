@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { Source } from "../protocol/generated/Source";
-import { MY_ITERATION, SOURCE_CARDS, assigneeWords, namesAnAssignee, parseSource, sourceAssignees, sourceName } from "./sources";
+import type { Batch } from "../protocol/generated/Batch";
+import type { InboxEntry } from "../protocol/generated/InboxEntry";
+import { MY_ITERATION, SOURCE_CARDS, assigneeWords, namesAnAssignee, parseSource, reviewsBatchOpen, reviewsPreviewOf, sourceAssignees, sourceCards, sourceName } from "./sources";
 
 describe("parseSource", () => {
   test("reads each card's own field", () => {
@@ -104,6 +106,8 @@ describe("sourceName", () => {
       [{ type: "view", project: "acme/6", view: 3, query: "assignee:@me" }, "view 3 · assigned to me"],
       [{ type: "list", refs: ["acme/demo#4"] }, "issue #4"],
       [{ type: "list", refs: ["acme/demo#4", "acme/demo#7"] }, "2 issues"],
+      // Board R.1: the Reviews batch's name, as the engine's `Source::label` names it.
+      [{ type: "reviews" }, "Reviews"],
     ];
     for (const [source, name] of cases) {
       expect(sourceName(source)).toBe(name);
@@ -143,14 +147,84 @@ describe("assigneeWords", () => {
 });
 
 describe("SOURCE_CARDS", () => {
-  test("are board 4.3's five, in its order and words, one per source kind", () => {
+  test("are board 4.3's five and board R.1's sixth, in their order and words, one per source kind", () => {
     expect(SOURCE_CARDS.map(({ kind, title, detail }) => [kind, title, detail])).toEqual([
       ["iteration", "My iteration", "A board iteration, assigned to me"],
       ["epic", "Epic, start to end", "Every sub-issue; the epic closes last"],
       ["label", "Label or milestone", "Open issues with a label or milestone"],
       ["view", "Board view", "A saved view, with a filter"],
       ["list", "Hand-picked", "A list of issues"],
+      ["reviews", "PRs that request my review", "Open PRs that ask you or your teams for a review"],
     ]);
     expect(SOURCE_CARDS.find((card) => card.kind === "epic")).toMatchObject({ field: "Epic", placeholder: "acme/demo#40 or a link" });
+  });
+});
+
+const reviewsBatch = (state: Batch["state"]): Batch =>
+  ({ id: "b7", name: "Reviews", mark: "R", source: { type: "reviews" }, iteration: null, state, newItems: "ask", repos: [], beganAt: 0 }) as Batch;
+
+const newReviewsDoc = (doneAt: string | null): InboxEntry =>
+  ({ id: "1-newBatch-a", kind: "newBatch", source: { type: "reviews" }, name: "Reviews", newItems: "ask", at: "2026-12-14T09:00:00Z", doneAt, note: null }) as InboxEntry;
+
+describe("the Reviews source card (board R.1)", () => {
+  test("the New batch lists PRs that request my review", () => {
+    const cards = sourceCards(false);
+
+    expect(cards.map(({ kind }) => kind)).toEqual(["iteration", "epic", "label", "view", "list", "reviews"]);
+    // The search is the user's own review requests: the card asks for no line.
+    expect(cards.at(-1)).toMatchObject({ kind: "reviews", field: null });
+  });
+
+  test("the source card is gone while a Reviews batch is open", () => {
+    expect(sourceCards(true).map(({ kind }) => kind)).toEqual(["iteration", "epic", "label", "view", "list"]);
+    // One open Reviews batch at a time, as the engine's `reviews_batch_refusal` counts it: a booting or open batch,
+    // or a `newBatch` doc of the source the engine has not taken yet.
+    expect(reviewsBatchOpen({ b7: reviewsBatch("open") }, [])).toBe(true);
+    expect(reviewsBatchOpen({ b7: reviewsBatch("booting") }, [])).toBe(true);
+    expect(reviewsBatchOpen({}, [newReviewsDoc(null)])).toBe(true);
+    expect(reviewsBatchOpen({ b7: reviewsBatch("closed") }, [newReviewsDoc("2026-12-14T09:00:01Z")])).toBe(false);
+    expect(reviewsBatchOpen({ b7: reviewsBatch("done") }, [])).toBe(false);
+  });
+});
+
+describe("the Reviews preview (board R.1)", () => {
+  const row = (repo: string, number: number, author: string) => ({ repo, number, title: `Change ${number}`, author });
+
+  test("lists the first PRs by repository and number, counts the rest, the repositories and the drafts", () => {
+    const preview = reviewsPreviewOf({
+      understood: "27 PRs request your review",
+      count: 27,
+      repo: null,
+      error: null,
+      repos: 4,
+      drafts: 2,
+      rows: [row("acme/api", 482, "dependabot[bot]"), row("acme/web-app", 415, "teammate-a")],
+    });
+
+    expect(preview).toEqual({
+      line: "27 PRs request your review, in 4 repositories",
+      rows: [
+        { key: "acme/api#482", pr: "api #482", title: "Change 482", author: "dependabot" },
+        { key: "acme/web-app#415", pr: "web-app #415", title: "Change 415", author: "teammate-a" },
+      ],
+      more: "+ 25 more. 2 draft PRs get no row until they are marked ready.",
+    });
+  });
+
+  test("a phone lists fewer PRs, as board R.1's phone does, and counts the rest", () => {
+    const preview = { understood: "27 PRs request your review", count: 27, repo: null, error: null, repos: 4, drafts: 2, rows: [1, 2, 3, 4, 5].map((n) => row("acme/api", n, "teammate-a")) };
+
+    const shown = reviewsPreviewOf(preview, 3);
+
+    expect(shown?.rows.map((each) => each.pr)).toEqual(["api #1", "api #2", "api #3"]);
+    expect(shown?.more).toBe("+ 24 more. 2 draft PRs get no row until they are marked ready.");
+  });
+
+  test("one repository, no more and one draft read in the singular; none says nothing more", () => {
+    const one = { understood: "1 PR requests your review", count: 1, repo: null, error: null, repos: 1, drafts: 1, rows: [row("acme/api", 1, "teammate-a")] };
+    expect(reviewsPreviewOf(one)).toMatchObject({ line: "1 PR requests your review, in 1 repository", more: "1 draft PR gets no row until it is marked ready." });
+    expect(reviewsPreviewOf({ ...one, drafts: 0 })?.more).toBeNull();
+    // Another source's preview has no rows: no Reviews preview.
+    expect(reviewsPreviewOf({ understood: "epic #40", count: 9, repo: "acme/demo", error: null })).toBeNull();
   });
 });

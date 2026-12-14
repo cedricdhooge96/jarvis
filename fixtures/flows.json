@@ -1,5 +1,5 @@
 {
-  "about": "The five built-in flows (user-flow spec §6.3, boards 3.6, 5.4, 5.5, 5.8; P4 plan's table \"The built-in flows\"): each step's switch, who decides (automatic or askMe, the chip's Auto or You), Run when, If it fails and its options. The engine's flow::built_in reads this file; the HUD reads it too.",
+  "about": "The six built-in flows (user-flow spec §6.3, boards 3.6, 5.4, 5.5, 5.8; P4 plan's table \"The built-in flows\"; the Review desk's Review request flow): each step's switch, who decides (automatic or askMe, the chip's Auto or You), Run when, If it fails and its options. The engine's flow::built_in reads this file; the HUD reads it too.",
   "flows": [
     {
       "id": "feature",
@@ -983,6 +983,165 @@
           "ifFails": "stop",
           "options": {
             "kind": "none"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    },
+    {
+      "id": "review-request",
+      "name": "Review request",
+      "kind": "reviewRequest",
+      "steps": {
+        "quickRead": {
+          "on": true,
+          "decides": "automatic",
+          "model": {
+            "kind": "cell",
+            "step": "c2/medium"
+          },
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "sendReview": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "issue": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "takenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "issue",
+            "creation": "noIssue"
+          }
+        },
+        "workspace": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "takenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "implement": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "takenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "implement",
+            "testsFirst": true
+          }
+        },
+        "checks": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "takenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "checks",
+            "fixRounds": 3
+          }
+        },
+        "publish": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "takenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "openPr",
+            "linkedPr": "resume"
+          }
+        },
+        "follow": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "approvedOrTakenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "follow",
+            "conflict": "merge",
+            "otherPRs": "follow"
+          }
+        },
+        "merge": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "approvedOrTakenOver"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "merge",
+            "method": "squash",
+            "missingApprovals": "ask"
           }
         },
         "cleanUp": {

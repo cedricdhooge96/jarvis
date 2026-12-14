@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { useSendLock } from "../hooks/useSendLock";
+import { useWide } from "../hooks/useWide";
 import { inboxNewBatch } from "../model/inboxDocs";
-import { parseSource, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
+import { parseSource, reviewsPreviewOf, sourceCards, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
 import type { Source } from "../protocol/generated/Source";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import { sourcePreviewOf } from "../transport/transport";
@@ -9,6 +10,8 @@ import { errorText, replyError, sendDoc, type Send } from "./send";
 import { Button } from "./ui/Button";
 import { ChoiceCards } from "./ui/ChoiceCards";
 import { Dialog } from "./ui/Dialog";
+import { Ink } from "./ui/Ink";
+import { PrList } from "./ui/PrList";
 import { Switch } from "./ui/Switch";
 import { TextField } from "./ui/TextField";
 
@@ -21,7 +24,8 @@ const PREVIEW_AFTER_MS = 300;
 /** Board 4.3 opens on the epic card. */
 const FIRST_CARD: SourceKind = "epic";
 
-const CARDS = SOURCE_CARDS.map(({ kind, title, detail }) => ({ value: kind, title, detail }));
+/** The Reviews source is the user's own requests: a line would name nothing more. */
+const REVIEWS: Source = { type: "reviews" };
 
 export type NewBatchProps = {
   open: boolean;
@@ -35,6 +39,8 @@ export type NewBatchProps = {
   onNotice(text: string | null): void;
   /** The batch went through: the HUD says so. */
   onSent(): void;
+  /** A Reviews batch is open (`reviewsBatchOpen`): its source card is gone, as the engine refuses a second one (board R.1). */
+  reviewsOpen: boolean;
 };
 
 /**
@@ -47,9 +53,15 @@ export type NewBatchProps = {
  * why and leaves Create on: the engine reads the source again when it takes the doc. A failed write says why in the dialog and the banner and keeps what was
  * typed; a sent one clears the form and closes the dialog. A remote tab may create a batch (the engine's gate allows
  * `newBatch` and `source.preview` from a paired browser: a batch is work, spec §5.7).
+ *
+ * Board R.1's sixth card, "PRs that request my review", has no line: Jarvis previews the search at once, and the dialog
+ * says what the search is and that nothing reads a PR before Start. The card is gone while a Reviews batch is open.
  */
-export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSent }: NewBatchProps) {
-  const [picked, setPicked] = useState<SourceKind>(FIRST_CARD);
+export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSent, reviewsOpen }: NewBatchProps) {
+  const [chosen, setChosen] = useState<SourceKind>(FIRST_CARD);
+  const offered = sourceCards(reviewsOpen);
+  // A Reviews batch made while its card stays picked takes the card away: the pick falls back to the first card.
+  const picked = offered.some((each) => each.kind === chosen) ? chosen : FIRST_CARD;
   const [line, setLine] = useState("");
   // Issue #12: the Board view card's "Only issues assigned to me", on by default.
   const [onlyMine, setOnlyMine] = useState(true);
@@ -58,7 +70,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
   const [error, setError] = useState<string | null>(null);
   const lock = useSendLock();
   const readId = useId();
-  const parsed = parseSource(line, picked, onlyMine);
+  const parsed = picked === "reviews" ? { source: REVIEWS, error: null } : parseSource(line, picked, onlyMine);
   const { source } = parsed;
   // A keyword or a link wins over the card: the card of what the line reads as shows checked.
   const kind = source?.type ?? picked;
@@ -71,7 +83,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
 
   /** A card asks for its own field: the line empties. The focus stays on the card, so the arrow keys go on picking. */
   function pick(next: SourceKind) {
-    setPicked(next);
+    setChosen(next);
     setLine("");
   }
 
@@ -94,7 +106,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     if (!sent) {
       return;
     }
-    setPicked(FIRST_CARD);
+    setChosen(FIRST_CARD);
     setLine("");
     setOnlyMine(true);
     setTypedName(null);
@@ -106,17 +118,25 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     <Dialog open={open} onClose={close} returnFocus={returnFocus} size="wide" data-part="new-batch-dialog">
       <Dialog.Form data-action="new-batch" onSubmit={(event) => void create(event)}>
         <Dialog.Title tone="accent">New batch</Dialog.Title>
-        <ChoiceCards label="Source" value={kind} options={CARDS} onValueChange={pick} data-part="source-cards" />
-        <TextField
-          label={card.field}
-          name="source"
-          data-part="source-line"
-          typing="verbatim"
-          placeholder={card.placeholder}
-          aria-describedby={readId}
-          value={line}
-          onChange={(event) => setLine(event.target.value)}
+        <ChoiceCards
+          label="Source"
+          value={kind}
+          options={offered.map(({ kind: value, title, detail }) => ({ value, title, detail }))}
+          onValueChange={pick}
+          data-part="source-cards"
         />
+        {card.field === null ? null : (
+          <TextField
+            label={card.field}
+            name="source"
+            data-part="source-line"
+            typing="verbatim"
+            placeholder={card.placeholder}
+            aria-describedby={readId}
+            value={line}
+            onChange={(event) => setLine(event.target.value)}
+          />
+        )}
         {kind === "view" ? (
           <Switch
             checked={onlyMine}
@@ -126,6 +146,18 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
           />
         ) : null}
         <ReadBack id={readId} parsedError={parsed.error} hasSource={source !== null} read={read} />
+        {kind === "reviews" ? (
+          <>
+            <ReviewsRead read={read} />
+            <Dialog.Note data-part="reviews-terms">
+              GitHub search{" "}
+              <Ink tone="idle" face="mono">
+                review-requested:@me
+              </Ink>
+              . It costs no tokens. Nothing reads a PR before Start.
+            </Dialog.Note>
+          </>
+        ) : null}
         <TextField label="Name" name="name" data-part="batch-name" autoComplete="off" value={name} onChange={(event) => setTypedName(event.target.value)} />
         <Dialog.Error data-part="new-batch-error">{error}</Dialog.Error>
         <Dialog.Actions>
@@ -217,15 +249,34 @@ function ReadBack({ id, parsedError, hasSource, read }: ReadBackProps) {
           Jarvis could not read the source: {read.why}
         </Dialog.Status>
       );
-    case "read":
+    case "read": {
+      // Board R.1 says what the Reviews search found under Read, with its repositories; board 4.3's sources say Understood.
+      const reviews = reviewsPreviewOf(read.preview);
       return read.preview.error === null ? (
-        <Dialog.Status id={id} tone="read" caption="Understood" data-part="source-read">
-          {read.preview.understood}
+        <Dialog.Status id={id} tone="read" caption={reviews === null ? "Understood" : "Read"} data-part="source-read">
+          {reviews?.line ?? read.preview.understood}
         </Dialog.Status>
       ) : (
         <Dialog.Status id={id} tone="refused" data-part="source-read">
           {read.preview.error}
         </Dialog.Status>
       );
+    }
   }
+}
+
+/** Board R.1's PRs under the Read line: the first ones the search found, then how many more and the drafts. */
+function ReviewsRead({ read }: { read: Read }) {
+  // Board R.1's phone lists 3 PRs: 5 would push the name and Create below the fold.
+  const shown = useWide() ? Infinity : 3;
+  const reviews = read.state === "read" && read.preview.error === null ? reviewsPreviewOf(read.preview, shown) : null;
+  if (reviews === null) {
+    return null;
+  }
+  return (
+    <>
+      {reviews.rows.length > 0 ? <PrList lines={reviews.rows} aria-label="Open review requests" linePart="review-request" /> : null}
+      {reviews.more === null ? null : <Dialog.Note data-part="reviews-more">{reviews.more}</Dialog.Note>}
+    </>
+  );
 }

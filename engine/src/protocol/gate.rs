@@ -461,6 +461,82 @@ mod tests {
         Ok(())
     }
 
+    /// Review desk Task 11 (design §5.10): the phone answers a Review card as the desktop does.
+    #[test]
+    fn a_remote_device_may_answer_a_review_card() -> TestResult {
+        let answer = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-review-answer.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&answer, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
+    /// Review desk Task 13 (design §5.3): the phone's "Not in the lane" is the desktop's.
+    #[test]
+    fn a_remote_device_may_take_a_row_out_of_the_lane() -> TestResult {
+        let out = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-command-out-of-lane.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&out, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
+    /// Review desk Task 17a (design §5.7): the phone's Deep review is the desktop's.
+    #[test]
+    fn a_remote_device_may_ask_a_deep_review() -> TestResult {
+        let deep = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-command-deep-review.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&deep, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
+    /// Review desk Task 17d: the phone's Run QA on a deep review is the desktop's.
+    #[test]
+    fn a_remote_device_may_run_qa_on_a_deep_review() -> TestResult {
+        let qa = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-command-deep-review-qa.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&qa, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
+    /// Review desk Task 15 (design §5.5): the phone's APPROVE n and its Confirm are the
+    /// desktop's.
+    #[test]
+    fn a_remote_device_may_approve_the_lane() -> TestResult {
+        let approve = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-batch-settings-approve-lane.json"),
+        )?;
+        let confirm = inbox_add(
+            "r-2",
+            &json!({
+                "kind": "answer", "question": "b3-approve-1",
+                "questionAskedAt": "2026-12-07T10:00:00.000Z", "answer": "Confirm 2",
+                "attachments": [], "at": "2026-12-07T10:01:00.000Z", "doneAt": null,
+                "note": null
+            })
+            .to_string(),
+        )?;
+        for request in [approve, confirm] {
+            assert_eq!(admit(&request, Source::Remote), Ok(()));
+        }
+        Ok(())
+    }
+
     /// User-flow P3 Task 5 (spec §5.7): a remote device may pause, resume and stop one agent.
     #[test]
     fn a_remote_device_may_pause_resume_and_stop_an_agent() -> TestResult {

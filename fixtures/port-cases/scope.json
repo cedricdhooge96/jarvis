@@ -335,6 +335,12 @@
         "project: owner/number"
       ],
       "refused": true
+    },
+    {
+      "scope": {
+        "type": "reviews"
+      },
+      "errors": []
     }
   ],
   "targets": [
@@ -391,6 +397,12 @@
         "acme/api",
         "globex-inc/portal"
       ]
+    },
+    {
+      "scope": {
+        "type": "reviews"
+      },
+      "targets": []
     }
   ],
   "viewQueries": [

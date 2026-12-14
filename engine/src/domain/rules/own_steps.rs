@@ -643,7 +643,7 @@ fn escalation(
         next,
         (super::super::routing::Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     let own = next
         .items
@@ -1391,6 +1391,7 @@ fn fail_card(id: &ItemId, reason: &str, point: OwnPoint, now: &Timestamp) -> Que
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }

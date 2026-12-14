@@ -215,7 +215,19 @@ pub fn fix_rounds_of(own: &OwnStep) -> usize {
 /// Item's Tier, else [`FRESH_DEFAULT`], each within `bounds` (issue #108).
 #[must_use]
 pub fn fresh_tier(own: &OwnStep, item_tier: Option<Tier>, bounds: &Bounds) -> Tier {
-    match own.settings.model {
+    step_cell(own.settings.model.as_ref(), item_tier, bounds)
+}
+
+/// The cell a step whose model is `model` runs on with no route of its own: the step's cell
+/// clamped to `bounds`, else `item_tier`, else [`FRESH_DEFAULT`], each within `bounds`. An own
+/// step's fresh agent and a take over's Worker (a review item has no rating) share it.
+#[must_use]
+pub(crate) fn step_cell(
+    model: Option<&ModelChoice>,
+    item_tier: Option<Tier>,
+    bounds: &Bounds,
+) -> Tier {
+    match model {
         // The step's cell, within the repository's floor and ceiling (review M7).
         Some(ModelChoice::Cell { step }) => super::routing::clamp(step.tier(), bounds).0,
         _ => super::routing::limit(item_tier.unwrap_or(FRESH_DEFAULT), bounds),

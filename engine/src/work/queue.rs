@@ -164,6 +164,7 @@ impl RatingQueue {
             | WorkCommand::ServeQa(_)
             | WorkCommand::StopQa(_)
             | WorkCommand::QaRun(_)
+            | WorkCommand::DeepQaRun(..)
             | WorkCommand::QaReady(_)
             | WorkCommand::Checks(_)
             | WorkCommand::Review(_)
@@ -173,6 +174,9 @@ impl RatingQueue {
             | WorkCommand::Push(_)
             | WorkCommand::FetchBase(_)
             | WorkCommand::PushShots(_)
+            | WorkCommand::QuickRead(_)
+            | WorkCommand::ReadChanges(_)
+            | WorkCommand::DeepReview(_)
             | WorkCommand::DesignCheck(_)
             | WorkCommand::PlanReview(_)
             | WorkCommand::Follow(_)
@@ -224,6 +228,7 @@ impl RatingQueue {
                 | Work::ServeQa { .. }
                 | Work::StopQa { .. }
                 | Work::RunQa { .. }
+                | Work::RunDeepQa { .. }
                 | Work::CheckQaReady { .. }
                 | Work::Serve { .. }
                 | Work::ReadReport { .. }
@@ -265,12 +270,18 @@ impl RatingQueue {
                 | Work::OpenPr { .. }
                 | Work::EditPr { .. }
                 | Work::StartCi { .. }
+                | Work::SubmitReview { .. }
                 | Work::ReadBranch { .. }
                 | Work::DeleteBranch { .. }
                 | Work::ReadSetup { .. }
+                | Work::ReadChanges { .. }
+                | Work::QuickRead { .. }
+                | Work::DeepReview { .. }
+                | Work::DropPrRef { .. }
                 | Work::ReadFlowFile { .. }
                 | Work::DraftIssue { .. }
-                | Work::CreateIssue { .. } => {}
+                | Work::CreateIssue { .. }
+                | Work::CreateTakeOverIssue { .. } => {}
             }
         }
     }

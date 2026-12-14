@@ -63,6 +63,7 @@ fn served(outcome: Result<String, String>) -> WorkResult {
     result(
         START,
         WorkOutcome::QaServed {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             sha: SHA.to_owned(),
             outcome,
@@ -111,6 +112,7 @@ fn card_with(plan: QaPlan, rows: Value) -> (HudState, BTreeMap<InboxId, InboxDoc
     let outcome = result(
         START,
         WorkOutcome::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             url: URL.to_owned(),
             sha: SHA.to_owned(),
@@ -124,7 +126,7 @@ fn card_with(plan: QaPlan, rows: Value) -> (HudState, BTreeMap<InboxId, InboxDoc
 
 fn stops_the_qa_server(work: &[Work]) -> bool {
     work.iter()
-        .any(|work| matches!(work, Work::StopQa { item } if *item == item_id(ITEM)))
+        .any(|work| matches!(work, Work::StopQa { item, .. } if *item == item_id(ITEM)))
 }
 
 /// The text of the resume in `work`, alone or after its Stop.
@@ -151,6 +153,7 @@ fn checks_that_pass_serve_qa_from_the_engine() {
     assert_eq!(
         patch.work,
         vec![Work::ServeQa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             host: Some(local()),
             worktree: PathBuf::from(".claude/worktrees/gh-15"),
@@ -171,7 +174,9 @@ fn checks_that_pass_serve_qa_from_the_engine() {
     // The HUD's WORKING · QA PLAN while the engine starts the server (no new `next` text).
     assert_eq!(item.next.as_deref(), Some(WAITS_FOR_QA_PLAN));
     assert_eq!(worker_of(&next, ITEM).state, WorkerState::Blocked);
-    assert!(qa_servers_wanted(&next).contains(&item_id(ITEM)));
+    assert!(
+        qa_servers_wanted(&next).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
 }
 
 /// Under the write guard no server starts: the "would" line, and the checks' hold.
@@ -337,7 +342,9 @@ fn a_qa_server_that_fails_to_start_goes_the_failed_round_way() {
 #[test]
 fn the_qa_server_is_not_wanted_once_the_item_leaves_its_qa() {
     let (state, inbox, _) = at_the_qa_line();
-    assert!(qa_servers_wanted(&state).contains(&item_id(ITEM)));
+    assert!(
+        qa_servers_wanted(&state).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
     let mut answered = state.clone();
     answered
         .items
@@ -361,7 +368,9 @@ fn the_qa_server_is_not_wanted_once_the_item_leaves_its_qa() {
     .state
     .unwrap();
 
-    assert!(!qa_servers_wanted(&after).contains(&item_id(ITEM)));
+    assert!(
+        !qa_servers_wanted(&after).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
 }
 
 /// While the engine starts the QA server of a new round, the Item's newest `QA:` line is an
@@ -557,11 +566,15 @@ fn a_reconcile_starts_no_qa_server_for_an_answered_qa_card() {
 #[test]
 fn an_answered_qa_card_is_not_a_wanted_qa_server() {
     let (open, _, _) = card_with(plan(None), json!({}));
-    assert!(qa_servers_wanted(&open).contains(&item_id(ITEM)));
+    assert!(
+        qa_servers_wanted(&open).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
 
     let (state, _) = answered("QA1 PASS");
 
-    assert!(!qa_servers_wanted(&state).contains(&item_id(ITEM)));
+    assert!(
+        !qa_servers_wanted(&state).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
 }
 
 /// Fix round 2 (ruling R19): after the fix round, the new commit's QA server is wanted again,
@@ -599,6 +612,7 @@ fn a_new_qa_line_after_the_fix_round_is_wanted_again() {
     let served = result(
         START,
         WorkOutcome::QaServed {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             sha: FIXED.to_owned(),
             outcome: Ok(URL.to_owned()),
@@ -609,7 +623,9 @@ fn a_new_qa_line_after_the_fix_round_is_wanted_again() {
         .state
         .unwrap();
 
-    assert!(qa_servers_wanted(&state).contains(&item_id(ITEM)));
+    assert!(
+        qa_servers_wanted(&state).contains(&(item_id(ITEM), crate::domain::qa_port::QaKind::Item))
+    );
     let work = apply_at(&state, &inbox, &reconcile()).unwrap().work;
     assert!(
         work.iter()

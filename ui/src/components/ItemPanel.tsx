@@ -25,8 +25,10 @@ import { Brief } from "./Brief";
 import { History, type ComposerSlot } from "./History";
 import { Links } from "./Links";
 import { sendChangeFlow, sendCommand, sendDoc, sendPlanCommand, sendWithNotice, type Send } from "./send";
+import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { ChipSelect } from "./ui/ChipSelect";
+import { WarningIcon } from "./ui/LineIcon";
 import { Ink } from "./ui/Ink";
 import { MonoChip } from "./ui/MonoChip";
 import { OwnerChip } from "./ui/OwnerChip";
@@ -44,6 +46,16 @@ const RESCUES: readonly { type: CommandType; label: string; queued: string }[] =
 
 /** Board 6.6's Stop the agent: its words, its queued words, and the line under it. */
 const STOP = { type: "stopAgent", label: "Stop the agent", queued: "Stopping the agent" } as const;
+
+/**
+ * Board R.8: the bot's own command rebuilds its branch and drops the Worker's fix. The user might send it on GitHub, so
+ * the panel says it; Jarvis never sends it.
+ */
+export const RECREATE_COMMAND = "@dependabot recreate";
+const RECREATE_REST = " would overwrite the fix. Jarvis never sends it on a taken-over PR.";
+
+/** Board R.8: where a taken-over PR goes, and how it ends. */
+export const TAKEN_OVER_NOTE = "The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.";
 const STOP_NOTE = "To stop one agent now: Stop the agent, here in the Item panel.";
 
 /** No clock ticks: the history reads the snapshot's time while no message waits. */
@@ -221,7 +233,7 @@ export function ItemPanel({
   // The engine's cells in the provider's words: `item.tier`, the cell the Item's kept session ran on, else the
   // next start's; and the rated one when they differ.
   const tier = startTierWords(item.tier, item.rating?.tier, classes);
-  const steps = strip ? stripView(strip, now, new Map((flow?.own ?? []).map((own) => [own.id, own.name]))) : null;
+  const steps = strip ? stripView(strip, now, new Map((flow?.own ?? []).map((own) => [own.id, own.name])), flow?.kind) : null;
   const beforeStart = beforeTheStart(item);
   const changesFlow = beforeStart && flowChoices.length > 1;
   async function changeFlow(next: FlowId) {
@@ -240,8 +252,10 @@ export function ItemPanel({
   const working = item.worker?.state === "working";
   const stoppable = canStopAgent(item);
   // Board 5.14's Skip before the start, where the commands row does not offer it already (a red cell, a working agent).
-  const skipsBefore = beforeStart && !isBlockedCell(hex) && !working;
-  const rescues = RESCUES.filter(({ type }) => type !== "retry" || canRetry(item));
+  // Board R.4's NO SKIP: a taken-over PR is followed up to its MERGE? card, so it offers no Skip anywhere.
+  const takenOver = item.requestedReview?.takenOver !== undefined;
+  const skipsBefore = beforeStart && !isBlockedCell(hex) && !working && !takenOver;
+  const rescues = RESCUES.filter(({ type }) => (type !== "retry" || canRetry(item)) && (type !== "skip" || !takenOver));
 
   return (
     <Pane ref={ref} aria-label={itemTypeName(item)} tabIndex={-1} data-focus-home="">
@@ -273,6 +287,14 @@ export function ItemPanel({
           <StepStrip.Legend marks={steps.legend} />
           {steps.current ? <StepStrip.Box {...steps.current} /> : null}
         </StepStrip>
+      ) : null}
+      {takenOver ? (
+        <Banner tone="attention" data-part="recreate-warning" icon={<WarningIcon />}>
+          <Ink tone="review">
+            <code>{RECREATE_COMMAND}</code>
+            {RECREATE_REST}
+          </Ink>
+        </Banner>
       ) : null}
       {/* An Item with a PR says where it stands under the reactor, and offers its PR's actions here (issue #128); one
           without says where it stands here. */}
@@ -329,6 +351,11 @@ export function ItemPanel({
       {lines.length > 0 ? (
         // Keyed by Item: another Item's history opens on its newest line.
         <History key={hex.id} lines={lines} latest={latestMessage(item, messages, at, paused)} merged={hex.label === "MERGED"} onRetry={writable ? (id) => void retryMessage(id) : undefined} />
+      ) : null}
+      {takenOver ? (
+        <Pane.Note tone="muted" data-part="taken-over-note">
+          {TAKEN_OVER_NOTE}
+        </Pane.Note>
       ) : null}
       {isBlockedCell(hex) && commandNote ? (
         // What came of the last Retry or Skip ("nothing to retry", "still no local clone of …").

@@ -24,7 +24,7 @@ fn with_prompt(step: PromptStep, prompt: Option<&str>, instructions: Option<&str
 /// The review step's frame with every value but the editable text.
 fn review_frame() -> Frame {
     Frame::of(PromptStep::Review)
-        .with("n", "15")
+        .with("subject", "GitHub issue #15")
         .with("repo", "acme/demo")
         .with("data", "THE DATA")
 }
@@ -79,7 +79,7 @@ fn the_frame_keeps_every_placeholder() {
             "answers branch clone conflict copilot design editable extras issue n port pr_template \
              repo resume reviewers",
         ),
-        (PromptStep::Review, "repo data editable n"),
+        (PromptStep::Review, "repo data editable subject"),
         (
             PromptStep::Qa,
             "n repo worktree sha url facts diffstat files editable round since run_limits preview",
@@ -89,6 +89,7 @@ fn the_frame_keeps_every_placeholder() {
             PromptStep::Brainstorm,
             "n repo clone facts subject approaches editable",
         ),
+        (PromptStep::QuickRead, "n repo data editable"),
     ];
     for (step, words) in expected {
         assert_eq!(names(step.frame_text()), set(words), "{step:?}");

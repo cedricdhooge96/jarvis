@@ -149,6 +149,7 @@ fn samples() -> Vec<Work> {
             parts: Vec::new(),
         },
         Work::ServeQa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item.clone(),
             host: None,
             worktree: std::path::PathBuf::from(".claude/worktrees/gh-15"),
@@ -156,8 +157,12 @@ fn samples() -> Vec<Work> {
             sha: "3f9a2c1d4e5f".to_owned(),
             env: Vec::new(),
         },
-        Work::StopQa { item: item.clone() },
+        Work::StopQa {
+            item: item.clone(),
+            target: crate::domain::qa_port::QaFor::Item,
+        },
         Work::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item.clone(),
             url: "n/a".to_owned(),
             sha: "3f9a2c1".to_owned(),
@@ -390,9 +395,40 @@ fn samples() -> Vec<Work> {
             sha: Some("3f9a2c1d4e5f".to_owned()),
         },
         Work::RunOwnReview {
-            item,
+            item: item.clone(),
             step: crate::domain::OwnStepId::new("o3").unwrap(),
             sha: "3f9a2c1d4e5f".to_owned(),
+        },
+        Work::ReadChanges {
+            item: item.clone(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+        },
+        Work::QuickRead {
+            item: item.clone(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            host: crate::domain::HostName::new("Laptop").unwrap(),
+        },
+        Work::DropPrRef {
+            item: item.clone(),
+            repo: RepoName::new("acme/api").unwrap(),
+            n: 482,
+        },
+        Work::DeepReview {
+            item: item.clone(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            worker: crate::domain::worker::WorkerName::new("gh-482-deep").unwrap(),
+            reviewers: Vec::new(),
+            runs_code: true,
+        },
+        Work::SubmitReview {
+            item,
+            key: pr_key(),
+            pr: PrNodeId::new("PR_acme_demo_31"),
+            commit: "3131313131313131313131313131313131313131".to_owned(),
+            event: crate::domain::review_write::ReviewEvent::Approve,
+            body: "Looks right.".to_owned(),
+            threads: Vec::new(),
+            draft: false,
         },
     ];
     samples
@@ -417,6 +453,7 @@ fn kind(work: &Work) -> &'static str {
         Work::StopQa { .. } => "stopQa",
         Work::Qa { .. } => "qa",
         Work::RunQa { .. } => "runQa",
+        Work::RunDeepQa { .. } => "runDeepQa",
         Work::CheckQaReady { .. } => "checkQaReady",
         Work::ReadReport { .. } => "readReport",
         Work::Comment { .. } => "comment",
@@ -462,9 +499,15 @@ fn kind(work: &Work) -> &'static str {
         Work::HoldCard { .. } => "holdCard",
         Work::DraftIssue { .. } => "draftIssue",
         Work::CreateIssue { .. } => "createIssue",
+        Work::CreateTakeOverIssue { .. } => "createTakeOverIssue",
         Work::RunOwnCommand { .. } => "runOwnCommand",
         Work::AskFreshAgent { .. } => "askFreshAgent",
         Work::RunOwnReview { .. } => "runOwnReview",
+        Work::ReadChanges { .. } => "readChanges",
+        Work::QuickRead { .. } => "quickRead",
+        Work::DeepReview { .. } => "deepReview",
+        Work::DropPrRef { .. } => "dropPrRef",
+        Work::SubmitReview { .. } => "submitReview",
     }
 }
 
@@ -555,6 +598,8 @@ fn a_steps_next_work_waits_while_paused() {
             "classifyAgain",
             "readSetup",
             "draftIssue",
+            "quickRead",
+            "deepReview",
         ],
         true,
     );
@@ -646,6 +691,7 @@ fn a_write_to_the_code_host_waits_while_paused() {
             "push",
             "openPr",
             "startCi",
+            "submitReview",
             "merge",
             "claim",
             "moveDone",
@@ -727,6 +773,8 @@ fn a_stop_passes_while_paused() {
             "wakeAt",
             "purgeLog",
             "readFlowFile",
+            "readChanges",
+            "dropPrRef",
         ],
         false,
     );
@@ -736,7 +784,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 62, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 67, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1514,8 +1562,9 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
-    // #152's start of CI and bounded resources' QA server (Task 11).
-    const OWN_STEP_KINDS: [&str; 18] = [
+    // #152's start of CI, bounded resources' QA server (Task 11) and the Review desk's change
+    // facts, quick read, PR ref's delete, review send and deep review.
+    const OWN_STEP_KINDS: [&str; 23] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1534,6 +1583,11 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "startCi",
         "serveQa",
         "stopQa",
+        "readChanges",
+        "quickRead",
+        "dropPrRef",
+        "submitReview",
+        "deepReview",
     ];
     filled_samples()
         .into_iter()

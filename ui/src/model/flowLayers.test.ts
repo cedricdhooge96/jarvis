@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { FlowLayer } from "../protocol/generated/FlowLayer";
 import type { OwnStep } from "../protocol/generated/OwnStep";
-import { emptyFlowPatch, emptyLayer, ownNumbers, resolveFlow, type SourcedLayer } from "./flowLayers";
+import { emptyFlowPatch, emptyLayer, fixedDecides, fixedRunWhen, isBuiltInFlow, ownNumbers, resolveFlow, reviewWrite, takesIfFails, type SourcedLayer } from "./flowLayers";
 
 /*
  * Own step numbers (D14): the HUD derives them from each step's place (`7a`, `7b`); the engine's copy of this rule went
@@ -32,5 +32,28 @@ describe("own step numbers", () => {
     expect(numbers.get("o1")).toBe("7a");
     expect(numbers.get("o2")).toBe("7b");
     expect(numbers.get("o3")).toBeUndefined();
+  });
+});
+
+describe("the Review request flow (the engine's `flow` rules restated)", () => {
+  test("it is the sixth built-in flow and lists V1 and V2 first", () => {
+    expect(isBuiltInFlow("review-request")).toBe(true);
+    const flow = resolveFlow("review-request", [])!;
+    expect(flow.steps.map((step) => step.number)).toEqual(["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "15"]);
+  });
+
+  test("V1 is fixed Automatic; the take-over steps' Run when is fixed; 7, 8, 11 and 12 take If it fails", () => {
+    expect(fixedDecides("reviewRequest", "quickRead")).toBe("automatic");
+    expect(fixedDecides("reviewRequest", "sendReview")).toBeNull();
+    expect(fixedRunWhen("reviewRequest", "publish")).toEqual({ kind: "takenOver" });
+    expect(fixedRunWhen("reviewRequest", "follow")).toEqual({ kind: "approvedOrTakenOver" });
+    expect(fixedRunWhen("reviewRequest", "sendReview")).toBeNull();
+    expect(fixedRunWhen("code", "publish")).toBeNull();
+    expect(["implement", "checks", "publish", "follow", "merge"].map((step) => takesIfFails("reviewRequest", step as never))).toEqual([true, true, true, true, false]);
+  });
+
+  test("its four writes others see are Send review, Publish, Follow and Merge, in this flow only", () => {
+    expect(["sendReview", "publish", "follow", "merge", "checks"].map((step) => reviewWrite("reviewRequest", step as never))).toEqual([true, true, true, true, false]);
+    expect(reviewWrite("code", "merge")).toBe(false);
   });
 });

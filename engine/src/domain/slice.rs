@@ -179,6 +179,29 @@ mod tests {
             "at": at, "doneAt": DONE, "note": null})
     }
 
+    /// Review desk Task 11: a taken answer to an open Review card stays beside its card, so the
+    /// HUD shows it answered; once the card goes, so does the answer.
+    #[test]
+    fn keeps_a_taken_review_answer_while_its_card_is_open() {
+        let mut state = state();
+        let card = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/question-review.json"
+        ))
+        .unwrap();
+        let mut answer: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/inbox-review-answer.json"
+        ))
+        .unwrap();
+        answer["doneAt"] = json!(DONE);
+        let inbox = inbox(&[("1-reviewAnswer-a", answer)]);
+        assert!(inbox_slice(&state, &inbox).is_empty(), "no card, no answer");
+
+        let id = crate::domain::ids::QuestionId::new("review-acme-api-482-3f1c9a526f1e").unwrap();
+        state.questions.insert(id, card);
+
+        assert_eq!(ids(&inbox_slice(&state, &inbox)), ["1-reviewAnswer-a"]);
+    }
+
     #[test]
     fn keeps_undone() {
         let inbox = inbox(&[("1-answer-a", answer("gone-1", None))]);

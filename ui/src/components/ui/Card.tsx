@@ -17,6 +17,7 @@ const card = recipe({
     kind: {
       start: `${QUESTION_FRAME.start} bg-state-start-tint`,
       question: `${QUESTION_FRAME.question} bg-state-question-tint`,
+      review: `${QUESTION_FRAME.review} bg-state-review-tint`,
       permission: `${QUESTION_FRAME.permission} bg-state-permission-tint`,
       plan: `${QUESTION_FRAME.plan} bg-state-plan-tint`,
       report: `${QUESTION_FRAME.report} bg-state-report-tint`,
@@ -210,9 +211,12 @@ function CardDraftList({ lines }: { lines: readonly string[] }) {
   );
 }
 
+/** `.evidence`'s alignment: `start` (default), or `end` (board R.5's skip line, under the Skip at the row's end). */
+const evidence = recipe({ base: textLine({ tone: "muted" }), variants: { align: { start: "", end: "text-right" } }, defaults: { align: "start" } });
+
 /** `.evidence`: why Jarvis asks, in muted small text. */
-function CardEvidence({ children }: { children: ReactNode }) {
-  return <p className={textLine({ tone: "muted" })}>{children}</p>;
+function CardEvidence({ align = "start", children }: { align?: "start" | "end"; children: ReactNode }) {
+  return <p className={evidence({ align })}>{children}</p>;
 }
 
 /** `.perm-decision`: what the user decided on a closed permission prompt, in the permission card's mono. */
@@ -241,14 +245,19 @@ function CardReason({ children }: { children: ReactNode }) {
   );
 }
 
-/** The MERGE? card's size line (board 6.1): "5 files · +182 −12 · squash", muted mono. */
-function CardSize({ children }: { children: ReactNode }) {
-  return <p className="font-mono text-xs text-fg-muted">{children}</p>;
+/**
+ * The MERGE? card's size line (board 6.1): "5 files · +182 −12 · squash", muted mono. `spaced`: its parts apart with a
+ * gap and no separator (board R.5's "Risk medium   Proposed: take over").
+ */
+const size = recipe({ base: "font-mono text-xs text-fg-muted", variants: { look: { line: "", spaced: "flex flex-wrap gap-x-2.5" } }, defaults: { look: "line" } });
+
+function CardSize({ look = "line", children }: { look?: "line" | "spaced"; children: ReactNode }) {
+  return <p className={size({ look })}>{children}</p>;
 }
 
 /** A row of links under the card's facts (board 6.1's Open the PR and See the diff), wrapping on a narrow card. */
 function CardLinks({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap gap-x-4">{children}</div>;
+  return <div className="flex flex-wrap items-center gap-x-4">{children}</div>;
 }
 
 export type CardCommandProps = { "aria-label": string; children: ReactNode };
@@ -295,6 +304,28 @@ function CardActions({ children, "data-part": part }: { children: ReactNode; "da
   );
 }
 
+/**
+ * A Review card's answers (board R.5's `.opt`): two abreast, three in one row (board R.6's draft answers), or stacked
+ * under the phone's More answers.
+ */
+const answers = recipe({
+  base: "gap-2",
+  // `row` is a flex row, not three equal columns: each answer starts from its label's width and keeps it on one line
+  // (R.6's `.btn` never wraps), so "Request changes" fits at the Review card's width at 1440.
+  variants: { look: { pair: "grid grid-cols-2", row: "flex *:flex-1 *:basis-auto *:whitespace-nowrap", stack: "grid grid-cols-1" } },
+  defaults: { look: "pair" },
+});
+
+/** `.opt`: a card's answers, `pair` two equal abreast (default), `row` in one row as wide as their labels, or `stack` one under the other. */
+function CardAnswers({ look = "pair", children }: { look?: "pair" | "row" | "stack"; children: ReactNode }) {
+  return <div className={answers({ look })}>{children}</div>;
+}
+
+/** A row whose last control sits at its end (board R.5's Skip for now and Skip), also when it is the only one. */
+function CardSpread({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-3 *:last:ms-auto">{children}</div>;
+}
+
 /** A field of a card with a label over its words, a list or a sentence (the Plan card's six, board 5.2). */
 function CardField({ label, children }: { label: string; children: ReactNode }) {
   const { kind } = useCard("Field");
@@ -306,10 +337,17 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+/** `small`: 12px, a line apart by less, so a list of PRs keeps each on one line (board R.7's rows). */
+const monoLines = recipe({
+  base: "flex flex-col font-mono [overflow-wrap:anywhere]",
+  variants: { size: { regular: "gap-1 text-sm max-wide:text-sm/[inherit]", small: "gap-0.5 text-xs" } },
+  defaults: { size: "regular" },
+});
+
 /** Lines of evidence inside a field (board 5.6's Evidence: a file and line, a command and its output): mono, a line each, no box. */
-function CardMonoLines({ lines, "data-part": part }: { lines: readonly string[]; "data-part"?: string }) {
+function CardMonoLines({ lines, size = "regular", "data-part": part }: { lines: readonly string[]; size?: "regular" | "small"; "data-part"?: string }) {
   return (
-    <div data-part={part} className="flex flex-col gap-1 font-mono text-sm [overflow-wrap:anywhere] max-wide:text-sm/[inherit]">
+    <div data-part={part} className={monoLines({ size })}>
       {lines.map((line, index) => (
         // A line may repeat, so its place is part of its key.
         <span key={`${index}:${line}`}>{line}</span>
@@ -397,13 +435,49 @@ function CardSection({ label, id, children }: CardSectionProps) {
   );
 }
 
+/** `around`: a rule under it too, so the part reads as one fixed set (board R.7's rows a Confirm approves). */
+const ruledEdges = recipe({ base: "", variants: { look: { above: "", around: "border-b pb-2" } }, defaults: { look: "above" } });
+
 /** What follows a step of the card under the kind's rule, with no label: board 5.7's ways on after Approve. */
-function CardRuled({ children }: { children: ReactNode }) {
+function CardRuled({ look = "above", children }: { look?: "above" | "around"; children: ReactNode }) {
   const { kind } = useCard("Ruled");
-  return <div className={rule({ kind })}>{children}</div>;
+  return <div className={`${rule({ kind })} ${ruledEdges({ look })}`}>{children}</div>;
 }
 
 /** A section's lines: each a term in the mono face and its words; on a phone the words go under their term. */
+/**
+ * Board R.6's fork card: the draft box holding more than words, a line and the field that edits the summary under it.
+ * `Card.Draft` is a paragraph and holds no field.
+ */
+function CardDraftBox({ children }: { children: ReactNode }) {
+  return <div className={`${draftBox({ face: "body" })} flex flex-col gap-2 whitespace-normal`}>{children}</div>;
+}
+
+export type CardThreadProps = {
+  /** "runner/exec.rs:88": the file and line it comments on. */
+  place: string;
+  /** A chip after the place (board R.6's Blocks); none for a thread that does not block. */
+  mark?: ReactNode;
+  /** Its controls at the row's end (board R.6's Edit and Drop). */
+  actions?: ReactNode;
+  /** Its words, or the field that edits them. */
+  children: ReactNode;
+};
+
+/** Board R.6's draft thread: its place in cyan mono, its mark and its controls on one row, its words under them, in the draft box. */
+function CardThread({ place, mark, actions, children }: CardThreadProps) {
+  return (
+    <div data-part="draft-thread" className={`${draftBox({ face: "body" })} flex flex-col gap-1`}>
+      <div className="flex flex-wrap items-center gap-2 whitespace-normal">
+        <span className="font-mono text-xs text-accent [overflow-wrap:anywhere]">{place}</span>
+        {mark}
+        <span className="ml-auto flex gap-1.5">{actions}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function CardPairs({ lines }: { lines: readonly (readonly [string, string])[] }) {
   return (
     <dl className="m-0 grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm max-wide:grid-cols-1 max-wide:gap-y-0">
@@ -440,6 +514,8 @@ export const Card = Object.assign(CardRoot, {
   Decision: CardDecision,
   Command: CardCommand,
   Actions: CardActions,
+  Answers: CardAnswers,
+  Spread: CardSpread,
   Field: CardField,
   List: CardList,
   MonoLines: CardMonoLines,
@@ -450,4 +526,6 @@ export const Card = Object.assign(CardRoot, {
   Section: CardSection,
   Ruled: CardRuled,
   Pairs: CardPairs,
+  Thread: CardThread,
+  DraftBox: CardDraftBox,
 });

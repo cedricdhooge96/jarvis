@@ -1,5 +1,5 @@
 /**
- * A batch's source as New batch reads it (board 4.3, D13): the five source cards, the line typed in the source's field
+ * A batch's source as New batch reads it (board 4.3, D13): the five source cards and the Reviews card of board R.1, the line typed in the source's field
  * read as the wire's `Source` (`parseSource`), and the name a batch gets from its source (`sourceName`). It replaced
  * the start screen's scope (`scope.ts`, user-flow P3 Task 14). What Jarvis understood of a source is the engine's
  * `source.preview`. Pure: no DOM, no I/O.
@@ -16,7 +16,11 @@
  * the filter names an assignee; the Board view card's "Only issues assigned to me" (on by default) adds it to a view's
  * filter the same way. A batch's name says it (`assigneeWords`), "all assignees" when the filter names none.
  */
+import type { Batch } from "../protocol/generated/Batch";
+import type { BatchId } from "../protocol/generated/BatchId";
+import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Source } from "../protocol/generated/Source";
+import type { SourcePreview } from "../protocol/generated/SourcePreview";
 
 /** The board filter of "My iteration": the current iteration, assigned to me. */
 export const MY_ITERATION = "iteration:@current assignee:@me";
@@ -73,16 +77,32 @@ export function sourceAssignees(source: Source): string | null {
 /** A source card: one per source kind. */
 export type SourceKind = Source["type"];
 
-export type SourceCard = { kind: SourceKind; title: string; detail: string; field: string; placeholder: string };
+/** `field` is null for a card whose source needs no line: the Reviews search is the user's own requests. */
+export type SourceCard = { kind: SourceKind; title: string; detail: string; field: string | null; placeholder: string };
 
-/** Board 4.3's source cards, in its order and words: what each asks for in its one field. */
+/** Board 4.3's source cards, then board R.1's sixth, in their order and words: what each asks for in its one field. */
 export const SOURCE_CARDS: readonly SourceCard[] = [
   { kind: "iteration", title: "My iteration", detail: "A board iteration, assigned to me", field: "Board", placeholder: "acme/6 or a board link" },
   { kind: "epic", title: "Epic, start to end", detail: "Every sub-issue; the epic closes last", field: "Epic", placeholder: "acme/demo#40 or a link" },
   { kind: "label", title: "Label or milestone", detail: "Open issues with a label or milestone", field: "Label or milestone", placeholder: "label:bug in acme/demo, or a link" },
   { kind: "view", title: "Board view", detail: "A saved view, with a filter", field: "Board view", placeholder: "acme/6 view 3 label:bug, or a view link" },
   { kind: "list", title: "Hand-picked", detail: "A list of issues", field: "Issues", placeholder: "acme/demo#4 #7, or issue links" },
+  { kind: "reviews", title: "PRs that request my review", detail: "Open PRs that ask you or your teams for a review", field: null, placeholder: "" },
 ];
+
+/**
+ * Whether a Reviews batch is open, as the engine's `reviews_batch_refusal` counts it: a booting or open batch of the
+ * source, or a `newBatch` doc of it not taken yet. The engine refuses a second one, so New batch does not offer it.
+ */
+export function reviewsBatchOpen(batches: Readonly<Partial<Record<BatchId, Batch>>>, inbox: readonly InboxEntry[]): boolean {
+  const live = Object.values(batches).some((batch) => batch?.source.type === "reviews" && (batch.state === "open" || batch.state === "booting"));
+  return live || inbox.some((doc) => doc.kind === "newBatch" && doc.source.type === "reviews" && doc.doneAt === null);
+}
+
+/** The source cards New batch offers: every card, but the Reviews card while a Reviews batch is open (board R.1). */
+export function sourceCards(reviewsOpen: boolean): readonly SourceCard[] {
+  return reviewsOpen ? SOURCE_CARDS.filter((card) => card.kind !== "reviews") : SOURCE_CARDS;
+}
 
 /** What a typed line reads as: the source it names, or why it names none (both null for an empty line). */
 export type SourceParse = { source: Source | null; error: string | null };
@@ -278,5 +298,46 @@ export function sourceName(source: Source): string {
       return `view ${source.view} · ${assigneeWords(source.query)}`;
     case "list":
       return source.refs.length === 1 ? `issue ${numberOf(source.refs[0] ?? "")}` : `${source.refs.length} issues`;
+    case "reviews":
+      // Board R.1's name, the engine's `Source::label`: the batch is the one Reviews batch, not a few words of a query.
+      return "Reviews";
   }
+}
+
+/** One PR of the Reviews preview as board R.1 lists it; `key` is its full `owner/repo#n`, as `pr` drops the owner. */
+export type ReviewsPreviewRow = { key: string; pr: string; title: string; author: string };
+
+/** The Reviews source's preview as board R.1 shows it under its Read caption. */
+export type ReviewsPreview = {
+  /** "27 PRs request your review, in 4 repositories". */
+  line: string;
+  rows: ReviewsPreviewRow[];
+  /** "+ 22 more. 2 draft PRs get no row until they are marked ready."; null with neither. */
+  more: string | null;
+};
+
+/** `n` and the word for one, else `many`. */
+function counted(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The Reviews preview of `preview` (the engine's `repos`, `drafts` and `rows`), or null for another source's, which
+ * has none of them; `shown` cuts its rows (board R.1's phone shows 3), the rest counted. A PR is named by its repository's short name, as on the Reviews start card: the list spans
+ * repositories, and the owner is the same on each line.
+ */
+export function reviewsPreviewOf(preview: SourcePreview, shown = Infinity): ReviewsPreview | null {
+  if (preview.repos === undefined || preview.drafts === undefined) {
+    return null;
+  }
+  const rows = (preview.rows ?? []).slice(0, shown).map(({ repo, number, title, author }) => ({
+    key: `${repo}#${number}`,
+    pr: `${repo.split("/").at(-1) ?? repo} #${number}`,
+    title,
+    author: author.replace(/\[bot\]$/, ""),
+  }));
+  const rest = (preview.count ?? 0) - rows.length;
+  const drafts = preview.drafts === 0 ? null : preview.drafts === 1 ? "1 draft PR gets no row until it is marked ready." : `${preview.drafts} draft PRs get no row until they are marked ready.`;
+  const more = [rest > 0 ? `+ ${rest} more.` : null, drafts].filter((part) => part !== null).join(" ");
+  return { line: `${preview.understood}, in ${counted(preview.repos, "repository", "repositories")}`, rows, more: more === "" ? null : more };
 }

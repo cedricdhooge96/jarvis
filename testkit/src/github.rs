@@ -18,6 +18,7 @@
 //! | `ReadRatingFacts` | `owner`, `name`, `number`, `withProject` | `repository { defaultBranchRef { name } issue { number url title body issueType { name } state comments(last: 100) { nodes { author { __typename login } body } } parent { number title body url } blockedBy(first: 20) { ... } closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { url state isDraft headRefName headRepository { nameWithOwner } number title body files(first: 100) { nodes { path additions deletions } } } } projectItems(first: 20) @include(if: $withProject) { nodes { project { id } fieldValues(first: 50) { ... } } } } }`: the default branch `main` and each linked PR's `headRepository` the issue's own repository unless the fixture gives one (a fork's, or `null`; Ruling R44), the blockers as `ReadIssues` selects them, each PR with its number (PR 42 of issue 19 with its title, body and files) and the field values as `ProjectItems` does; a bot author is `{__typename: Bot, login: github-actions}` (no `[bot]` suffix, as on GitHub); `withProject: false` answers without `projectItems`; issue 24 is `issue: null` with a `NOT_FOUND` entry in `errors` (the token cannot see it) |
 //! | `EpicTree` | `owner`, `name`, `number` | `repository.issue { number title state repository { nameWithOwner } subIssues(first: 50) { pageInfo { hasNextPage } nodes { ... } } }` (one level since issue #133); issue 200 has more than 50 sub-issues (`hasNextPage: true`) |
 //! | `PickIssues` | `query`, `first` | `search(type: ISSUE, query: $query, first: $first) { issueCount nodes { __typename ... on Issue { number title repository { nameWithOwner } labels { nodes { name } } assignees(first: 1) { nodes { login } } } } }` (user-flow P3 Task 8): computed over the served `ReadIssues` issues (a created one too) of the query's `repo:`, newest first: `is:open`, `assignee:@me` (the fake's viewer), `label:` and `milestone:` (quoted or one word) filter, every other word must be in the title; at most `first` nodes, `issueCount` all the matches |
+//! | `ReviewRequests` | `query`, `first`, `after` | `search(type: ISSUE, query: $query, first: $first, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { __typename ... on PullRequest { number title createdAt repository { nameWithOwner } headRefOid baseRefName isDraft isCrossRepository author { __typename login } } } } viewer { login }` (the Review desk): computed from the served PRs (`PrFacts`, `fixtures/github-reviews/`), as `PickIssues` is from the served issues: each open PR whose `reviewRequests` name the fake's viewer, newest `createdAt` first, a node's missing `title` or `author` `null`, `viewer` the fake's; a review by the viewer drops the request (`add_review`), so the PR leaves the search. The search text is not read; `fixtures/github/search-review-requests.graphql.json` is the real shape (Task 2 Step 4, made anonymous), the parser's golden case, and is never answered |
 //! | `SearchIssues` | `query`, `after` | `search(type: ISSUE) { issueCount pageInfo { hasNextPage endCursor } nodes { __typename ... on Issue { number title state url repository { nameWithOwner } } } }` |
 //! | `ProbeProject`, `ProbeIssues` | as `ProjectItems`, `ReadIssues` | the same fixtures' answers: the probe selects a subset of their data in the same shape (Ruling B-T10c), so a control, an edit or a `MoveStatus` shows in the probe too |
 //! | `MoveStatus` | `projectId`, `itemId`, `fieldId`, `optionId` | the mutation `updateProjectV2ItemFieldValue(input: {projectId, itemId, fieldId, value: {singleSelectOptionId: $optionId}}) { projectV2Item { id } }`: applied to the served `ProjectItems` pages, so the next read sees the new Status, and then recorded in [`FakeGithub::mutations`]. An unknown id is a `NOT_FOUND` error, and not recorded |
@@ -30,6 +31,7 @@
 //! | `LinkBlocker` | `issueId`, `blockingIssueId` | the mutation `addBlockedBy(input: {issueId, blockingIssueId}) { issue { id } }`: the blocker added once to the issue's served `blockedBy.nodes` (`ReadIssues`, so the probe, and `ReadRatingFacts`), then recorded |
 //! | `CreateIssue` | `repositoryId`, `title`, `body` | the mutation `createIssue(input: {repositoryId, title, body}) { issue { id number url } }`: a new open issue numbered after the highest the fake serves in that repository, served from then on by `ReadIssues` and `ReadRatingFacts`, then recorded |
 //! | `PrFacts` | `owner`, `name`, `number` | `repository.pullRequest { … }`, the node of the `pulls-<owner>-<name>.graphql.json` response for that number (Plan 3A, `fixtures/github-prs/`), every field `engine/src/github/queries/pr_facts.graphql` selects (the size of the change, `changedFiles`, `additions` and `deletions`, as each node holds it); `reviewDecision` computed, never served as written: `CHANGES_REQUESTED` when any latest review requests changes, else `APPROVED` with an approval whose `commit.oid` is the head, else `REVIEW_REQUIRED`, and `null` when the envelope says `"noRequiredReviews": true`; an unserved number `pullRequest: null` with a `NOT_FOUND` entry; the fixture's `rateLimit.cost` spent |
+//! | `ReviewPrInput` | `owner`, `name`, `number` | the `PrFacts` node of that number (the Review desk's change facts read and quick read, `engine/src/github/queries/review_pr_input.graphql`): its `files`, `prCommits` (each commit's `message`, `signature { isValid wasSignedByGitHub signer { login } }` and `author { user { login } }`) and `labels` as `fixtures/github-reviews/` holds them, `title`, `body` and the head's checks; an unserved number as `PrFacts` answers it |
 //! | `ProbePulls` | `owner`, `name`, and `p<n>: <n>` per PR | `repository { p<n>: pullRequest(number: $p<n>) { state isDraft updatedAt headRefOid commits(last: 1) { … statusCheckRollup { state } } } }` from the same nodes; an unserved one `null` with a `NOT_FOUND` entry |
 //! | `UmbrellaChildren` | `owner`, `name`, `number` | `repository.issue.subIssues { pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } closedByPullRequestsReferences { nodes { number url mergedAt state isDraft } } blockedBy projectItems } }`: the sub-issues of the umbrella's `ReadIssues` alias, each child's `state`, `blockedBy` and `projectItems` from its own alias, its PRs those whose `closingIssuesReferences` name it |
 //! | `MergePullRequest` | `pullRequestId`, `expectedHeadOid`, `mergeMethod` | the mutation `mergePullRequest(input) { pullRequest { id state mergedAt } }`: refused, not recorded, with claim A's `{type: UNPROCESSABLE, message: "Head branch was modified. Review and try the merge again."}` and `data.mergePullRequest: null` on another head (`Pull Request is not mergeable` for a PR not open or `CONFLICTING`); else `MERGED`, `mergedAt` now, the PR's other served copies `MERGED`, and each issue of `closingIssuesReferences` closed as an `editIssue` does |
@@ -44,13 +46,14 @@
 //! | `RequestReviewsByLogin` | `pullRequestId`, `userLogins`, `botLogins`, `union` | the mutation `requestReviewsByLogin(input) { pullRequest { id } }` (fact F15): each login's actor (a served one, else a new `User` `U_<login>` or `Bot` `BOT_<login>`, `-` read as `_`) added to `reviewRequests` once (the list replaced without `union`) |
 //! | `AddPullRequestReviewThreadReply` | `threadId`, `body` | the mutation `addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId, body}) { comment { id url } }` (fact F5, user-flow P1 Task 11): the comment, by the fake's viewer `acme-demo`, added to the thread's `comments` and made its `lastComment`, the PR's `updatedAt` moved; an id no served thread has is a `NOT_FOUND` error |
 //! | `RefOf` | `owner`, `name`, `qualifiedName`, `branch` | `repository { deleteBranchOnMerge defaultBranchRef { name } ref(qualifiedName: $qualifiedName) { id target { oid ... on Commit { committedDate } } } pullRequests(baseRefName: $branch, states: OPEN, first: 1) { nodes { number } } }` (user-flow P2 Task 9): `deleteBranchOnMerge` false until [`FakeGithub::set_delete_branch_on_merge`], the default branch `main`, the first open served PR whose `baseRefName` is `branch`; the ref (id `REF_<owner>_<name>_<branch>`) a [`FakeGithub::set_branch`] put, else the head of a served PR of that repository (its `headRefOid`, its last commit's `committedDate`), `null` once deleted or for any other; a repository not served `repository: null` with a `NOT_FOUND` entry |
+//! | `AddPullRequestReview` | `pullRequestId`, `commitOID`, `event`, `body`, `threads` | the mutation `addPullRequestReview(input) { pullRequestReview { state submittedAt commit { oid } } }` (the Review desk, Task 10): the viewer's review (`APPROVE` is `APPROVED`, `REQUEST_CHANGES` `CHANGES_REQUESTED`, `COMMENT` `COMMENTED`) put on the PR's `latestReviews` at `commitOID` (the head when absent: GitHub stores a stale one at that older commit, Task 2 Step 1), the viewer's request dropped; a thread (`path`, `line`) on a line outside the node's `files` (line 1 to the file's `additions`) refuses the whole review with `{type: UNPROCESSABLE, message: "Line could not be resolved"}` (Task 2 Step 2), and an id no PR has is a `NOT_FOUND` error, neither recorded; [`FakeGithub::lose_next_answer_on`] applies it and loses its answer |
 //! | `DeleteRef` | `refId` | the mutation `deleteRef(input: {refId}) { clientMutationId }`: the ref deleted, so `RefOf` reads `null`; an id no ref has is a `NOT_FOUND` error |
 //! | `ViewerId` | none | `viewer { id login }`: the fake's viewer, `{ id: "U_acme-demo", login: "acme-demo" }` |
 //! | `RateLimit` | none | `rateLimit { cost limit nodeCount remaining resetAt used }` from the live budget |
 //!
 //! Every query's `data.rateLimit` is the live budget after the call (`cost` is the fixture's
 //! `rateLimit.cost`, else 1); a mutation's `data` has none, as on GitHub (`rateLimit` is on
-//! `Query`). Each mutation (`MoveStatus`, `AddComment`, `LinkBlocker`, `AddAssignees`, `CreateIssue`, the seven PR writes and `DeleteRef`) is
+//! `Query`). Each mutation (`MoveStatus`, `AddComment`, `LinkBlocker`, `AddAssignees`, `CreateIssue`, the seven PR writes, `AddPullRequestReview` and `DeleteRef`) is
 //! recorded in [`FakeGithub::mutations`] once applied; one naming an id that does not resolve
 //! answers a `NOT_FOUND` error and is not recorded. The fake does not filter on `query`: `ProjectItems` answers the recorded board
 //! whatever the filter, and the test reads the sent filter from [`FakeGithub::requests`].
@@ -158,6 +161,18 @@ pub fn prs_fixtures_dir() -> PathBuf {
         .join("..")
         .join("fixtures")
         .join("github-prs")
+}
+
+/// The folder of the Review desk's PRs, `fixtures/github-reviews/`: the `PrFacts` nodes of
+/// `acme/api` and `acme/web-app` the review search (`ReviewRequests`) is computed from, apart
+/// from [`fixtures_dir`] so no other test's PR numbers move. Serve it with
+/// [`FakeGithub::serve_dir`].
+#[must_use]
+pub fn reviews_fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("fixtures")
+        .join("github-reviews")
 }
 
 /// One file of `fixtures/github/`, parsed: for tests that read a fixture the fake does not serve.
@@ -884,6 +899,12 @@ impl FakeGithub {
     pub fn next_status_on(&self, operation: &str, status: u16, body: impl Into<String>) {
         self.lock()
             .next_status_on(operation.to_owned(), status, body.into());
+    }
+
+    /// The next request of the GraphQL `operation` is applied as usual (a mutation is
+    /// recorded) and its answer lost: GitHub's HTML `502` comes back in its place, once.
+    pub fn lose_next_answer_on(&self, operation: &str) {
+        self.lock().lose_next_answer_on(operation.to_owned());
     }
 
     /// The next request of the GraphQL `operation` whose `number` variable is `number` is

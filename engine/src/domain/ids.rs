@@ -191,12 +191,27 @@ impl QuestionId {
         Self(format!("flowfile-{}", repo.as_str().replace('/', "--")))
     }
 
+    /// `deep-qa-<item>`: the key of the automated QA run of a review item's deep review (Task
+    /// 17d), which asks no Question: the run's order carries a Question id. Never empty.
+    #[must_use]
+    pub(crate) fn of_deep_qa(item: &ItemId) -> Self {
+        Self(format!("deep-qa-{item}"))
+    }
+
     /// `<request>-draft`: the one issue draft of the `request` doc (`issue_draft`, board 4.2),
     /// asked again under the same id after a refused create (its `askedAt` tells the askings
     /// apart). Never empty, so it needs no check.
     #[must_use]
     pub(crate) fn of_draft(request: &InboxId) -> Self {
         Self(format!("{request}-draft"))
+    }
+
+    /// `take-over-<item>-draft`: the one issue draft card of taken-over review item `item`
+    /// (the Review desk, Task 18c), the draft of [`InboxId::of_take_over`], so the HUD's
+    /// `issueDraft` doc, which names the card's `request`, finds it as a request's. Never empty.
+    #[must_use]
+    pub(crate) fn of_take_over_draft(item: &ItemId) -> Self {
+        Self::of_draft(&InboxId::of_take_over(item))
     }
 
     /// The id of Item `item`'s REPORT card (P4 Task 7): `<item>-report`, asked again under the
@@ -212,6 +227,15 @@ impl QuestionId {
     #[must_use]
     pub(crate) fn of_design(item: &ItemId) -> Self {
         Self(format!("{item}-design"))
+    }
+
+    /// The id of review item `item`'s Review card at a head whose first 12 characters are
+    /// `head12` (the Review desk, Task 11): `review-<item>-<head12>`. A new head is a new card;
+    /// a card asked again at the same head keeps the id, and its `askedAt` tells the askings
+    /// apart.
+    #[must_use]
+    pub(crate) fn of_review(item: &ItemId, head12: &str) -> Self {
+        Self(format!("review-{item}-{head12}"))
     }
 
     /// The `<k>` of this id when it is `<prefix>-<k>`, `<k>` all digits.
@@ -237,6 +261,14 @@ impl InboxId {
     #[must_use]
     pub(crate) fn of_create(request: &InboxId) -> Self {
         Self(format!("{request}-create"))
+    }
+
+    /// `take-over-<item>`: the `request` a taken-over review item's issue draft card names
+    /// (Task 18c). No doc has it: a doc's id starts with its time's digits, so it never meets
+    /// one. Never empty.
+    #[must_use]
+    pub(crate) fn of_take_over(item: &ItemId) -> Self {
+        Self(format!("{}{item}", super::issue_draft::TAKE_OVER_PREFIX))
     }
 }
 id_newtype!(
@@ -303,7 +335,7 @@ impl BatchId {
 }
 id_newtype!(
     /// The id of a Flow (user-flow P4): a built-in flow's (`feature`, `quick-fix`,
-    /// `quick-task`, `research`, `brainstorm`) or a user flow's: `f` and 1 to 16 characters of
+    /// `quick-task`, `research`, `brainstorm`, `review-request`) or a user flow's: `f` and 1 to 16 characters of
     /// `0-9a-z`, minted once by the HUD at + New flow (`f` and 12 random characters) and never
     /// changed (Ruling R32; an old `f<k>` stays valid), so the same id is the same flow in every
     /// layer.
@@ -314,13 +346,21 @@ id_newtype!(
 
 impl FlowId {
     /// The built-in flows' ids, in the order the builder lists them.
-    pub const BUILT_IN: [&'static str; 5] = [
+    pub const BUILT_IN: [&'static str; 6] = [
         "feature",
         "quick-fix",
         "quick-task",
         "research",
         "brainstorm",
+        super::flow::REVIEW_REQUEST_FLOW,
     ];
+
+    /// Review request: the flow every review item takes, and only a review item (the Review
+    /// desk).
+    #[must_use]
+    pub fn review_request() -> Self {
+        Self(super::flow::REVIEW_REQUEST_FLOW.to_owned())
+    }
 
     /// Feature: the flow every Item takes until a proposal says otherwise.
     #[must_use]
@@ -768,6 +808,16 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{AssetId, BatchId, IdError, ItemId, QuestionId, RepoName, Timestamp};
+
+    /// A stored review item names the Review request flow (the Review desk), a built-in flow;
+    /// any other unknown word is still no flow id.
+    #[test]
+    fn the_review_request_flow_id_is_a_flow_id() {
+        let id = super::FlowId::new("review-request").unwrap();
+        assert_eq!(id, super::FlowId::review_request());
+        assert!(id.is_built_in());
+        assert!(super::FlowId::new("review").is_err());
+    }
 
     #[test]
     fn asset_id_accepts_a_plain_file_name() {

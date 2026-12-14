@@ -962,6 +962,18 @@ impl Route {
         }
     }
 
+    /// The route of a Worker whose step chose its cell (a take over's, from the Implement
+    /// step): that cell clamped to `bounds` only. The `c3/high` top of a rated first start is
+    /// the rating table's guess; a cell the user set is no guess.
+    #[must_use]
+    pub fn of_step(cell: Tier, bounds: &Bounds) -> Self {
+        Self {
+            current: clamp(cell, bounds).0,
+            step: Some(cell),
+            ..Self::new(cell, bounds)
+        }
+    }
+
     /// A cherry-pick Worker's own route: rated `c2/medium`, on its clamp, never an earlier
     /// route's grant (spec §8.6).
     #[must_use]

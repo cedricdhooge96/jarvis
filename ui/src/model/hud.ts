@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `disputeCard`, `splitCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`, `agents`, `usageLimit`); this module
+ * `recommended`, `questionQueue`, `reviewCard`, `desk`, `territory`, `flower`, `workerChoice`, `agents`, `usageLimit`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -23,7 +23,7 @@ import { isObject } from "./json";
 import { asksByItem } from "./ask";
 import { relayingItems } from "./question";
 import { ALL, batchChips, batchMark, chipFor, inHive, type BatchChip, type ChipValue } from "./batches";
-import { cellFacts } from "./cell";
+import { cellFacts, cellState, type CellState } from "./cell";
 import { clockTime } from "./time";
 import { type GroupCounts, groupCounts, itemId } from "./items";
 import { type Hex, hexFor, byActionability } from "./hex";
@@ -31,7 +31,7 @@ import { type QuestionCard, questionCard } from "./questionCard";
 import { type StoredCommand, type HudItem, type StoredQuestion, awaitsAnswer } from "./types";
 import { doneToday, isPaused, type AnyHistory } from "./workspace";
 import { waitsOf } from "./held";
-import { ratingInFlight, sessionOf, startInFlight } from "./starting";
+import { ratingInFlight, reviewOf, sessionOf, startInFlight } from "./starting";
 import { agentsLine, lineCounts, type AgentsLine, type LineCounts } from "./agents";
 import { usageLimitOf, type UsageLimitView } from "./usageLimit";
 import { umbrellaPlaceFor } from "./territory";
@@ -104,6 +104,8 @@ export type ViewModel = {
   /** How many Items merged since local midnight, as of the snapshot (`doneToday`): the counts line's last word. */
   doneToday: number;
   hexes: Hex[];
+  /** Each review item's cell state, which the hive leaves out and the desk draws on its row (boards R.0, R.3). */
+  reviewCells: ReadonlyMap<ItemId, CellState>;
   /** The batch chips over the hive (board 5.1, D4); none while no batch has one. */
   chips: BatchChip[];
   questionCards: QuestionCard[];
@@ -167,14 +169,16 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
   const umbrellaPlace = umbrellaPlaceFor(workspace);
   const offline = workspace ? isOffline(engine) : false;
   const pendingCommands = commands.filter((command) => command.status === "pending");
+  const factsOf = (item: ViewModelInput["items"][number]) => {
+    const id = itemId(item);
+    return cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id), ...sessionOf(itemViews, id), ...reviewOf(itemViews, id) }, sources);
+  };
   const hexes = items
     .filter(inHive(workspace))
-    .map((item) => {
-      const id = itemId(item);
-      const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id), ...sessionOf(itemViews, id) }, sources);
-      return hexFor(item, facts, { chip: chip(item), mark: batchMark(itemViews?.[id]), ...umbrellaPlace(item) });
-    })
+    .map((item) => hexFor(item, factsOf(item), { chip: chip(item), mark: batchMark(itemViews?.[itemId(item)]), ...umbrellaPlace(item) }))
     .toSorted(byActionability({ openQuestions }));
+  // The hive leaves a review item out; its desk row draws the same cell words (boards R.0, R.3).
+  const reviewCells = new Map(items.filter((item) => item.requestedReview !== undefined).map((item) => [itemId(item), cellState(item, factsOf(item))] as const));
   const agents = agentsLine(hexes, hosts);
   return {
     reactorState: workspace ? reactorStateOf(workspace, items.map((item) => ({ ...item, ...sessionOf(itemViews, itemId(item)) })), offline) : "booting",
@@ -183,6 +187,7 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
     agents,
     doneToday: workspace ? doneToday(items, now) : 0,
     hexes,
+    reviewCells,
     chips: batchChips(workspace, items, batchViews),
     questionCards: openQuestions.map(questionCard),
     pendingCommands,

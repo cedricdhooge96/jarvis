@@ -87,9 +87,16 @@ mod claim;
 mod clean_up;
 /// Ruling I-8: the close of a batch takes back each start in flight.
 mod close_mid_start;
+/// Review desk Task 17a: the deep review on demand and its draft.
+mod deep_review;
 mod died_in_work;
 /// Bounded resources Task 3: every end of an Item cleans up.
 mod end_paths;
+/// Review desk Task 13: the fast lane.
+mod fast_lane;
+mod lane_approval;
+/// The Review desk's final review: an ended review item the search lists again.
+mod listed_again;
 mod no_clone;
 /// User-flow P4 Task 5: own steps at five points.
 mod own_steps;
@@ -97,15 +104,32 @@ mod own_steps;
 mod pause;
 mod permission_relay;
 mod poll_and_caps;
+/// Review desk Task 8: the quick read's rules.
+mod quick_read;
 /// Issue #13: a large batch rates in waves.
 mod rate_pace;
 mod reconcile;
 mod results_and_commands;
 mod resume;
 mod review;
+/// Review desk Task 11: the Review card.
+mod review_card;
+/// Review desk Task 6c: a review item's repository after Start.
+mod review_connect;
+/// Review desk Task 4: a review item lives by its PR, not by the search.
+mod review_items;
+/// Review desk Task 6a: the Reviews start card.
+mod review_round;
+mod review_start;
+/// Review desk Task 10: the review write, sent once at the commit Jarvis read.
+mod review_write;
+/// Review desk Task 3b: the Reviews batch's close.
+mod reviews_batch;
 mod start_and_board;
 /// User-flow P3 Task 4a: a batch's start card.
 mod start_card;
+/// Review desk Task 18a: take over a trusted bot's PR on its own branch.
+mod take_over;
 /// Ruling I-8: a Stop while a Worker's start is in flight.
 mod trust;
 mod worker_poll;

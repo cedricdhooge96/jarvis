@@ -30,7 +30,23 @@ export function issueUrl(repo: string, number: number): string {
 
 const ISSUE_NUMBER_TEXT = /^\d+$/;
 
-function derivedLinks(item: Pick<Item, "repo" | "n" | "url" | "pr">): Link[] {
+/**
+ * A review item's `n` is its PR's number, never an issue's: it links its PR from `n` before a read stored one, and an
+ * issue only when a take over made one (`takenOver.issue`).
+ */
+function reviewLinks(item: Pick<Item, "repo" | "n" | "pr">, requested: NonNullable<Item["requestedReview"]>): Link[] {
+  if (!GITHUB_REPO.test(item.repo)) {
+    return [];
+  }
+  const issue = requested.takenOver?.issue;
+  const pr = item.pr?.number ?? Number(item.n);
+  return [...(issue === undefined ? [] : [{ label: `Issue #${issue}`, url: issueUrl(item.repo, issue) }]), { label: `PR #${pr}`, url: prUrl(item.repo, pr) }];
+}
+
+function derivedLinks(item: Pick<Item, "repo" | "n" | "url" | "pr"> & Partial<Pick<Item, "requestedReview">>): Link[] {
+  if (item.requestedReview !== undefined) {
+    return reviewLinks(item, item.requestedReview);
+  }
   const isGitHub = GITHUB_REPO.test(item.repo);
   const hasIssueNumber = ISSUE_NUMBER_TEXT.test(String(item.n));
   const issue = item.url ?? (isGitHub && hasIssueNumber ? issueUrl(item.repo, Number(item.n)) : null);
@@ -43,9 +59,9 @@ function derivedLinks(item: Pick<Item, "repo" | "n" | "url" | "pr">): Link[] {
 
 /**
  * The links an item shows: its issue (`url`, or the GitHub issue of `repo` and a numeric `n`) and its PR, then
- * its own `links`, each url once. A request-born item ("req-1") has no issue link.
+ * its own `links`, each url once. A request-born item ("req-1") has no issue link, nor has a review item from its number.
  */
-export function itemLinks(item: Pick<Item, "repo" | "n" | "url" | "pr" | "links">): Link[] {
+export function itemLinks(item: Pick<Item, "repo" | "n" | "url" | "pr" | "links"> & Partial<Pick<Item, "requestedReview">>): Link[] {
   const stored: Link[] = Array.isArray(item.links) ? item.links : [];
   const seen = new Set<string | undefined>();
   return [...derivedLinks(item), ...stored].filter((link) => {

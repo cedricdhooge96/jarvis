@@ -115,6 +115,25 @@ function isRecent(isoTimestamp: string) {
 }
 
 describe("toViewModel", () => {
+  // The Review desk (boards R.0, R.3): a review item has no cell; its desk row draws the same words.
+  test("a review item has no hex and its cell state for the desk", () => {
+    const review: Item = {
+      n: 482,
+      repo: "acme/api",
+      title: "Bump spring-boot",
+      source: "board",
+      class: "in-review",
+      worker: null,
+      pr: null,
+      next: "",
+      history: {},
+      requestedReview: { author: "dependabot[bot]", authorIsBot: true, createdAt: "2026-12-01T08:00:00Z", head: "a".repeat(40), base: "main", draft: false },
+    } as unknown as Item;
+    const viewModel = toViewModel({ hosts: [], parked: new Set(), engine: READY, workspace: { paused: null, usage: null, batches: {} } as unknown as Workspace, items: [{ ...review, id: "acme-api-482" } as never], questions: [], commands: [], now: NEXT_WAKE_MS });
+    expect(viewModel.hexes).toEqual([]);
+    expect(viewModel.reviewCells.get("acme-api-482" as never)).toEqual({ word: "TODO", sub: null, badge: null });
+  });
+
   test("renders the empty state when every collection is empty", () => {
     const viewModel = toViewModel({ hosts: [], parked: new Set(),
       engine: READY,
@@ -132,6 +151,7 @@ describe("toViewModel", () => {
       agents: { running: 0, limit: 0 },
       doneToday: 0,
       hexes: [],
+      reviewCells: new Map(),
       chips: [],
       questionCards: [],
       pendingCommands: [],
@@ -1079,6 +1099,11 @@ describe("nextText", () => {
     expect(derived({ worker: null, pr: withoutWait })).toBe("waits for a review");
     expect(derived({ worker: null, class: "todo", pr: null })).toBe("waits for a free worker");
     expect(derived({ worker: null, class: "unheard-of" })).toBe("");
+  });
+
+  // The Review desk (board R.5): an Item whose Review card is open waits on the user's review, not on a reviewer.
+  test("an open Review card's line is your review", () => {
+    expect(nextText(itemWith({ next: "", worker: null }), "review")).toBe("waits for your review");
   });
 });
 

@@ -5,6 +5,7 @@ import type { IssueRow } from "../protocol/generated/IssueRow";
 import type { RelayFrame } from "../protocol/generated/RelayFrame";
 import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
+import type { ReviewRequestRow } from "../protocol/generated/ReviewRequestRow";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 
 /**
@@ -73,15 +74,35 @@ function isIssueRow(row: unknown): row is IssueRow {
  */
 export function sourcePreviewOf(result: unknown): SourcePreview {
   if (typeof result === "object" && result !== null) {
-    const { understood, count, repo, error } = result as Record<string, unknown>;
+    const { understood, count, repo, error, repos, drafts, rows } = result as Record<string, unknown>;
     if (
       typeof understood === "string" &&
       (count === null || typeof count === "number") &&
       (repo === null || typeof repo === "string") &&
-      (error === null || typeof error === "string")
+      (error === null || typeof error === "string") &&
+      (repos === undefined || typeof repos === "number") &&
+      (drafts === undefined || typeof drafts === "number") &&
+      (rows === undefined || (Array.isArray(rows) && rows.every(isReviewRequestRow)))
     ) {
-      return { understood, count, repo, error };
+      return {
+        understood,
+        count,
+        repo,
+        error,
+        ...(repos === undefined ? {} : { repos }),
+        ...(drafts === undefined ? {} : { drafts }),
+        ...(rows === undefined ? {} : { rows: rows as ReviewRequestRow[] }),
+      };
     }
   }
   throw new Error("the engine's source preview is malformed");
+}
+
+/** One PR of the Reviews preview (`ReviewRequestRow`). */
+function isReviewRequestRow(row: unknown): boolean {
+  if (typeof row !== "object" || row === null) {
+    return false;
+  }
+  const { repo, number, title, author } = row as Record<string, unknown>;
+  return typeof repo === "string" && typeof number === "number" && typeof title === "string" && typeof author === "string";
 }

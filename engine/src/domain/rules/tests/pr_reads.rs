@@ -793,6 +793,8 @@ fn a_fix_without_a_session_starts_a_worker_on_the_prs_branch() {
     assert_eq!(
         branch_start(&patch.work),
         Some(&StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: "gh-12".to_owned(),
             text: red_text(),
             doc: None,
@@ -894,6 +896,8 @@ fn a_fix_held_by_a_down_dev_server_is_read_again_once_it_is_up() {
 fn a_fix_waits_while_the_workers_work_is_pending() {
     let (mut state, inbox) = in_review();
     let message = StartKind::Branch {
+        head: None,
+        take_over: false,
         branch: "gh-15".to_owned(),
         text: "Go on.".to_owned(),
         doc: None,
@@ -4798,7 +4802,7 @@ fn a_cherry_pick_item_whose_issue_left_the_probe_stays() {
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
     let (work, _) = in_agents_context(|ctx| {
-        crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx)
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, (&gone, &BTreeSet::new()), ctx)
     });
 
     assert_eq!(work, Vec::<Work>::new());
@@ -4819,7 +4823,9 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    in_agents_context(|ctx| crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx));
+    in_agents_context(|ctx| {
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, (&gone, &BTreeSet::new()), ctx)
+    });
 
     let kept = item_of(&next);
     assert_eq!(kept.class, Class::Blocked);
@@ -5628,7 +5634,7 @@ fn blocked_ended(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> (HudS
         &mut next,
         (crate::domain::routing::Trigger::Blocked, "tests are red"),
         &now(),
-        false,
+        (false, state),
     );
     (next, work.work)
 }
@@ -5659,6 +5665,8 @@ fn an_escalation_in_a_fix_round_starts_on_the_prs_branch_with_the_fix_text() {
     assert_eq!(
         start_after_the_stop(&work),
         &StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: "gh-15".to_owned(),
             // The reason rides in the fenced hand-over note, never in the message (review I4).
             text: "fix: PR #31: an earlier Worker could not finish this fix round. Finish the \
@@ -9162,4 +9170,45 @@ fn another_reviewers_row_keeps_the_wait_naming_a_reviewer() {
     let wait = wait_with_reviewers(&json!({"kind": "codeowners"}));
 
     assert_eq!(wait.text, "You name a reviewer");
+}
+
+/// A fix round's checks pass after a review item of another batch took hold of its PR (the
+/// request landed while the checks ran, with no PR read since): no push onto the teammate's
+/// PR, and the Item says why.
+#[test]
+fn a_fix_round_whose_checks_pass_after_a_review_request_pushes_nothing() {
+    let facts = with_threads(vec![open_thread(
+        "PRRT_1",
+        "src/list.rs",
+        40,
+        "reviewer-a",
+        "Sort first.",
+    )]);
+    let (sent, inbox) = round_sent(&facts);
+    let sent = with_rows(&sent, json!({"checks": ["npm test"]}));
+    let ended = turn_ended(
+        &sent,
+        &inbox,
+        &format!("Reply T1:\nSorted.\nFIXED: {FIXED_SHA}"),
+    );
+    let mut checking = ended.state.unwrap();
+    let pushes = |patch: &Patch| {
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Push { .. }))
+    };
+    let passed = apply_at(&checking, &inbox, &checks_passed_at(FIXED_SHA)).unwrap();
+    assert!(pushes(&passed), "with no review item it pushes");
+
+    super::review_items::hold_pr_31(&mut checking);
+    let passed = apply_at(&checking, &inbox, &checks_passed_at(FIXED_SHA)).unwrap();
+
+    assert!(!pushes(&passed), "{:?}", passed.work);
+    let after = passed.state.unwrap();
+    assert_eq!(item_of(&after).class, Class::Blocked);
+    assert_eq!(
+        item_of(&after).next.as_deref(),
+        Some(crate::domain::review_items::stopped_for_review(31).as_str())
+    );
 }

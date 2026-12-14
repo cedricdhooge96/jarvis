@@ -550,15 +550,19 @@ DISABLE_AUTOUPDATER=1 JARVIS_ACCEPTANCE=p5 xvfb-run --auto-servernum npm --prefi
 
 ## The store's schema
 
-`store.json` is at schema 12 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 12
-and writes 12 at its next commit. An older store opens with no skill override and no profile, and each
+`store.json` is at schema 13 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 13
+and writes 13 at its next commit. An older store opens with no skill override and no profile, and each
 repository is set up again (its Setup card). An older app refuses a newer store: exit 4 "unreadable"
-("schema 12, not 11"), and it leaves the file as it is. Going back to an older build means moving that
+("schema 13, not 12"), and it leaves the file as it is. Going back to an older build means moving that
 `store.json` aside, not a downgrade. The e2e seeds (`e2e-app/scenarios.mjs`, `ui/e2e-gateway/engine.ts`)
 stay at schema 3 and migrate.
 
 Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say:
 
+- 13 (the Review desk): an Item may carry `requestedReview`, the review of a PR that requests the
+  user's review. No Item of a schema 12 store is a review item, so each opens as it was
+  (`migrate_reviews` sets nothing). `fixtures/stores/schema-12-reviews.json` holds one Item on its PR
+  and one record.
 - 12 (bounded resources): each session-log record (what Jarvis made for an Item's worktree,
   `HudState.sessionLogs`) gains `madeAt`, `keptAt`, `branch` and `stages`. A schema 11 store's
   records open as they were, with none of the four set (`migrate_records` sets nothing: a record

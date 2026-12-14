@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use testkit::github::{
     FakeGithub, IssueComment, IssueEdit, IssueState, Resource, ScenarioError, fixture,
+    reviews_fixtures_dir,
 };
 
 /// One HTTP answer, read whole (`Connection: close`).
@@ -2144,4 +2145,173 @@ fn a_split_parts_writes_open_link_card_and_iterate_the_sub_issue() {
             "SetIteration"
         ]
     );
+}
+
+// Review desk Task 10: `AddPullRequestReview` on the review fixtures, where acme/api#482 is a
+// teammate's PR at head `4a…4a` whose diff adds 12 lines to `src/export.rs`.
+
+const ADD_REVIEW: &str = "mutation AddPullRequestReview($pullRequestId: ID!, $commitOID: GitObjectID, $event: PullRequestReviewEvent!, $body: String, $threads: [DraftPullRequestReviewThread]) { addPullRequestReview(input: {}) { pullRequestReview { state submittedAt commit { oid } } } }";
+const REVIEW_HEAD: &str = "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a";
+
+fn reviews_fake() -> FakeGithub {
+    let fake = FakeGithub::start().unwrap();
+    fake.serve_dir(&reviews_fixtures_dir()).unwrap();
+    fake
+}
+
+fn add_review(fake: &FakeGithub, variables: &Value) -> Reply {
+    graphql(fake, "AddPullRequestReview", ADD_REVIEW, variables)
+}
+
+fn review_of(reply: &Reply) -> Value {
+    reply.json()["data"]["addPullRequestReview"]["pullRequestReview"].clone()
+}
+
+fn first_error(reply: &Reply) -> (Value, Value) {
+    let errors = &reply.json()["errors"][0];
+    (errors["type"].clone(), errors["message"].clone())
+}
+
+#[test]
+fn a_review_event_is_put_as_its_state_and_recorded() {
+    for (event, state) in [
+        ("APPROVE", "APPROVED"),
+        ("REQUEST_CHANGES", "CHANGES_REQUESTED"),
+        ("COMMENT", "COMMENTED"),
+    ] {
+        let fake = reviews_fake();
+
+        let reply = add_review(
+            &fake,
+            &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+                "event": event, "body": "Looks right." }),
+        );
+
+        let review = review_of(&reply);
+        assert_eq!(review["state"], state, "{event}");
+        assert_eq!(review["commit"]["oid"], REVIEW_HEAD);
+        assert!(review["submittedAt"].is_string());
+        assert_eq!(fake.mutations().len(), 1, "{event}");
+    }
+}
+
+#[test]
+fn a_review_of_no_pr_is_not_found_and_not_recorded() {
+    let fake = reviews_fake();
+
+    let reply = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_nowhere", "event": "COMMENT", "body": "" }),
+    );
+
+    assert_eq!(first_error(&reply).0, "NOT_FOUND");
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_thread_outside_the_diff_refuses_the_whole_review() {
+    let fake = reviews_fake();
+
+    let reply = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+            "event": "COMMENT", "body": "",
+            "threads": [{"path": "src/export.rs", "line": 13, "side": "RIGHT", "body": "x"}] }),
+    );
+
+    assert_eq!(
+        first_error(&reply),
+        (json!("UNPROCESSABLE"), json!("Line could not be resolved"))
+    );
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_review_with_no_commit_is_put_at_the_head() {
+    let fake = reviews_fake();
+
+    let reply = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "event": "COMMENT", "body": "" }),
+    );
+
+    assert_eq!(review_of(&reply)["commit"]["oid"], REVIEW_HEAD);
+}
+
+#[test]
+fn a_lost_answer_is_applied_once_and_answers_502() {
+    let fake = reviews_fake();
+    fake.lose_next_answer_on("AddPullRequestReview");
+    let variables = json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+        "event": "COMMENT", "body": "" });
+
+    let lost = add_review(&fake, &variables);
+    let next = add_review(&fake, &variables);
+
+    assert_eq!(lost.status, 502);
+    assert_eq!(next.status, 200, "lost once");
+    assert_eq!(review_of(&next)["state"], "COMMENTED");
+    assert_eq!(fake.mutations().len(), 2, "the lost one was applied");
+}
+
+#[test]
+fn a_commit_that_is_not_the_prs_is_refused() {
+    let fake = reviews_fake();
+
+    let reply = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": "9".repeat(40),
+            "event": "COMMENT", "body": "" }),
+    );
+
+    assert_eq!(first_error(&reply).0, "UNPROCESSABLE");
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+#[test]
+fn an_earlier_head_of_the_pr_takes_a_review() {
+    let fake = reviews_fake();
+    fake.push_head("acme/api", 482, &"5b".repeat(20)).unwrap();
+
+    let reply = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+            "event": "COMMENT", "body": "" }),
+    );
+
+    assert_eq!(review_of(&reply)["commit"]["oid"], REVIEW_HEAD);
+}
+
+#[test]
+fn an_approval_of_the_viewers_own_pr_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = reviews_fixtures_dir().join("pulls-acme-api.graphql.json");
+    let mine = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("\"login\": \"teammate-a\"", "\"login\": \"acme-demo\"");
+    let path = dir.path().join("pulls-acme-api.graphql.json");
+    std::fs::write(&path, mine).unwrap();
+    let fake = FakeGithub::start().unwrap();
+    fake.serve_file(&path).unwrap();
+
+    let refused = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+            "event": "APPROVE", "body": "" }),
+    );
+    let commented = add_review(
+        &fake,
+        &json!({ "pullRequestId": "PR_acme_api_482", "commitOID": REVIEW_HEAD,
+            "event": "COMMENT", "body": "" }),
+    );
+
+    assert_eq!(
+        first_error(&refused),
+        (
+            json!("UNPROCESSABLE"),
+            json!("Review Can not approve your own pull request")
+        )
+    );
+    assert_eq!(review_of(&commented)["state"], "COMMENTED");
+    assert_eq!(fake.mutations().len(), 1);
 }

@@ -59,11 +59,13 @@ pub enum PromptStep {
     Research,
     /// Step B1: the Brainstorm session (it asks B1 to B3 in one session).
     Brainstorm,
+    /// Step V1: the quick read of a review item's PR.
+    QuickRead,
 }
 
 impl PromptStep {
     /// Every agent step with a prompt.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Rate,
         Self::Plan,
         Self::PlanReviewer,
@@ -73,6 +75,7 @@ impl PromptStep {
         Self::Qa,
         Self::Research,
         Self::Brainstorm,
+        Self::QuickRead,
     ];
 
     /// The prompt `which` of the built-in step `step`; none for a step no agent runs.
@@ -95,6 +98,7 @@ impl PromptStep {
             Self::Qa => BuiltInStep::Qa,
             Self::Research => BuiltInStep::Investigate,
             Self::Brainstorm => BuiltInStep::Questions,
+            Self::QuickRead => BuiltInStep::QuickRead,
         }
     }
 
@@ -120,6 +124,7 @@ impl PromptStep {
             Self::Qa => include_str!("../../prompts/qa-author.md"),
             Self::Research => include_str!("../../prompts/research.md"),
             Self::Brainstorm => include_str!("../../prompts/brainstorm.md"),
+            Self::QuickRead => include_str!("../../prompts/quick-read.md"),
         }
     }
 
@@ -136,6 +141,7 @@ impl PromptStep {
             Self::Qa => include_str!("../../prompts/qa-author.frame.md"),
             Self::Research => include_str!("../../prompts/research.frame.md"),
             Self::Brainstorm => include_str!("../../prompts/brainstorm.frame.md"),
+            Self::QuickRead => include_str!("../../prompts/quick-read.frame.md"),
         }
     }
 
@@ -290,6 +296,7 @@ pub fn shipped(step: PromptStep) -> StepSettings {
     let kind = match step {
         PromptStep::Research => FlowKind::Research,
         PromptStep::Brainstorm => FlowKind::Brainstorm,
+        PromptStep::QuickRead => FlowKind::ReviewRequest,
         _ => FlowKind::Code,
     };
     flow::built_in_flows()

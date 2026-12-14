@@ -4295,3 +4295,477 @@ fn a_gates_yes_at_the_reserve_reads_its_prs_at_once() {
     });
     assert_eq!(pulls_probes(&fake), 0, "no probe went out");
 }
+
+// Review desk Task 4: a review item lives by its PR, not by the search. The Reviews batch is
+// made in the store (`common::make_b1_the_reviews_batch`), so it resumes with no start card
+// answered. The fake's viewer is the stub `gh`'s login, so acme/api#482 asks the user.
+
+/// The review item of acme/api#482.
+const REVIEW: &str = "acme-api-482";
+
+/// The engine served again on a store whose batch `b1` is the Reviews batch, once the review
+/// item of acme/api#482 is in it, and the fake's request count then. The probes keep the
+/// fake's own pace (no early reset): seconds apart, so a test can act between two reads.
+fn reviews_served(site: &Site) -> (Engine, FakeGithub, usize) {
+    let fake = common::fake();
+    common::serve_reviews(site, &fake);
+    let mut engine = in_process::serve(site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(site);
+    let from = fake.requests().len();
+    let mut engine = in_process::serve(site, &fake);
+    engine.until(|frame| item(frame, REVIEW)["class"] == "in-review");
+    (engine, fake, from)
+}
+
+/// The review searches the fake answered since its request `from`.
+fn searches_since(fake: &FakeGithub, from: usize) -> usize {
+    fake.requests()
+        .iter()
+        .skip(from)
+        .filter(|request| {
+            request
+                .body
+                .as_ref()
+                .is_some_and(|body| body["operationName"] == "ReviewRequests")
+        })
+        .count()
+}
+
+/// Waits until the fake answered `searches` more review searches than at its request `from`,
+/// and a moment for the last one's answer to land.
+fn until_searches(fake: &FakeGithub, from: usize, searches: usize) {
+    let deadline = Instant::now() + WAIT;
+    while searches_since(fake, from) < searches {
+        assert!(
+            Instant::now() < deadline,
+            "timed out at {searches} searches"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// Whether any request since `from` is `operation` about #482.
+fn asked_for_482(fake: &FakeGithub, from: usize, operation: &str) -> bool {
+    fake.requests()
+        .iter()
+        .skip(from)
+        .any(|request| common::asks_for(request, operation, 482))
+}
+
+/// The review item's engine-only review as the store holds it.
+fn stored_review(site: &Site) -> Value {
+    stored(site)["hud"]["items"][REVIEW]["requestedReview"].clone()
+}
+
+/// The search no longer asks the viewer for #482.
+fn request_dropped(node: &mut Value) {
+    node["reviewRequests"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|request| request["requestedReviewer"]["login"] != common::ME);
+}
+
+/// Review Focus 2: a review item's number is a PR's. The poll, its reactions and its PR reads
+/// read no issue of acme/api#482.
+#[test]
+fn the_poll_reads_no_review_item_as_an_issue() {
+    let site = Site::new();
+    let (engine, fake, from) = reviews_served(&site);
+    let now = fake.requests().len();
+    // A push moves the search's line: the poll reacts to a change of the review item.
+    common::change_review(&site, &fake, 482, |node| {
+        node["headRefOid"] = json!("4828282828282828282828282828282828282828");
+    });
+    until_searches(&fake, now, 3);
+
+    assert!(!asked_for_482(&fake, from, "ReadIssues"), "no issue read");
+    assert!(asked_for_482(&fake, from, "PrFacts"), "read as a PR");
+    drop(engine);
+}
+
+/// No token before Start (F10): a review item is never rated, so no rating facts of it are read.
+#[test]
+fn no_rating_facts_read_for_a_review_item() {
+    let site = Site::new();
+    let (mut engine, fake, from) = reviews_served(&site);
+    until_searches(&fake, from, 3);
+
+    assert!(!asked_for_482(&fake, from, "ReadRatingFacts"));
+    assert!(
+        item(&engine.current(), REVIEW)["tier"].is_null(),
+        "not rated"
+    );
+}
+
+/// A search can miss a PR once (its index lags): the item stays as it was, not unlisted and
+/// its PR not read for it, and the PR listed again is the same request.
+#[test]
+fn one_missing_read_withdraws_nothing() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    let from = fake.requests().len();
+    until_searches(&fake, from, 1);
+
+    let before = fake.requests().len();
+    common::change_review(&site, &fake, 482, request_dropped);
+    until_searches(&fake, before, 1);
+    let recorded = testkit::github::reviews_fixtures_dir().join("pulls-acme-api.graphql.json");
+    fs::copy(&recorded, site.path("pulls-acme-api.graphql.json")).unwrap();
+    fake.serve_file(&site.path("pulls-acme-api.graphql.json"))
+        .unwrap();
+    let back = fake.requests().len();
+    until_searches(&fake, back, 2);
+
+    let now = engine.current();
+    assert_eq!(item(&now, REVIEW)["class"], "in-review");
+    assert!(
+        !history(&now, REVIEW).contains(&"review request withdrawn".to_owned()),
+        "{:?}",
+        history(&now, REVIEW)
+    );
+    let review = stored_review(&site);
+    assert!(review.get("unlisted").is_none(), "{review}");
+    assert!(review.get("request").is_none(), "{review}");
+}
+
+/// A read that fails is no miss: after one complete read that did not list the PR, failed
+/// searches withdraw nothing and unlist nothing.
+#[test]
+fn an_incomplete_read_withdraws_nothing() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    let from = fake.requests().len();
+    until_searches(&fake, from, 1);
+
+    let before = fake.requests().len();
+    common::change_review(&site, &fake, 482, request_dropped);
+    until_searches(&fake, before, 1);
+    fake.fail_on("ReviewRequests", 422, r#"{"message": "Validation Failed"}"#);
+    let failing = fake.requests().len();
+    until_searches(&fake, failing, 2);
+
+    let now = engine.current();
+    assert_eq!(item(&now, REVIEW)["class"], "in-review");
+    assert!(
+        !history(&now, REVIEW).contains(&"review request withdrawn".to_owned()),
+        "{:?}",
+        history(&now, REVIEW)
+    );
+    assert!(stored_review(&site).get("unlisted").is_none());
+}
+
+/// The other side of the two above: two complete reads in a row that do not list the PR read
+/// it once, and with no review of the user on it the request was withdrawn.
+#[test]
+fn a_request_gone_for_two_reads_is_withdrawn() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    common::change_review(&site, &fake, 482, request_dropped);
+    let ended = engine.until(|frame| item(frame, REVIEW)["class"] == "skipped");
+
+    assert_eq!(item(&ended, REVIEW)["next"], "review request withdrawn");
+    assert_eq!(fake.mutations(), Vec::<Value>::new(), "no write");
+}
+
+/// The user reviewed on GitHub: the review drops the request and the PR leaves the search. The
+/// PR read takes that review as the verdict, its approved head too, and the item stays.
+#[test]
+fn a_review_sent_on_github_keeps_the_item_as_its_verdict() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    fake.add_review("acme/api", 482, common::ME, "APPROVED")
+        .unwrap();
+    let taken =
+        engine.until(|frame| item(frame, REVIEW)["requestedReview"]["verdict"]["onGithub"] == true);
+
+    let review = &item(&taken, REVIEW)["requestedReview"];
+    assert_eq!(review["verdict"]["event"], "approve");
+    assert_eq!(review["approvedHead"], review["head"]);
+    assert_eq!(item(&taken, REVIEW)["class"], "in-review");
+    assert!(history(&taken, REVIEW).contains(&"reviewed on GitHub".to_owned()));
+}
+
+/// Fix round 1: the request was taken back while the engine was down. The resumed read does
+/// not list the PR and counts as one miss; one more complete read without it withdraws it.
+#[test]
+fn a_request_withdrawn_while_down_is_withdrawn_after_one_more_read() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    common::change_review(&site, &fake, 482, request_dropped);
+
+    let mut engine = in_process::serve(&site, &fake);
+    let ended = engine.until(|frame| item(frame, REVIEW)["class"] == "skipped");
+
+    assert_eq!(item(&ended, REVIEW)["next"], "review request withdrawn");
+}
+
+/// The maintainer's point 5, end to end: a PR back to draft has no row, but the search still
+/// lists it, so two complete reads unlist nothing and its request round stays.
+#[test]
+fn a_pr_back_to_draft_is_never_unlisted() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    common::change_review(&site, &fake, 482, |node| node["isDraft"] = json!(true));
+    let from = fake.requests().len();
+    until_searches(&fake, from, 3);
+
+    let review = stored_review(&site);
+    assert!(review.get("unlisted").is_none(), "{review}");
+    assert!(review.get("request").is_none(), "{review}");
+    assert_eq!(item(&engine.current(), REVIEW)["class"], "in-review");
+}
+
+// Review desk Task 10: the review write end to end. The Review card comes with Task 11, so the
+// user's confirmed send is put in the store, as an answer would leave it, and the engine served
+// again: its resumed read of #482 sends the review once at the head it read.
+
+/// The head of acme/api#482 as the review fixtures serve it.
+const REVIEW_HEAD: &str = "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a";
+
+/// The review item's send of an approval at [`REVIEW_HEAD`], confirmed by an engine whose
+/// write guard is `guarded`, put in the store.
+fn confirm_an_approval(site: &Site, guarded: bool) {
+    put_send(site, &json!({ "phase": "confirmed", "guarded": guarded }));
+}
+
+/// The review item's send of an approval at [`REVIEW_HEAD`] with the fields of `phase` (its
+/// `phase` and the rest), put in the store.
+fn put_send(site: &Site, phase: &Value) {
+    let path = site.path("data/store.json");
+    let mut store = stored(site);
+    let mut send = json!({ "head": REVIEW_HEAD, "event": "approve", "body": "Looks right." });
+    send.as_object_mut()
+        .unwrap()
+        .extend(phase.as_object().unwrap().clone());
+    store["hud"]["items"][REVIEW]["requestedReview"]["pendingSend"] = send;
+    fs::write(&path, store.to_string()).unwrap();
+}
+
+/// Waits until the store holds no pending send of the review item.
+fn until_no_pending_send(site: &Site) {
+    let deadline = Instant::now() + WAIT;
+    while stored_review(site).get("pendingSend").is_some() {
+        assert!(Instant::now() < deadline, "timed out with a pending send");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The `AddPullRequestReview` requests the fake received.
+fn review_sends(fake: &FakeGithub) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|request| {
+            request
+                .body
+                .as_ref()
+                .is_some_and(|body| body["operationName"] == "AddPullRequestReview")
+        })
+        .count()
+}
+
+/// A confirmed approval goes out once at the head the read found, and GitHub's answer is the
+/// item's verdict: sent by Jarvis, its approval of the head held.
+#[test]
+fn a_submitted_review_records_its_verdict() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    confirm_an_approval(&site, false);
+
+    let mut engine = in_process::serve(&site, &fake);
+    let sent = engine.until(|frame| !item(frame, REVIEW)["requestedReview"]["verdict"].is_null());
+
+    let review = &item(&sent, REVIEW)["requestedReview"];
+    assert_eq!(review["verdict"]["event"], "approve");
+    assert_eq!(review["verdict"]["commit"], REVIEW_HEAD);
+    assert!(review["verdict"].get("onGithub").is_none(), "{review}");
+    assert_eq!(review["approvedHead"], REVIEW_HEAD);
+    assert!(history(&sent, REVIEW).contains(&"approved PR #482 at 4a4a4a4a4a4a".to_owned()));
+    let applied = fake.mutations();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0]["variables"]["commitOID"], REVIEW_HEAD);
+    until_no_pending_send(&site);
+}
+
+/// Under the write guard a confirmed review is a "would" line, once per head and event, and
+/// no verdict: a second confirm of the same head writes no second line.
+#[test]
+fn a_guarded_review_is_a_would_line_once_per_head() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    let would = "would approve PR #482 at 4a4a4a4a4a4a".to_owned();
+
+    for _ in 0..2 {
+        confirm_an_approval(&site, true);
+        let engine = in_process::serve_with(&site, &fake, true);
+        until_no_pending_send(&site);
+        drop(engine);
+    }
+
+    let lines: Vec<String> = stored(&site)["hud"]["items"][REVIEW]["history"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|line| line.as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        lines.iter().filter(|line| **line == would).count(),
+        1,
+        "{lines:?}"
+    );
+    assert!(stored_review(&site).get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+/// The engine stopped after a send's answer was lost: the next run's read decides it, and sends
+/// nothing. GitHub shows no review, so the user's text stays in `unsent`. (A send cut off in
+/// `Sending` waits a minute after the restart for its read: the domain tests hold that.)
+#[test]
+fn a_lost_send_is_decided_by_the_next_runs_read() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    // Its request left long before this run: the read is settled enough to say "not sent".
+    put_send(
+        &site,
+        &json!({ "phase": "lost", "leftAt": "2026-01-01T00:00:00.000Z",
+            "lostAt": "2026-01-01T00:00:01.000Z" }),
+    );
+
+    let engine = in_process::serve(&site, &fake);
+    until_no_pending_send(&site);
+    drop(engine);
+
+    let review = stored_review(&site);
+    assert_eq!(review["unsent"]["body"], "Looks right.", "{review}");
+    assert!(review.get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+}
+
+/// A guarded engine stored a confirmed send; the next engine runs without the guard: the
+/// confirm was only a "would", so nothing is sent and the text stays.
+#[test]
+fn a_send_confirmed_under_the_guard_is_not_sent_by_an_unguarded_engine() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    confirm_an_approval(&site, true);
+
+    let engine = in_process::serve(&site, &fake);
+    until_no_pending_send(&site);
+    drop(engine);
+
+    let review = stored_review(&site);
+    assert_eq!(review["unsent"]["body"], "Looks right.", "{review}");
+    assert!(review.get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+// Review desk Task 15: APPROVE n end to end. The PRs acme/api#482 and #480 are put in the
+// store as Start left them in the lane (read at their heads, the change facts docs
+// only); the fake's reads find their checks green.
+
+/// The review item of acme/api#480.
+const OTHER: &str = "acme-api-480";
+/// The head of acme/api#480 as the review fixtures serve it.
+const OTHER_HEAD: &str = "4848484848484848484848484848484848484848";
+
+/// Review item `item`'s review put in the store as a lane row Start opened at `head`.
+fn opened_in_the_lane(site: &Site, item: &str, head: &str) {
+    let path = site.path("data/store.json");
+    let mut store = stored(site);
+    let review = &mut store["hud"]["items"][item]["requestedReview"];
+    review["headInFork"] = json!(false);
+    review["started"] = json!({"head": head, "request": 0, "card": "b1-1",
+        "at": "2026-12-07T09:00:00.000Z", "automatic": false});
+    review["changes"] = json!({"head": head, "kind": "docs", "additions": 12, "deletions": 0, "files": 1,
+        "filesComplete": true, "botCommitsOnly": false});
+    review["read"] = json!({"head": head, "summary": "It fixes a typo in the README.",
+        "risk": "low", "proposed": "approve", "byRule": false,
+        "at": "2026-12-07T09:30:00.000Z"});
+    // The checks an earlier read found; the Confirm's read finds them again.
+    review["checks"] = json!({"head": head,
+        "counts": {"pass": 1, "fail": 0, "pending": 0, "skipping": 0, "cancel": 0}});
+    fs::write(&path, store.to_string()).unwrap();
+}
+
+/// Whether `frame` shows review item `item` in the fast lane.
+fn in_the_lane(frame: &Value, item: &str) -> bool {
+    frame["itemViews"][item]["review"]["lane"]["inLane"] == true
+}
+
+/// APPROVE n asks one card over both rows; its Confirm reads each PR and sends one approval
+/// per row, with no text, at the head that read found.
+#[test]
+fn confirm_sends_one_approval_per_row_at_its_read_commit() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    engine.until(|frame| item(frame, OTHER)["class"] == "in-review");
+    drop(engine);
+    opened_in_the_lane(&site, REVIEW, REVIEW_HEAD);
+    opened_in_the_lane(&site, OTHER, OTHER_HEAD);
+
+    let mut engine = in_process::serve(&site, &fake);
+    engine.until(|frame| in_the_lane(frame, REVIEW) && in_the_lane(frame, OTHER));
+    engine.send(
+        &json!({"type": "inbox.add", "req": "approve-n", "id": "1796630000000-batchSettings-a",
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null, "close": false,
+            "approveLane": true, "at": "2026-12-07T10:00:00.000Z", "doneAt": null,
+            "note": null}}),
+    );
+    let asked = engine.until(|frame| frame["state"]["questions"]["b1-approve-1"].is_object());
+    let card = &asked["state"]["questions"]["b1-approve-1"];
+    assert_eq!(card["options"], json!(["Back", "Confirm 2"]));
+    engine.send(
+        &json!({"type": "inbox.add", "req": "confirm", "id": "1796630000001-answer-c",
+        "doc": {"kind": "answer", "question": "b1-approve-1",
+            "questionAskedAt": card["askedAt"], "answer": "Confirm 2", "attachments": [],
+            "at": "2026-12-07T10:01:00.000Z", "doneAt": null, "note": null}}),
+    );
+    let sent = engine
+        .until(|frame| frame["state"]["questions"]["b1-approve-1"]["lane"]["result"].is_string());
+
+    assert_eq!(
+        sent["state"]["questions"]["b1-approve-1"]["lane"]["result"],
+        "2 approved"
+    );
+    let mut commits: Vec<(Value, Value)> = fake
+        .mutations()
+        .iter()
+        .map(|applied| {
+            (
+                applied["variables"]["commitOID"].clone(),
+                applied["variables"]["event"].clone(),
+            )
+        })
+        .collect();
+    commits.sort_by_key(|(commit, _)| commit.to_string());
+    assert_eq!(
+        commits,
+        [
+            (json!(OTHER_HEAD), json!("APPROVE")),
+            (json!(REVIEW_HEAD), json!("APPROVE"))
+        ]
+    );
+    assert!(
+        fake.mutations()
+            .iter()
+            .all(|applied| applied["variables"]["body"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()),
+        "no text"
+    );
+    assert_eq!(review_sends(&fake), 2);
+}

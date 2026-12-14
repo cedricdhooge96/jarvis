@@ -17,6 +17,10 @@
 //! A fix round's answers (user-flow P1 Task 11, facts F5, F11): a reply on a review thread
 //! ([`reply_to_thread`]) and the tail of a GitHub Actions job's log ([`job_log_tail`], a read).
 //!
+//! The Review desk, Task 10: a review item's review ([`add_pull_request_review`]), sent at the
+//! commit the rules read. Its failure says whether the request left, as a review is never
+//! sent twice.
+//!
 //! The reads run as every read does, under the write guard too; the writes go through
 //! [`GithubClient::mutate`], so under the guard nothing is sent and each answers `Guarded`.
 //! Numbers, node ids and heads go in `variables` only, never in the query text. A write takes
@@ -31,17 +35,20 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::board::{
-    AliasedRead, NullRepository, Spent, first_error, graphql_as, halves, read_aliased,
+    AliasedRead, NullRepository, Spent, failed, first_error, graphql_as, halves, read_aliased,
 };
 use super::{
-    GithubClient, GithubError, GraphqlData, IssueData, ReadError, WriteOutcome, issue_of, sent,
-    write_outcome,
+    GithubClient, GithubError, GraphqlData, IssueData, Mutation, MutationError, ReadError,
+    WriteOutcome, issue_of, sent, write_outcome,
 };
 use crate::domain::design_check::ContentsRead;
-use crate::domain::pr_facts::{MergeMethod, Mergeable, PullRequestNode};
+use crate::domain::pr_facts::{MergeMethod, Mergeable, PullRequestNode, ReviewState};
+use crate::domain::review_write::{
+    DiffSide, ReviewEvent, ReviewThread, SendOutcome, event_of as event_of_state,
+};
 use crate::domain::{
-    CallKind, IssueKey, IssueNodeId, IssueState, Nodes, PrNodeId, PullLine, PullRequestState,
-    RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp, UmbrellaChild,
+    CallKind, GithubState, IssueKey, IssueNodeId, IssueState, Nodes, PrNodeId, PullLine,
+    PullRequestState, RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp, UmbrellaChild,
 };
 
 const PR_FACTS: &str = include_str!("queries/pr_facts.graphql");
@@ -72,6 +79,7 @@ const REQUEST_REVIEWS_BY_LOGIN: &str = include_str!("queries/request_reviews_by_
 const ADD_THREAD_REPLY: &str = include_str!("queries/add_thread_reply.graphql");
 const REF_OF: &str = include_str!("queries/ref_of.graphql");
 const DELETE_REF: &str = include_str!("queries/delete_ref.graphql");
+const ADD_PULL_REQUEST_REVIEW: &str = include_str!("queries/add_pull_request_review.graphql");
 
 /// The most of a GitHub Actions job's log the engine reads (fact F11: 188 KB for one e2e job).
 pub const MAX_JOB_LOG: usize = 16 * 1024 * 1024;
@@ -986,4 +994,131 @@ pub async fn delete_branch(
         || format!("{branch} was not deleted"),
     )
     .await
+}
+
+/// Why [`add_pull_request_review`] did not send a review, split by whether the request left:
+/// a review is not safe to send twice, so only a request that never left may be tried again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewNotSent {
+    /// It never left: the client held it back (its budget or reserve) or there is no token.
+    /// A limit GitHub answered to the request itself is not this: the request had left.
+    Wait(GithubState),
+    /// GitHub answered and refused it, with its first error: nothing was posted.
+    Refused(String),
+    /// It left and no answer that says what GitHub did came back (a limit, a 5xx, an error
+    /// that does not say it refused): GitHub may hold the review.
+    Lost {
+        /// Why.
+        reason: String,
+        /// The client's clock as the request left.
+        left_at: Timestamp,
+    },
+}
+
+/// The GraphQL error types that say GitHub refused a mutation and applied nothing. Any other
+/// error, or one with no type, does not say so.
+const REFUSING_TYPES: [&str; 3] = ["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND"];
+
+/// Sends a review of the PR `pr` saying `event`, with `body` and its line `threads`, at the
+/// commit `commit` (`AddPullRequestReview`, every value a variable). Under the write guard
+/// nothing is sent ([`SendOutcome::Guarded`]). Applied when the answer's
+/// `pullRequestReview.state` is the event's state: the commit GitHub put it on and its
+/// `submittedAt` come back with it.
+///
+/// # Errors
+/// As [`ReviewNotSent`] says: a thread on a line outside the diff fails the whole review
+/// ("Line could not be resolved", Task 2 Step 2), as does an approval of one's own PR.
+pub async fn add_pull_request_review(
+    client: &GithubClient,
+    pr: &PrNodeId,
+    commit: &str,
+    event: ReviewEvent,
+    (body, threads): (&str, &[ReviewThread]),
+) -> Result<SendOutcome, ReviewNotSent> {
+    let threads: Vec<_> = threads
+        .iter()
+        .map(|thread| {
+            json!({
+                "path": thread.path,
+                "line": thread.line,
+                "side": match thread.side { DiffSide::Right => "RIGHT" },
+                "body": thread.body,
+            })
+        })
+        .collect();
+    let variables = json!({
+        "pullRequestId": pr.as_str(),
+        "commitOID": commit,
+        "event": graphql_event(event),
+        "body": body,
+        "threads": threads,
+    });
+    let attempt = client
+        .mutate_once::<_, serde_json::Value>(
+            "AddPullRequestReview",
+            ADD_PULL_REQUEST_REVIEW,
+            variables,
+        )
+        .await;
+    // A request that left always carries its time; were it missing, now is later than the
+    // request left, so a lost send would only wait longer before a read decides it.
+    let left_at = attempt.left_at.unwrap_or_else(|| client.now());
+    let lost = |reason: String| ReviewNotSent::Lost {
+        reason,
+        left_at: left_at.clone(),
+    };
+    let answer = match attempt.result {
+        Ok(Mutation::Guarded) => return Ok(SendOutcome::Guarded),
+        Ok(Mutation::Sent(answer)) => answer,
+        Err(MutationError::Sent(error @ GithubError::Refused { .. })) => {
+            return Err(ReviewNotSent::Refused(error.to_string()));
+        }
+        Err(MutationError::Sent(error)) => return Err(lost(error.to_string())),
+        Err(MutationError::NotSent(error)) => {
+            return Err(match failed(client, error) {
+                ReadError::Wait(state) => ReviewNotSent::Wait(state),
+                ReadError::Permanent(reason) => ReviewNotSent::Refused(reason),
+            });
+        }
+    };
+    let review = answer
+        .data
+        .as_ref()
+        .map(|data| &data["addPullRequestReview"]["pullRequestReview"])
+        .filter(|review| !review.is_null());
+    let Some(review) = review else {
+        let refused = answer.errors.first().is_some_and(|error| {
+            error
+                .kind
+                .as_deref()
+                .is_some_and(|kind| REFUSING_TYPES.contains(&kind))
+        });
+        let reason = first_error(&answer.errors, || format!("{pr} got no review"));
+        return Err(if refused {
+            ReviewNotSent::Refused(reason)
+        } else {
+            lost(reason)
+        });
+    };
+    let state = serde_json::from_value::<ReviewState>(review["state"].clone()).ok();
+    let commit = review["commit"]["oid"].as_str();
+    match (state.and_then(event_of_state), commit) {
+        (Some(took), Some(commit)) if took == event => Ok(SendOutcome::Sent {
+            commit: commit.to_owned(),
+            at: serde_json::from_value(review["submittedAt"].clone()).ok(),
+            left_at,
+        }),
+        _ => Err(lost(format!(
+            "GitHub's answer does not say the review was taken: {review}"
+        ))),
+    }
+}
+
+/// GraphQL's `PullRequestReviewEvent` word for `event`.
+fn graphql_event(event: ReviewEvent) -> &'static str {
+    match event {
+        ReviewEvent::Approve => "APPROVE",
+        ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+        ReviewEvent::Comment => "COMMENT",
+    }
 }

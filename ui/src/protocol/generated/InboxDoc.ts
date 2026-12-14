@@ -16,6 +16,8 @@ import type { PlanVerdictOfUser } from "./PlanVerdictOfUser";
 import type { QuestionId } from "./QuestionId";
 import type { RepoSetup } from "./RepoSetup";
 import type { RequestType } from "./RequestType";
+import type { ReviewAnswer } from "./ReviewAnswer";
+import type { ReviewThread } from "./ReviewThread";
 import type { RowChoice } from "./RowChoice";
 import type { Source } from "./Source";
 import type { Timestamp } from "./Timestamp";
@@ -165,6 +167,39 @@ runAfter?: boolean,
  * answer. Absent: the desktop's.
  */
 via?: DeviceName, 
+/**
+ * When the HUD wrote it.
+ */
+at: Timestamp, 
+/**
+ * When Jarvis took it.
+ */
+doneAt: Timestamp | null, 
+/**
+ * Jarvis's note.
+ */
+note: string | null, } | { "kind": "reviewAnswer", 
+/**
+ * The card answered.
+ */
+question: QuestionId, 
+/**
+ * The card's `askedAt`, so a card asked again never inherits an old answer.
+ */
+questionAskedAt: Timestamp, 
+/**
+ * What the user answered.
+ */
+answer: ReviewAnswer, 
+/**
+ * The review's text: a change request and a comment need one, an approval may have
+ * one.
+ */
+body: string | null, 
+/**
+ * The review's line comments.
+ */
+threads: Array<ReviewThread>, 
 /**
  * When the HUD wrote it.
  */
@@ -499,6 +534,12 @@ dropQuestions?: boolean,
  * GitHub write. Absent: false.
  */
 remove?: boolean, 
+/**
+ * APPROVE n on the Reviews batch (the Review desk, Task 15, `lane_approval`): ask the
+ * confirm card over the fast lane's rows that wait for it; it goes alone. Absent:
+ * false.
+ */
+approveLane?: boolean, 
 /**
  * When the HUD wrote it.
  */

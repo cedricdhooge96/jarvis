@@ -523,6 +523,27 @@ impl HeardWaits {
         (BatchResults(sender), Self(heard))
     }
 
+    /// The Items' waits and the work's outcomes heard since the last call, each in order; any
+    /// other message is passed over.
+    pub(crate) fn heard(
+        &mut self,
+    ) -> (
+        Vec<(ItemId, Option<StartWait>)>,
+        Vec<crate::domain::WorkOutcome>,
+    ) {
+        let (mut waits, mut outcomes) = (Vec::new(), Vec::new());
+        while let Ok(message) = self.0.try_recv() {
+            match message {
+                Inbound::Engine(EngineMessage::Waits { item, wait }) => waits.push((item, wait)),
+                Inbound::Engine(EngineMessage::WorkResult(result)) => {
+                    outcomes.push(result.outcome);
+                }
+                _ => {}
+            }
+        }
+        (waits, outcomes)
+    }
+
     /// The Items' waits heard since the last call, in order; any other message is passed over.
     pub(crate) fn waits(&mut self) -> Vec<(ItemId, Option<StartWait>)> {
         let mut waits = Vec::new();

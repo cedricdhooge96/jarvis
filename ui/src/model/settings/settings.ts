@@ -67,6 +67,8 @@ export type Setting = {
   origin?: SetupOrigin;
   /** A Setup row's: where the value Reset goes back to comes from (the layer below), for a row whose parts each say where they come from (the Review group). */
   fallbackOrigin?: SetupOrigin;
+  /** A line under the row that says a rule of its value (where a Review request flow's write may go to Automatic). */
+  note?: string;
   /** A remote tab's step 2 rater: it may lower it, never raise it (the engine's `raises_the_rater`). */
   lowerOnly?: boolean;
   /** A value with no layer below it to go back to (a user flow's, D24): no Reset, no Use default. */

@@ -8,11 +8,13 @@ import type { HostCandidate } from "./protocol/generated/HostCandidate";
 import type { HostState } from "./protocol/generated/HostState";
 import type { HostView } from "./protocol/generated/HostView";
 import type { AssetMeta } from "./protocol/generated/AssetMeta";
+import type { ReviewItemView } from "./protocol/generated/ReviewItemView";
+import type { RoundView } from "./protocol/generated/RoundView";
 import type { InboxEntry } from "./protocol/generated/InboxEntry";
 import type { MachineResources } from "./protocol/generated/MachineResources";
 import { fixedClock } from "./store/clock";
 import type { GatewayView } from "./protocol/generated/GatewayView";
-import { base64ToBytes, FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
+import { base64ToBytes, FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type FixtureReviewRequest, type RepoFacts } from "./transport/fixture";
 import { flowCase } from "./transport/fixtureViews";
 import type { RepoChoice } from "./protocol/generated/RepoChoice";
 import type { ShellApi } from "./transport/shell";
@@ -59,6 +61,8 @@ export type DevHook = {
   setIssues(issues: Record<string, FixtureIssue[]>): void;
   /** The project boards `source.preview` reads, by `owner/number` (`FixtureTransport.setBoards`): New batch's preview reads them. */
   setBoards(boards: Record<string, FixtureBoard>): void;
+  /** The open PRs that request the user's review (`FixtureTransport.setReviewRequests`): the Reviews source's preview reads them. */
+  setReviewRequests(requests: FixtureReviewRequest[]): void;
   /** What holds work now, as the engine's `holds_now` derives it (`FixtureTransport.setHolds`): board 5.16's list reads it. */
   setHolds(holds: HoldLine[]): void;
   /** What the sweep found on each machine (`FixtureTransport.setResources`, bounded resources): board 3.13's panel reads it; null leaves it out. */
@@ -67,8 +71,12 @@ export type DevHook = {
   setCallHolds(holds: CallHold[]): void;
   /** The Items whose start is in flight (`FixtureTransport.setStartsInFlight`, Ruling R14): a start that landed leaves it. */
   setStartsInFlight(items: string[]): void;
+  /** Review items' views as the engine derives them (`FixtureTransport.setReviewViews`, the Review desk): the desk's parts read them. */
+  setReviewViews(views: Record<string, Partial<ReviewItemView>>): void;
   /** The Items whose rating is sent (`FixtureTransport.setRatingsInFlight`, Ruling R48): an answer that landed leaves it. */
   setRatingsInFlight(items: string[]): void;
+  /** Each Reviews batch's newest round (`FixtureTransport.setRounds`, the Review desk): its chip counts it. */
+  setRounds(rounds: Record<string, RoundView>): void;
   /** Sets Items' step strips as the engine derives them (`FixtureTransport.setStrips`): board 5.14's strip of a flow reads them. */
   setStrips(strips: Record<string, StepStrip>): void;
   /** What each `flows.save` answers from now on (`FixtureTransport.setFlowsSave`): a PR, the write guard's lines, or the engine's refusal. */
@@ -176,6 +184,7 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     take: (entries) => transport.take(entries),
     setIssues: (issues) => transport.setIssues(issues),
     setBoards: (boards) => transport.setBoards(boards),
+    setReviewRequests: (requests) => transport.setReviewRequests(requests),
     setHolds: (holds) => transport.setHolds(holds),
     setResources: (resources) => transport.setResources(resources),
     setCallHolds: (holds) => transport.setCallHolds(holds),
@@ -184,7 +193,9 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     setReply: ({ kind, outcome, match }) => transport.setReply(kind, outcome, match),
     setFlowCase: (name) => transport.setFlows(flowCase(name)),
     setStartsInFlight: (items) => transport.setStartsInFlight(items),
+    setReviewViews: (views) => transport.setReviewViews(views),
     setRatingsInFlight: (items) => transport.setRatingsInFlight(items),
+    setRounds: (rounds) => transport.setRounds(rounds),
     putAsset: ({ meta, base64 }) => {
       void transport.putAsset(meta, base64ToBytes(base64), `dev-asset-${meta.id}`);
     },

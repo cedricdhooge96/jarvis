@@ -16,7 +16,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
-use super::board::IssueKey;
 use super::brainstorm::{self, BRAINSTORM_DONE};
 use super::claim::claimed_since;
 use super::commands::{OWNER_SKIP, stop_live};
@@ -24,7 +23,7 @@ use super::design::has_pick;
 use super::flow_step::FlowStep;
 use super::follow::{MERGED, MERGED_ON_GITHUB, MERGED_SHOWN, PR_CLOSED};
 use super::hold::{answered, held_by_the_batch};
-use super::ids::{InboxId, ItemId, QuestionId};
+use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Class, Item, ItemNumber, WorkerState, has_live_worker};
 use super::pr_merge::CHERRY_PICK_MERGED;
@@ -37,6 +36,7 @@ use super::request::RequestNumber;
 use super::research::{RESEARCH_DONE, has_report};
 use super::rules::{RatingSubject, Work, branch_start_of, take_back_start};
 use super::step_strip::keep_step;
+use super::take_over;
 use super::worker;
 use super::worker::Role;
 
@@ -55,6 +55,11 @@ pub(super) const FROM_THE_HUD: &str = "hud";
 
 /// `fresh` (a board's first state) with what it keeps of `live`:
 ///
+/// - **A review item** (both modes, the Review desk): the live one stays whole, its read, its
+///   verdict and its history; only what the newer hit says the PR is (head, base, draft, title,
+///   fork state) is taken (`board::carry_review`). One that ended and comes back
+///   ([`back_from_its_end`]) is a fresh review item that waits for its Start card
+///   ([`review_listed_again`]).
 /// - **Ratings.** A live Item with a `tier` keeps `type`, `tier`, `track`, `tldr`, `links`,
 ///   `history`, `ratedAt`, `ratedHash` and `rating` when its new Class is `in-review` or
 ///   `resume`; or when it has a `ratedHash` and `hashes` has no entry for it (nothing was
@@ -125,6 +130,7 @@ pub(crate) fn carry(
     parked: &BTreeSet<ItemId>,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     mode: CarryMode,
+    now: &Timestamp,
 ) -> HudState {
     let live = &*taken_back_by_a_new_run(live, mode);
     // The connected repositories and their Setups outlive any Run: no board read changes them.
@@ -146,6 +152,16 @@ pub(crate) fn carry(
         let Some(was) = live.items.get(id) else {
             continue;
         };
+        // A review item is never rated and holds what it read in its review: the rules below,
+        // made for issues, would drop it.
+        let (row_class, row_next) = (item.class, item.next.clone());
+        if super::board::carry_review(item, was) {
+            if back_from_its_end(was, mode) {
+                review_listed_again(item, row_class, row_next, now);
+            }
+            carried.insert(id.clone());
+            continue;
+        }
         if first_start_again(item, was, mode) {
             started_again.insert(id.clone());
         }
@@ -404,6 +420,60 @@ fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
         item.class = Class::Todo;
     }
     again
+}
+
+/// Whether review item `was`, which the search lists, ended and comes back as a fresh review
+/// item. A new batch takes back every ended one: the closed batch skipped them unanswered. The
+/// live batch takes back only one that ended on GitHub (closed, or the request withdrawn) and
+/// that the search dropped since: the user's own skip stays ended, and a search that lags
+/// behind a PR's end would otherwise end and revive it at every poll.
+fn back_from_its_end(was: &Item, mode: CarryMode) -> bool {
+    let ended = matches!(was.class, Class::Done | Class::Skipped);
+    ended
+        && match mode {
+            CarryMode::NewBatch => true,
+            CarryMode::Live => was
+                .requested_review
+                .as_ref()
+                .is_some_and(|review| review.pr_ended && review.unlisted),
+        }
+}
+
+/// An ended review item the search lists again, at `now`: it takes its row's Class and `next`,
+/// no Worker, no end mark and a first start again. Its read and the user's verdict stay, as
+/// history. What acted for the old request goes: its Start and its cards' listing, a take over
+/// ([`take_over::dropped`], with its line), a send confirmed or not sent and the lane's
+/// outcome, and the route a take over's Worker climbed. So nothing reads, sends or pushes
+/// before a new Start and a new answer of the user.
+pub(crate) fn review_listed_again(
+    item: &mut Item,
+    class: Class,
+    next: Option<String>,
+    now: &Timestamp,
+) {
+    if item
+        .requested_review
+        .as_ref()
+        .is_some_and(|review| review.taken_over.is_some())
+    {
+        take_over::dropped(item, take_over::LISTED_AGAIN, now);
+    }
+    item.class = class;
+    item.next = next;
+    item.worker = None;
+    item.left_blocked = false;
+    item.route = None;
+    item.tier = None;
+    forget_the_run(item);
+    if let Some(review) = item.requested_review.as_mut() {
+        review.started = None;
+        review.listed_at = None;
+        review.connect = None;
+        review.pending_send = None;
+        review.unsent = None;
+        review.lane_outcome = None;
+        review.pr_ended = false;
+    }
 }
 
 /// `item` with no copy of a flow and none of that copy's marks (its Ask me card's held work, its
@@ -828,9 +898,12 @@ pub(crate) fn to_rate(state: &HudState, parked: &BTreeSet<ItemId>) -> Vec<Work> 
 }
 
 /// Whether `item` is one [`to_rate`] rates, the parked set aside: `todo`, `resume` or
-/// `in-review`, with no `tier`, no live Worker, and not waiting for its clone (P5-R38).
+/// `in-review`, with no `tier`, no live Worker, not waiting for its clone (P5-R38), and no
+/// review item.
 fn wants_a_rating(item: &Item) -> bool {
-    item.class.takes_a_rating()
+    // No token before Start: a review item is never rated (the Review desk's anti-goal 6).
+    !super::review_items::is_review_item(item)
+        && item.class.takes_a_rating()
         && item.tier.is_none()
         && !has_live_worker(item)
         // P5-R38: a rating needs the clone; the Item waits for it first.
@@ -887,10 +960,8 @@ pub(crate) fn rating_in_flight(
 fn subject_of(item: &Item) -> Option<RatingSubject> {
     let repo = item.repo_name()?;
     match &item.n {
-        ItemNumber::Int(number) => Some(RatingSubject::Issue(IssueKey {
-            repo,
-            number: *number,
-        })),
+        // Through `issue_key`, the one seam: a review item's number is a PR's.
+        ItemNumber::Int(_) => item.issue_key().map(RatingSubject::Issue),
         ItemNumber::Text(_) => Some(RatingSubject::Request {
             repo,
             number: RequestNumber::of(&item.n)?,
@@ -1007,7 +1078,7 @@ mod tests {
     use super::examples::{hash, item, question, rated, request, state};
     use super::{
         CarryMode, OWNER_SKIP, carry, keep_worker, merged_in_the_batch, skipped_by_the_owner,
-        to_rate,
+        subject_of, to_rate,
     };
     use crate::domain::examples::{at, cell, item_id};
     use crate::domain::flow_step::FlowStep;
@@ -1023,6 +1094,77 @@ mod tests {
         Class, HudState, IssueKey, Item, ItemId, QuestionId, RepoName, TextHash, Tier, Worker,
         WorkerState,
     };
+
+    /// A review item's `n` is a PR's number (the Review desk): it is never rated as an issue,
+    /// so no token goes to it through the rating before its Start.
+    #[test]
+    fn a_review_item_has_no_rating_subject() {
+        let mut review = item("acme/api", 482, "in-review");
+        review.requested_review = Some(
+            serde_json::from_value(serde_json::json!({"author": "dependabot[bot]",
+                "authorIsBot": true, "createdAt": "2026-12-06T08:12:00.000Z",
+                "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5", "base": "main",
+                "draft": false}))
+            .unwrap(),
+        );
+        assert_eq!(subject_of(&review), None);
+    }
+
+    /// A review item of `acme/api` 482 at `class`, with the user's comment as its verdict.
+    fn review_item(class: &str) -> Item {
+        let mut review = item("acme/api", 482, class);
+        review.requested_review = Some(
+            serde_json::from_value(serde_json::json!({"author": "teammate-a",
+                "authorIsBot": false, "createdAt": "2026-12-06T08:12:00.000Z",
+                "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5", "base": "main",
+                "draft": false, "verdict": {"event": "comment",
+                "commit": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+                "at": "2026-12-06T09:00:00.000Z"}}))
+            .unwrap(),
+        );
+        review
+    }
+
+    /// A PR a closed Reviews batch skipped ("batch closed") and a new Reviews batch lists is in
+    /// review again: the new batch takes its row's Class and `next`, and the item keeps its
+    /// review, the user's verdict too. Read again in the same batch, an ended item stays
+    /// ended.
+    #[test]
+    fn a_review_item_a_closed_batch_skipped_is_in_review_in_a_new_batch() {
+        let mut skipped = review_item("skipped");
+        skipped.next = Some("batch closed".to_owned());
+        let live = state(vec![("acme-api-482", skipped.clone())], vec![]);
+        let fresh = || {
+            let mut row = review_item("in-review");
+            row.requested_review.as_mut().unwrap().verdict = None;
+            state(vec![("acme-api-482", row)], vec![])
+        };
+        let carried = |mode| {
+            carry(
+                fresh(),
+                &live,
+                &hashes(&[]),
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
+            )
+            .items[&item_id("acme-api-482")]
+                .clone()
+        };
+
+        let again = carried(CarryMode::NewBatch);
+        assert_eq!(again.class, Class::InReview);
+        assert_eq!(again.next, None);
+        assert_eq!(
+            again.requested_review.as_ref().unwrap().verdict,
+            skipped.requested_review.as_ref().unwrap().verdict
+        );
+
+        let same = carried(CarryMode::Live);
+        assert_eq!(same.class, Class::Skipped);
+        assert_eq!(same.next.as_deref(), Some("batch closed"));
+    }
 
     /// A Worker in `state`, as the engine stores one it started.
     fn worker(state: WorkerState) -> Worker {
@@ -1090,6 +1232,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let id = QuestionId::new("1793534400000-request-r1-draft").unwrap();
             assert_eq!(kept.questions.get(&id), Some(&draft), "{mode:?}");
@@ -1114,6 +1257,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(kept.repos, live.repos, "{mode:?}");
         }
@@ -1141,6 +1285,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")],
@@ -1156,6 +1301,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&changed, "acme-demo-7"), None, "the text changed");
         assert!(changed.items[&item_id("acme-demo-7")].history.is_empty());
@@ -1191,6 +1337,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].route,
@@ -1214,6 +1361,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")].route,
@@ -1251,6 +1399,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(kept.items[&item_id("acme-demo-7")].checked_ignored, found());
         }
@@ -1277,6 +1426,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].plan,
@@ -1300,6 +1450,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 kept.items[&item_id("acme-demo-7")].plan,
@@ -1330,6 +1481,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!((&item.plan, &item.worker), (&was.plan, &was.worker));
@@ -1361,6 +1513,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let plan = carried.items[&item_id("acme-demo-7")].plan.clone().unwrap();
             assert_eq!(
@@ -1394,6 +1547,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
 
         let item = &kept.items[&item_id("acme-demo-7")];
@@ -1438,6 +1592,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(tier_of(&kept, "acme-demo-7"), kept_tier, "{word} {mode:?}");
                 let rated_again: Vec<Work> = to_rate(&kept, &BTreeSet::new());
@@ -1473,6 +1628,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let it = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(it.class, Class::CherryPick, "{mode:?}");
@@ -1509,6 +1665,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let it = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(it.class, Class::Blocked, "{mode:?}");
@@ -1557,6 +1714,7 @@ mod tests {
                 &parked,
                 &BTreeMap::new(),
                 mode,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             assert_eq!(
                 tier_of(&kept, "acme-demo-7"),
@@ -1615,6 +1773,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), Some(cell("c3/medium")));
         assert_eq!(tier_of(&kept, "acme-demo-8"), Some(cell("c2/medium")));
@@ -1647,6 +1806,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(
                     kept.items[&item_id("acme-demo-7")],
@@ -1674,6 +1834,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(item.class, Class::Resume, "{ended:?}");
@@ -1711,6 +1872,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             if kept_it {
@@ -1732,6 +1894,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!((item.class, &item.pr), (Class::Todo, &None));
@@ -1755,6 +1918,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 assert_eq!(
                     kept.items[&item_id("acme-demo-7")].start_taken_back_at,
@@ -1809,6 +1973,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeMap::new(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let item = &kept.items[&item_id("acme-demo-7")];
             assert_eq!(item.class, class, "{read}: the row's Class");
@@ -1834,6 +1999,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")].worker,
@@ -1863,6 +2029,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let item = &kept.items[&item_id("acme-demo-7")];
         assert_eq!(
@@ -1984,6 +2151,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), None);
         assert_eq!(question_ids(&kept), Vec::<&str>::new());
@@ -2014,6 +2182,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             kept.items[&item_id("acme-demo-7")],
@@ -2048,6 +2217,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(tier_of(&kept, "acme-demo-7"), Some(cell("c2/high")));
     }
@@ -2099,6 +2269,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
 
         assert_eq!(tier_of(&kept, "acme-demo-7"), None, "rated again");
@@ -2110,6 +2281,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         assert_eq!(
             question_ids(&unchanged),
@@ -2144,6 +2316,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let ids: Vec<&str> = kept.items.keys().map(ItemId::as_str).collect();
         assert_eq!(ids, ["acme-demo-7", "acme-demo-req-1"]);
@@ -2196,6 +2369,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let ids: Vec<&str> = kept.items.keys().map(ItemId::as_str).collect();
         assert_eq!(ids, ["acme-demo-7"]);
@@ -2286,6 +2460,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeMap::new(),
             mode,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         kept.items[&item_id("acme-demo-7")].clone()
     }
@@ -2652,6 +2827,7 @@ mod tests {
                     &BTreeSet::new(),
                     &BTreeMap::new(),
                     mode,
+                    &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
                 );
                 let it = &next.items[&item_id("acme-demo-7")];
                 assert_eq!(

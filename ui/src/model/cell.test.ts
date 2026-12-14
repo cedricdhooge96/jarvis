@@ -778,3 +778,65 @@ describe("Jarvis relays the QA verdict (issue #30)", () => {
     expect(cellFacts({ ...base, id: "acme-demo-2" as ItemId }, sources)).toMatchObject({ relaying: false, hostDown: false });
   });
 });
+
+// The Review desk (board R.0): a review item's words, which its desk row shows.
+describe("cellState: a review item", () => {
+  const HEAD = "a".repeat(40);
+  const requested = { author: "teammate-a", authorIsBot: false, createdAt: "2026-12-01T09:00:00Z", head: HEAD, base: "main", draft: false };
+  const review: Pick<Item, "class" | "worker" | "pr" | "next" | "requestedReview"> = { class: "in-review", worker: null, pr: null, next: "", requestedReview: requested };
+  const view = (more: Partial<NonNullable<CellFacts["review"]>> = {}): CellFacts["review"] => ({ reading: false, ...more });
+
+  test("a reading review item reads TODO · READING", () => {
+    expect(cellState(review, facts({ review: view({ reading: true }) }))).toEqual(state("TODO", "READING"));
+  });
+
+  test("a review item with a card reads REVIEW?", () => {
+    expect(cellState(review, facts({ asks: ["review"], review: view() }))).toEqual(state("REVIEW?"));
+    expect(cellGroup("REVIEW?")).toBe("needs-you");
+  });
+
+  test("a deep review reads WORKING · DEEP REVIEW", () => {
+    const deep = { ...review, requestedReview: { ...requested, deep: { head: HEAD, state: "running" as const, worktree: "gh-324-deep" } } };
+    expect(cellState(deep, facts({ review: view() }))).toEqual(state("WORKING", "DEEP REVIEW"));
+  });
+
+  test("after a change request it reads WAITING FOR · @login", () => {
+    expect(cellState(review, facts({ review: view({ waitsFor: "teammate-a" }) }))).toEqual(state("WAITING FOR", "@teammate-a"));
+  });
+
+  test("after an approval it reads the followed PR's words (WAITING FOR · CI, MERGE?, MERGED)", () => {
+    const approved = { ...review, requestedReview: { ...requested, approvedHead: HEAD }, pr: pr(["ok", "run", "ok", "na"], "ci") };
+    // The checks run: CI's own wait, whoever the engine names.
+    expect(cellState({ ...approved, pr: pr(["ok", "run", "ok", "na"]) }, facts({ review: view() }))).toEqual(state("WAITING FOR", "CI"));
+    // Jarvis runs nothing on a review item's CI: its checks that run are CI's wait too, never PR · CI.
+    expect(cellState(approved, facts({ review: view() }))).toEqual(state("WAITING FOR", "CI"));
+    expect(cellState(approved, facts({ asks: ["merge"], review: view() }))).toEqual(state("MERGE?"));
+    expect(cellState({ ...approved, class: "done" }, facts({ review: view() }))).toEqual(state("MERGED"));
+  });
+
+  test("after an approval, red checks are the author's move, not CI's wait", () => {
+    const red = { ...review, requestedReview: { ...requested, approvedHead: HEAD }, pr: pr(["ok", "red", "ok", "na"], "you") };
+    expect(cellState(red, facts({ review: view() }))).toEqual(state("WAITING FOR", "@teammate-a"));
+    const bot = { ...red, requestedReview: { ...red.requestedReview, author: "dependabot[bot]" } };
+    expect(cellState(bot, facts({ review: view() }))).toEqual(state("WAITING FOR", "@dependabot"));
+    // The user's own move with the checks passed keeps the followed PR's word, never CI's wait.
+    expect(cellState({ ...red, pr: pr(["ok", "ok", "ok", "na"], "you") }, facts({ review: view() })).sub).not.toBe("CI");
+  });
+
+  test("a review item that waits on no one reads TODO", () => {
+    expect(cellState(review, facts({ review: view() }))).toEqual(state("TODO"));
+  });
+
+  test("a taken-over review item reads as any Item: WORKING · FIXING", () => {
+    const taken = { ...review, requestedReview: { ...requested, takenOver: { at: "2026-12-01T10:00:00Z", head: HEAD } }, worker: ON_HOST, pr: pr(["ok", "red", "ok", "na"]) };
+    expect(cellState(taken, facts({ review: view() }))).toEqual(state("WORKING", "FIXING"));
+  });
+
+  test("cellFacts reads the engine's review view", () => {
+    const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false, relaying: new Set<never>() };
+    const base = { id: "acme-api-482" as ItemId, next: "", worker: null, pr: null };
+    expect(cellFacts({ ...base, review: { opened: true, reading: true, draftStale: false, headInFork: false } }, sources).review).toEqual({ reading: true });
+    expect(cellFacts({ ...base, review: { opened: true, reading: false, waitsFor: "teammate-a", draftStale: false, headInFork: false } }, sources).review).toEqual({ reading: false, waitsFor: "teammate-a" });
+    expect(cellFacts(base, sources).review).toBeUndefined();
+  });
+});

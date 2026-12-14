@@ -45,6 +45,7 @@ fn apply_with(
 
 fn qa_work(url: &str) -> Work {
     Work::Qa {
+        target: crate::domain::qa_port::QaFor::Item,
         item: item_id(ITEM),
         url: url.to_owned(),
         sha: SHA.to_owned(),
@@ -72,6 +73,7 @@ fn landed(outcome: QaOutcome) -> WorkResult {
     result(
         START,
         WorkOutcome::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             url: URL.to_owned(),
             sha: SHA.to_owned(),
@@ -504,7 +506,7 @@ fn a_guarded_escalation_keeps_the_open_qa_question() {
         &mut next,
         (crate::domain::routing::Trigger::Blocked, "tests are red"),
         &now(),
-        true,
+        (true, &asked),
     );
 
     assert_eq!(work.work, Vec::<Work>::new());

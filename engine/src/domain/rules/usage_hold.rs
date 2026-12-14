@@ -1,7 +1,8 @@
 //! The usage hold rule for one-shot calls (final review I2; spec §5.4: "ratings obey the usage
 //! rules", §10 rule 9: one-shot calls "obey the usage rules"): above `holdAbove` of either usage
 //! window a rating, the plan reviewer, the QA author, the review, the design check, the setup
-//! call and an issue draft wait, as starts do (`dispatch::window_room`, [`Held::Usage`]).
+//! call, an issue draft, a review item's quick read, its deep review and the deep review's
+//! automated QA run wait, as starts do (`dispatch::window_room`, [`Held::Usage`]).
 //!
 //! - [`one_shot_call`] is the table: an exhaustive `match`, so a new `Work` kind does not compile
 //!   until it is ruled on. A start is not here (the dispatch's window rule holds it), nor a read
@@ -24,10 +25,11 @@
 //!   reports the limit (`BLOCKED: usage limit`, [`reports_the_limit`]) is resumed after the
 //!   reset ([`held_until_reset`]), with no On Hold proposal and no escalation.
 //! - The token budget (issue #96, `domain::token_budget`): a call that opens a step (a rating,
-//!   the QA author, the review: [`opens_step`]) is also held while the five-hour window is above
-//!   `100 - cost`, `cost` being the step's typical cost in percent of the window ([`budget_hold`]),
-//!   in the same words at that threshold. It holds one call, not all: each held call is judged
-//!   by itself and goes out once no hold applies to it, at the latest at the window's reset.
+//!   the QA author, the review, the quick read: [`opens_step`]) is also held while the
+//!   five-hour window is above `100 - cost`, `cost` being the step's typical cost in percent of
+//!   the window ([`budget_hold`]), in the same words at that threshold. It holds one call, not
+//!   all: each held call is judged by itself and goes out once no hold applies to it, at the
+//!   latest at the window's reset.
 //!   Starts of Workers and Agents are held by the dispatch's window rule the same way
 //!   (`dispatch::start_step`).
 //! - The write guard does not change the rule: the calls it lets run (the ratings, the design
@@ -59,12 +61,15 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReviewPlan { .. }
         | Work::Qa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::RunReview { .. }
         | Work::AskFreshAgent { .. }
         | Work::RunOwnReview { .. }
         | Work::DesignCheck { .. }
         | Work::ReadSetup { .. }
-        | Work::DraftIssue { .. } => true,
+        | Work::DraftIssue { .. }
+        | Work::QuickRead { .. }
+        | Work::DeepReview { .. } => true,
         Work::Dispatch { .. }
         | Work::ServeQa { .. }
         | Work::StopQa { .. }
@@ -91,11 +96,13 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
         | Work::ReadFlowFile { .. }
+        | Work::ReadChanges { .. }
         | Work::PurgeLog { .. }
         | Work::Push { .. }
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }
@@ -112,13 +119,15 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::HoldCard { .. }
         | Work::DeleteBranch { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
         | Work::ReadAccess { .. }
         | Work::CleanUp { .. }
         | Work::FetchBase { .. }
-        | Work::PushShots { .. } => false,
+        | Work::PushShots { .. }
+        | Work::DropPrRef { .. } => false,
     }
 }
 
@@ -273,15 +282,17 @@ pub(crate) fn hit_the_limit(what: &str) -> String {
 pub(crate) const HIT_THE_LIMIT: &str = " hit the usage limit: it runs again after the reset";
 
 /// The step a one-shot `work` opens, for the token budget's rule (issue #96): a rating (step
-/// 2), the QA author (10) and the review (9). A call that goes on inside a step that began (the
-/// plan reviewer, the automated QA run, the design check) opens none, and neither does a call
-/// of no step (the setup call, an issue draft, an Own step's).
+/// 2), the QA author (10), the review (9) and a review item's quick read (V1). A call that goes
+/// on inside a step that began (the plan reviewer, the automated QA run, the design check)
+/// opens none, and neither does a call of no step (the setup call, an issue draft, an Own
+/// step's).
 #[must_use]
 fn opens_step(work: &Work) -> Option<BuiltInStep> {
     match work {
         Work::Rate { .. } => Some(BuiltInStep::Rate),
         Work::Qa { .. } => Some(BuiltInStep::Qa),
         Work::RunReview { .. } => Some(BuiltInStep::Review),
+        Work::QuickRead { .. } => Some(BuiltInStep::QuickRead),
         _ => None,
     }
 }
@@ -297,10 +308,20 @@ fn budget_hold(
     work: &Work,
     now: &Timestamp,
 ) -> Option<(u8, Timestamp)> {
+    step_budget_hold(state, rules, opens_step(work)?, now)
+}
+
+/// [`budget_hold`] of a call that opens `step`.
+fn step_budget_hold(
+    state: &HudState,
+    rules: UsageRules,
+    step: BuiltInStep,
+    now: &Timestamp,
+) -> Option<(u8, Timestamp)> {
     if rules.off() {
         return None;
     }
-    let threshold = token_budget::hold_threshold(state, opens_step(work)?)?;
+    let threshold = token_budget::hold_threshold(state, step)?;
     let window = state.workspace.usage.as_ref()?.five_hour.as_ref()?;
     (window.resets_at.epoch_millis() > now.epoch_millis()
         && window
@@ -308,6 +329,21 @@ fn budget_hold(
             .as_f64()
             .is_some_and(|percent| percent > f64::from(threshold)))
     .then(|| (threshold, window.resets_at.clone()))
+}
+
+/// Whether a hold applies now to a one-shot call that opens `step` in `state` at `now`, its
+/// rules `inbox`'s: the rule's or the limit's ([`call_hold`]), or the token budget's
+/// ([`budget_hold`]). The executor reads it so a call that waited for its place runs only while
+/// [`held_for_usage`] would still send it.
+#[must_use]
+pub(crate) fn holds_step(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    step: BuiltInStep,
+    now: &Timestamp,
+) -> bool {
+    let rules = UsageRules::of_inbox(inbox);
+    call_hold(state, rules, now).is_some() || step_budget_hold(state, rules, step, now).is_some()
 }
 
 /// `patch`, a commit on `state` whose inbox is `inbox` (the patch's own docs over it, so a
@@ -388,10 +424,12 @@ pub(crate) fn held_for_usage(
     }
     passing.extend(wake.map(|at| Work::WakeAt { at }));
     patch.work = passing;
-    let released: Vec<Work> = released
+    let (released, unwanted): (Vec<Work>, Vec<Work>) = released
         .into_iter()
-        .filter(|work| still_wanted(&next, work))
-        .collect();
+        .partition(|work| still_wanted(&next, work));
+    for work in &unwanted {
+        crate::domain::deep_review::not_run(&mut next, work, now);
+    }
     patch.work.splice(0..0, released);
     if next != *state {
         patch.state = Some(next);

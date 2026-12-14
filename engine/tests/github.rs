@@ -25,9 +25,13 @@ use std::time::{Duration, Instant};
 
 use github_client::{TOKEN, client, client_with, guarded, options};
 use jarvis_engine::domain::IssueComment;
+use jarvis_engine::domain::PrKey;
 use jarvis_engine::domain::design_check::{ContentsRead, MAX_SHOT_BYTES, ShotSource, shot_source};
 use jarvis_engine::domain::pr_facts::{
     MergeMethod, Mergeable, PullRequestNode, ReviewDecision, Reviewer,
+};
+use jarvis_engine::domain::review_write::{
+    DiffSide, ReviewEvent, ReviewThread, SendError, SendOutcome,
 };
 use jarvis_engine::domain::{
     BackOff, CallKind, GithubState, IssueKey, IssueNodeId, IssueState, PrNodeId, PullRequestState,
@@ -43,6 +47,7 @@ use jarvis_engine::github::pr::{
     read_contents, read_pr, reopen_pull_request, reply_to_thread, request_reviews, resolve_thread,
     umbrella_children,
 };
+use jarvis_engine::github::pr::{ReviewNotSent, add_pull_request_review};
 use jarvis_engine::github::{
     GithubClient, GithubError, GithubOptions, Mutation, ReadError, RestReply, Token, TokenFuture,
     TokenSource, Url, read_issues, read_issues_of, read_rating_facts, read_scope,
@@ -51,10 +56,11 @@ use jarvis_engine::host::Hosts;
 use jarvis_engine::protocol::PROTOCOL_VERSION;
 use jarvis_engine::stdio::{Config, Sources};
 use jarvis_engine::store::{Clock as _, Store, SystemClock};
-use jarvis_engine::work::BoardRunner;
+use jarvis_engine::work::{BoardRunner, submit_review};
 use serde_json::{Value, json};
 use testkit::github::{
     FakeGithub, Resource as FakeResource, agents_fixtures_dir, fixture, prs_fixtures_dir,
+    reviews_fixtures_dir,
 };
 
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -2705,4 +2711,333 @@ async fn under_the_guard_the_drafts_create_sends_nothing() {
             .filter_map(|request| request.body)
             .any(|body| body["operationName"] == "CreateIssue")
     );
+}
+
+// Review desk Task 10: the review write. The fake serves the review fixtures, where acme/api#482
+// is a teammate's PR that asks the fake's viewer for a review.
+
+/// The head of acme/api#482 as the review fixtures serve it.
+const REVIEW_HEAD: &str = "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a";
+
+fn reviews_fake() -> FakeGithub {
+    let fake = FakeGithub::start().unwrap();
+    fake.serve_dir(&reviews_fixtures_dir()).unwrap();
+    fake
+}
+
+fn review_key() -> PrKey {
+    PrKey {
+        repo: RepoName::new("acme/api").unwrap(),
+        number: 482,
+        item: jarvis_engine::domain::ItemId::new("acme-api-482").unwrap(),
+    }
+}
+
+fn review_pr() -> PrNodeId {
+    PrNodeId::new("PR_acme_api_482")
+}
+
+/// Sends acme/api#482's review `event` at `commit` with `threads` through the client.
+async fn send_review(
+    client: &GithubClient,
+    (commit, event): (&str, ReviewEvent),
+    threads: &[ReviewThread],
+) -> Result<SendOutcome, SendError> {
+    submit_review(
+        client,
+        &review_key(),
+        &review_pr(),
+        (commit, event, false),
+        ("Looks right.", threads),
+    )
+    .await
+}
+
+/// The viewer's latest review of #482, as the fake holds it now.
+async fn my_latest_review(client: &GithubClient) -> Option<(String, String)> {
+    let node = read_pr(
+        client,
+        &RepoName::new("acme/api").unwrap(),
+        482,
+        CallKind::UserRead,
+    )
+    .await
+    .unwrap();
+    node.latest_reviews
+        .nodes
+        .iter()
+        .find(|review| {
+            review
+                .author
+                .as_ref()
+                .is_some_and(|author| author.login == "acme-demo")
+        })
+        .map(|review| {
+            (
+                format!("{:?}", review.state),
+                review.commit.as_ref().unwrap().oid.clone(),
+            )
+        })
+}
+
+/// Every review names the commit Jarvis read (`commitOID`), and the answer says where GitHub
+/// put it and when.
+#[tokio::test]
+async fn an_approval_carries_the_commit_it_read() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+
+    let sent = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[])
+        .await
+        .unwrap();
+
+    let SendOutcome::Sent { commit, at, .. } = sent else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(commit, REVIEW_HEAD);
+    assert!(at.is_some(), "GitHub's submittedAt");
+    let applied = fake.mutations();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0]["operationName"], "AddPullRequestReview");
+    assert_eq!(applied[0]["variables"]["commitOID"], REVIEW_HEAD);
+    assert_eq!(applied[0]["variables"]["event"], "APPROVE");
+    assert_eq!(applied[0]["variables"]["pullRequestId"], "PR_acme_api_482");
+    assert!(
+        !applied[0]["query"].as_str().unwrap().contains(REVIEW_HEAD),
+        "the values go as variables"
+    );
+}
+
+/// The head moved after the rules' read: the approval is not sent at all.
+#[tokio::test]
+async fn an_approve_on_a_moved_head_is_refused() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.push_head("acme/api", 482, &"5b".repeat(20)).unwrap();
+
+    let refused = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
+
+    assert_eq!(refused, Err(SendError::HeadMoved));
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+/// A line comment goes with its file, line and side.
+#[tokio::test]
+async fn a_review_carries_its_threads_with_line_and_side() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    let thread = ReviewThread {
+        path: "src/export.rs".to_owned(),
+        line: 3,
+        side: DiffSide::Right,
+        body: "The last row is dropped.".to_owned(),
+    };
+
+    let sent = send_review(
+        &client,
+        (REVIEW_HEAD, ReviewEvent::RequestChanges),
+        std::slice::from_ref(&thread),
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(sent, SendOutcome::Sent { .. }), "{sent:?}");
+    assert_eq!(
+        fake.mutations()[0]["variables"]["threads"],
+        json!([{"path": "src/export.rs", "line": 3, "side": "RIGHT",
+            "body": "The last row is dropped."}])
+    );
+    assert_eq!(
+        my_latest_review(&client).await,
+        Some(("ChangesRequested".to_owned(), REVIEW_HEAD.to_owned()))
+    );
+}
+
+/// Task 2 Step 2: a thread on a line outside the diff fails the whole review with GitHub's
+/// words, and nothing is posted.
+#[tokio::test]
+async fn a_thread_outside_the_diff_fails_the_whole_review() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    let outside = ReviewThread {
+        path: "README.md".to_owned(),
+        line: 50,
+        side: DiffSide::Right,
+        body: "Say this in the README.".to_owned(),
+    };
+
+    let refused = send_review(
+        &client,
+        (REVIEW_HEAD, ReviewEvent::Comment),
+        std::slice::from_ref(&outside),
+    )
+    .await;
+
+    assert_eq!(
+        refused,
+        Err(SendError::Refused("Line could not be resolved".to_owned()))
+    );
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+    assert_eq!(my_latest_review(&client).await, None);
+}
+
+/// Under the write guard the head is read and nothing is sent.
+#[tokio::test]
+async fn the_write_guard_sends_no_review() {
+    let fake = reviews_fake();
+    let client = guarded(&fake);
+
+    let held = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
+
+    assert_eq!(held, Ok(SendOutcome::Guarded));
+    assert_eq!(sent(&fake, "ProbePulls"), 1, "the head was read");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 0);
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+/// GitHub applied the review and its answer was lost: the send is told lost, and it is never
+/// tried again.
+#[tokio::test]
+async fn a_review_whose_answer_was_lost_is_not_sent_again() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.lose_next_answer_on("AddPullRequestReview");
+
+    let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
+
+    assert!(matches!(lost, Err(SendError::Lost { .. })), "{lost:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 1, "one try");
+    assert_eq!(fake.mutations().len(), 1, "GitHub holds it");
+}
+
+/// GitHub answered the mutation itself with a rate limit: the request left, and GitHub may
+/// have applied it before it limited the answer, so the send is lost and never tried again.
+#[tokio::test]
+async fn a_limit_answered_to_the_review_is_lost_and_sent_once() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.next_secondary_limit_on("AddPullRequestReview", Some(1));
+
+    let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
+
+    assert!(matches!(lost, Err(SendError::Lost { .. })), "{lost:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 1, "one try");
+}
+
+/// A 429 answered to the mutation alone is lost too: only a limit the client refused before
+/// sending is a wait.
+#[tokio::test]
+async fn a_limit_answered_to_the_mutation_is_lost() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.next_status_on(
+        "AddPullRequestReview",
+        429,
+        r#"{"message": "You have exceeded a secondary rate limit."}"#,
+    );
+
+    let lost = add_pull_request_review(
+        &client,
+        &review_pr(),
+        REVIEW_HEAD,
+        ReviewEvent::Approve,
+        ("", &[]),
+    )
+    .await;
+
+    assert!(matches!(lost, Err(ReviewNotSent::Lost { .. })), "{lost:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 1);
+}
+
+/// The client's own budget refuses the mutation before it leaves: a wait, and nothing reached
+/// GitHub.
+#[tokio::test]
+async fn a_review_the_budget_held_back_did_not_leave() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.set_remaining(FakeResource::Graphql, 0);
+    let _limited = rate_limit(&client, CallKind::UserRead).await;
+
+    let waited = add_pull_request_review(
+        &client,
+        &review_pr(),
+        REVIEW_HEAD,
+        ReviewEvent::Approve,
+        ("", &[]),
+    )
+    .await;
+
+    assert!(matches!(waited, Err(ReviewNotSent::Wait(_))), "{waited:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 0);
+}
+
+/// GitHub answered no review and an error with no type (or a type that does not say it
+/// refused): it may hold the review, so the send is lost, not refused.
+#[tokio::test]
+async fn a_null_review_with_an_untyped_error_is_lost() {
+    for errors in [
+        json!([{"message": "Something went wrong"}]),
+        json!([{"type": "INTERNAL", "message": "Something went wrong"}]),
+    ] {
+        let fake = reviews_fake();
+        let client = client(&fake);
+        fake.next_status_on(
+            "AddPullRequestReview",
+            200,
+            json!({"data": {"addPullRequestReview": null}, "errors": errors}).to_string(),
+        );
+
+        let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+
+        assert!(
+            matches!(lost, Err(SendError::Lost { .. })),
+            "{errors}: {lost:?}"
+        );
+    }
+}
+
+/// A null review with a refusing type is GitHub's refusal: its words.
+#[tokio::test]
+async fn a_null_review_with_a_refusing_type_is_refused() {
+    for kind in ["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND"] {
+        let fake = reviews_fake();
+        let client = client(&fake);
+        fake.next_status_on(
+            "AddPullRequestReview",
+            200,
+            json!({"data": {"addPullRequestReview": null},
+                "errors": [{"type": kind, "message": "No."}]})
+            .to_string(),
+        );
+
+        let refused = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+
+        assert_eq!(refused, Err(SendError::Refused("No.".to_owned())), "{kind}");
+    }
+}
+
+/// A Comment of a head that moved is not sent either: only a deep review's draft goes at the
+/// commit it reviewed.
+#[tokio::test]
+async fn a_comment_on_a_moved_head_is_refused_unless_drafted() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.push_head("acme/api", 482, &"5b".repeat(20)).unwrap();
+
+    let refused = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+    let drafted = submit_review(
+        &client,
+        &review_key(),
+        &review_pr(),
+        (REVIEW_HEAD, ReviewEvent::Comment, true),
+        ("The draft.", &[]),
+    )
+    .await;
+
+    assert_eq!(refused, Err(SendError::HeadMoved));
+    assert!(
+        matches!(drafted, Ok(SendOutcome::Sent { .. })),
+        "{drafted:?}"
+    );
+    assert_eq!(fake.mutations().len(), 1);
 }

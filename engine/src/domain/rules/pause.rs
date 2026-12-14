@@ -26,7 +26,8 @@
 //!   Board commit a restart awaits (that commit's `orphans` sends it, I4); a `resume` while not
 //!   paused is taken with [`NOT_PAUSED`].
 //! - Stop the agent (`stopAgent`, board 6.6) is `commands`': it drops the Item's held work
-//!   ([`drop_held`], the usage hold's and its Ask me card's too) and the Worker's open cards.
+//!   ([`drop_held`], the usage hold's and its Ask me card's too, but a deep review's) and the
+//!   Worker's open cards.
 
 use std::collections::BTreeMap;
 
@@ -39,6 +40,8 @@ use super::super::item::{Class, Item, has_live_worker};
 use super::super::plan_review::REVISE_LEAD;
 use super::super::planner::PLAN_SHORTEN;
 use super::super::question::{QaRun, Question};
+use super::super::review_items::IssueStep;
+use super::super::review_write::SendPhase;
 use super::super::worker_tools::TOOLS_LEAD;
 use super::super::workspace::Paused;
 use super::{Patch, Taking, Work, noted, taken};
@@ -84,6 +87,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::Qa { .. }
         | Work::ServeQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::Serve { .. }
         | Work::DesignCheck { .. }
         | Work::Rate { .. }
@@ -110,10 +114,17 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::HoldCard { .. }
         | Work::DeleteBranch { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
         | Work::Trust { .. }
         | Work::CleanUp { .. }
         | Work::FetchBase { .. }
-        | Work::PushShots { .. } => true,
+        | Work::PushShots { .. }
+        // A review item's quick read: a paid call.
+        | Work::QuickRead { .. }
+        // A deep review: paid calls, a worktree, and code run on the machine.
+        | Work::DeepReview { .. }
+        // A review others see: every review write waits for Resume.
+        | Work::SubmitReview { .. } => true,
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }
@@ -138,6 +149,9 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
         | Work::ReadFlowFile { .. }
+        // A review item's change facts: a GitHub read; its ref's delete at its end, local.
+        | Work::ReadChanges { .. }
+        | Work::DropPrRef { .. }
         | Work::PurgeLog { .. } => false,
     }
 }
@@ -185,9 +199,11 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::ReviewPlan { .. } => "reviews the plan",
         Work::Qa { .. } => "writes the QA plan",
         Work::ServeQa { .. } => "starts the QA server",
-        Work::RunQa { .. } => "runs automated QA",
+        Work::RunQa { .. } | Work::RunDeepQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
+        Work::QuickRead { .. } => "reads the PR",
+        Work::DeepReview { .. } => "runs the deep review",
         Work::Push { .. } => "pushes the branch",
         Work::OpenPr { .. } => "opens the PR",
         Work::Merge { .. } => "merges",
@@ -305,6 +321,8 @@ pub(crate) fn held_out(
     // An Item not yet started on a flow this commit deletes goes back to the proposal (D3,
     // Ruling R40), before any start freezes a flow.
     super::super::flow::back_to_proposals(state, inbox, &mut patch.state, &patch.inbox, now);
+    // First, so no later router holds a push and frees it once the PR is the user's to review.
+    super::pushes_held_for_review(state, &mut patch, now);
     if let Some(after) = patch.state.as_mut() {
         let starts: Vec<&ItemId> = patch
             .work
@@ -465,23 +483,37 @@ pub(super) fn hold_in(
 
 /// `state` with Item `id`'s held work dropped and its kept `next` forgotten: a skip, or Stop the
 /// agent, ends the step that waited. The stops of the held work go all the same, bare (no work
-/// after them, [`bare_stop`]): the row they stop still runs.
+/// after them, [`bare_stop`]): the row they stop still runs. A held deep review goes only when
+/// the Item `ends` (a skip), and fails then (`deep_review::not_run`).
 #[must_use]
-pub(crate) fn drop_held(state: &mut HudState, id: &ItemId) -> Vec<Work> {
+pub(crate) fn drop_held(
+    state: &mut HudState,
+    id: &ItemId,
+    now: &Timestamp,
+    ends: bool,
+) -> Vec<Work> {
+    // A deep review is no step of the agent: Stop the agent keeps it held, only an end drops it.
+    let goes = |work: &Work| {
+        work.item() == Some(id) && (ends || !super::super::deep_review::is_deep(work))
+    };
     // Its Ask me card goes too, with the work it holds (P4 Task 4).
     let asked = super::ask_me::drop_ask(state, id);
     // The usage hold's calls of the Item go too (final review I2): none carries a stop.
     let usage = &mut state.workspace.usage_held;
-    usage.held.retain(|work| work.item() != Some(id));
+    let (mut dropped, kept): (Vec<Work>, Vec<Work>) =
+        std::mem::take(&mut usage.held).into_iter().partition(goes);
+    usage.held = kept;
     usage.before.remove(id);
-    let Some(paused) = state.workspace.paused.as_mut() else {
-        return asked;
-    };
-    let (dropped, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut paused.held)
-        .into_iter()
-        .partition(|work| work.item() == Some(id));
-    paused.held = kept;
-    paused.before.remove(id);
+    if let Some(paused) = state.workspace.paused.as_mut() {
+        let (held, kept): (Vec<Work>, Vec<Work>) =
+            std::mem::take(&mut paused.held).into_iter().partition(goes);
+        paused.held = kept;
+        paused.before.remove(id);
+        dropped.extend(held);
+    }
+    for work in &dropped {
+        super::super::deep_review::not_run(state, work, now);
+    }
     let mut stops = asked;
     for stop in dropped.iter().filter_map(bare_stop) {
         if !stops.contains(&stop) {
@@ -533,6 +565,7 @@ pub(crate) fn take_pause(
 /// once, but an ended Item's ([`still_wanted`]); while not paused, taken with [`NOT_PAUSED`].
 pub(crate) fn take_resume(
     state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &InboxId,
     doc: &InboxDoc,
     taken_at: &Timestamp,
@@ -542,6 +575,8 @@ pub(crate) fn take_resume(
     };
     let mut next = state.clone();
     next.workspace.paused = None;
+    // A lane approval held through the pause is judged again: the pause can outlast the lane.
+    crate::domain::lane_approval::at_resume(&mut next, inbox, &paused.held, taken_at);
     for (item, was) in &paused.before {
         if let Some(item) = next.items.get_mut(item).filter(|item| {
             item.next
@@ -567,6 +602,14 @@ pub(crate) fn take_resume(
             }
         })
         .collect();
+    let unwanted: Vec<&Work> = paused
+        .held
+        .iter()
+        .filter(|work| !still_wanted(&next, work))
+        .collect();
+    for work in unwanted {
+        crate::domain::deep_review::not_run(&mut next, work, taken_at);
+    }
     Taking::Taken(Patch {
         state: Some(next),
         inbox: taken(id, doc, taken_at, None),
@@ -576,8 +619,14 @@ pub(crate) fn take_resume(
 }
 
 /// Whether held `work` is a start of an Item whose batch a restart resumed and whose Board
-/// commit is awaited (`batch.boardAwaited`): that commit hands it out (`orphans`), once.
+/// commit is awaited (`batch.boardAwaited`): that commit hands it out (`orphans`), once. A held
+/// review send waits for that commit too, and is dropped: that commit makes its send `Lost`
+/// (`sends_lost_at_restart`, the pause gone), so one handed out now could go while a read
+/// decides it was never sent.
 fn awaits_its_board(state: &HudState, work: &Work) -> bool {
+    if matches!(work, Work::SubmitReview { .. }) {
+        return state.workspace.board_awaited();
+    }
     starts(work)
         && work
             .item()
@@ -588,7 +637,8 @@ fn awaits_its_board(state: &HudState, work: &Work) -> bool {
 }
 
 /// Whether held `work` still goes out at Resume in `state`: work of no Item does; an Item's
-/// while the state holds it and it is not skipped, and a Worker's pending work, and the claim
+/// while the state holds it and it is not skipped (a review send while the item's send in
+/// flight is that one), and a Worker's pending work, and the claim
 /// handed out beside its first start, only while its Worker lives (a start a close took back,
 /// or a Worker stopped, starts and claims nothing; a held stop then goes bare, [`bare_stop`]).
 pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
@@ -605,6 +655,49 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
             state.questions.get(question),
             Some(Question::Qa { automated: Some(QaRun::Running { at: since }), .. }) if since == at
         )
+    {
+        return false;
+    }
+    // A deep review goes only while the item still waits for that very run: one ended, or a
+    // newer press, runs nothing.
+    if let Work::DeepReview { head, .. } = work
+        && (!super::super::deep_review::runs_at(item, head) || super::super::clean_up::ended(item))
+    {
+        return false;
+    }
+    // A deep review's QA work goes only while that QA is in flight at its head (Task 17d).
+    if !super::super::deep_review::qa::still_wanted(item, work) {
+        return false;
+    }
+    // A review send goes only while the item still holds that very send in flight: an ended
+    // review, or one a later read decided, sends nothing.
+    if let Work::SubmitReview { commit, event, .. } = work
+        && !item
+            .requested_review
+            .as_ref()
+            .and_then(|review| review.pending_send.as_ref())
+            .is_some_and(|send| {
+                send.phase == SendPhase::Sending && send.head == *commit && send.event == *event
+            })
+    {
+        return false;
+    }
+    // A review item that is not taken over is never pushed to and runs no Checks: a take over
+    // dropped while the pause or the usage hold kept its push leaves that push to no one.
+    if matches!(work, Work::Push { .. } | Work::RunChecks { .. })
+        && super::super::review_items::is_review_item(item)
+        && !super::super::flow::taken_over(item)
+    {
+        return false;
+    }
+    // A take over's issue goes only while that take over still waits for it (Task 18c): a
+    // dropped one is a plain review item again, which makes no issue.
+    if matches!(work, Work::CreateTakeOverIssue { .. })
+        && !item
+            .requested_review
+            .as_ref()
+            .and_then(|review| review.taken_over.as_ref())
+            .is_some_and(|taken| taken.issue_step == IssueStep::Creating)
     {
         return false;
     }

@@ -105,6 +105,9 @@ describe("the colour tokens", () => {
       "state-start": "gold",
       "state-start-tint": "gold-tint",
       "state-start-edge": "gold-edge",
+      "state-review": "gold",
+      "state-review-tint": "gold-tint",
+      "state-review-edge": "gold-edge",
       risk: "orange",
       "state-permission": "gold",
       "state-permission-tint": "gold-tint",
@@ -136,6 +139,7 @@ describe("the colour tokens", () => {
     const words = [
       "state-start",
       "state-question",
+      "state-review",
       "state-permission",
       "state-plan",
       "state-qa",
@@ -155,6 +159,7 @@ describe("the colour tokens", () => {
     const tints: Record<string, string> = {
       "state-start": "state-start-tint",
       "state-question": "state-question-tint",
+      "state-review": "state-review-tint",
       "state-permission": "state-permission-tint",
       "state-plan": "state-plan-tint",
       "state-qa": "state-qa-tint",

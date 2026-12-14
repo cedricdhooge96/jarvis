@@ -20,6 +20,9 @@ import {
   STEP_FIELDS,
   stepGroups,
   stepSummary,
+  runWhenLabel,
+  takesCopies,
+  takesIssues,
   takesOwnSteps,
   takesPrompt,
   wholeOf,
@@ -55,6 +58,7 @@ import { Cluster, Stack } from "../ui/Stack";
 import { Switch } from "../ui/Switch";
 import { Tabs } from "../ui/Tabs";
 import { FoldToggle } from "../ui/FoldToggle";
+import { Label } from "../ui/Label";
 import { TextField } from "../ui/TextField";
 import { FlowCompare } from "./FlowCompare";
 import { FlowExport, FlowImport, FlowSave } from "./FlowExchange";
@@ -151,7 +155,7 @@ function ownSummary(step: OwnStep): string {
 
 /**
  * Settings › Repositories › Flows, and My defaults' Flows (board 3.6, option A; D6, D13, D14, D21, D23, D24): the flow
- * tabs (the built-in five, then the user's) with "+ New flow" in the tab row, which takes a name and copies the flow
+ * tabs (the built-in six, then the user's) with "+ New flow" in the tab row, which takes a name and copies the flow
  * shown (sent at once: an action, spec §5), the header chip "Changed here: <n>", a repository's label rules (board 3.6's
  * line and Change, `LabelRules`), then the step list in its groups (Intake, Plan, Build, Ship, Finish; Research and
  * Brainstorm by their own steps), each step a slim card: its number, name and one line, its model, the cyan `This repo`
@@ -291,12 +295,13 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
     const decidesRow = shown.get("decides");
     const onRow = shown.get("on");
     const model = modelWords(valueOf(step, shown, "model") as StepView["settings"]["model"], classes);
+    const runWhen = runWhenLabel(flow.kind, key);
     return (
       <StepCard key={key} data-step-card={key} selected={wide && selected?.key === key}>
         <StepCard.Open
           number={step.number}
           name={step.name}
-          {...(wide ? { summary: stepSummary(key, { ...step.settings, runWhen: valueOf(step, shown, "runWhen") as StepView["settings"]["runWhen"], options: valueOf(step, shown, "options") as StepView["settings"]["options"] }) } : {})}
+          {...(wide ? { summary: stepSummary(key, { ...step.settings, runWhen: valueOf(step, shown, "runWhen") as StepView["settings"]["runWhen"], options: valueOf(step, shown, "options") as StepView["settings"]["options"] }, flow.kind) } : {})}
           aria-pressed={wide ? selected?.key === key : undefined}
           onClick={() => {
             setAdding(null);
@@ -305,6 +310,11 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
         />
         <StepCard.Aside>
           {wide && model !== null ? <MonoChip.Tag>{model}</MonoChip.Tag> : null}
+          {wide && runWhen !== null ? (
+            <Label size="small" data-part="run-when">
+              {runWhen}
+            </Label>
+          ) : null}
           {/* Board 3.6's phone draws no This repo chip: the name keeps the room (parity M2). */}
           {set && wide ? <MonoChip.Here>{here}</MonoChip.Here> : null}
           {/* The decides chip changes in place on the phone (board 3.6's phone); beside the list it reads, the panel edits. */}
@@ -479,7 +489,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
             </PickList>
           </div>
         )}
-        {onNewFlow === null ? null : naming ? (
+        {onNewFlow === null || !takesCopies(flow.kind) ? null : naming ? (
           <Cluster data-part="new-flow">
             <TextField
               look="line"
@@ -545,7 +555,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
           {flow.builtIn ? <MonoChip.Here data-part="changed-here">{`Changed here: ${changedHere(flow, scope)}`}</MonoChip.Here> : null}
           {flowTools === null
             ? null
-            : TOOLS.filter((each) => !(remote && each.desktop)).map((each) => (
+            : TOOLS.filter((each) => !(remote && each.desktop) && (each.tool !== "preview" || takesIssues(flow.kind))).map((each) => (
                 <Button key={each.tool} variant="link" data-action={`tool-${each.tool}`} aria-pressed={tool === each.tool} onClick={() => openTool(each.tool)}>
                   {each.words}
                 </Button>
@@ -592,7 +602,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
         <Split look="list">
           <div ref={listRef} className="flex min-w-0 flex-col gap-3 wide:pr-1" data-part="step-list">
             {groups.map((group) => (
-              <StepCard.Group key={group.label} label={group.label}>
+              <StepCard.Group key={group.label} label={group.label} {...(group.note === undefined ? {} : { note: group.note })}>
                 {group.steps.flatMap((step) => [
                   cardOf(step as StepView & { key: BuiltInStep }),
                   ...(showsOwn ? OWN_POINTS.filter((point) => point.after === step.key).flatMap(pointOf) : []),

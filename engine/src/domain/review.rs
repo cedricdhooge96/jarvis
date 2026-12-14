@@ -246,7 +246,8 @@ pub const END_FINDINGS: &str = "END FINDINGS";
 pub const FINDING_LEAD: &str = "FINDING ";
 
 // The reviewer prompt's frame is `engine/prompts/review.frame.md`; its last line is the task
-// (the fake `claude` reads it): "Review the change for GitHub issue #<n> in <repo>."
+// (the fake `claude` reads it): "Review the change for GitHub issue #<n> in <repo>.", or
+// "pull request #<n>" for a deep review.
 
 /// The gemini preset's prompt argument: its `-p` text is appended to stdin (fact F4).
 pub const GEMINI_PROMPT: &str = "Review the change on stdin.";
@@ -550,6 +551,15 @@ pub fn command_argv(preset: CommandPreset, argv: &[String]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
+/// What a reviewed change is for: the reviewer reads the number its task line names as this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewSubject {
+    /// A Worker's change for an issue (step 9, an own review step).
+    Issue,
+    /// A review item's pull request (its deep review).
+    PullRequest,
+}
+
 /// What the reviewer prompt is filled with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReviewInput<'a> {
@@ -581,6 +591,8 @@ pub(crate) struct ReviewInput<'a> {
     pub step: &'a StepSettings,
     /// This call's fence id: the run side draws one per try.
     pub fence: &'a FenceId,
+    /// What the change is for.
+    pub subject: ReviewSubject,
 }
 
 /// The "Done when" sentences of a rating's summary `tldr` (D21), joined; none when it has none.
@@ -681,7 +693,8 @@ pub fn cut_diff(diff: &str) -> String {
 /// 200 KiB) as text in one fence of `input.fence` after [`routing::DATA_SENTENCE`]; step 9's
 /// editable text (its full prompt, else `engine/prompts/review.md`, then its "Your
 /// instructions", D15, last of all) outside it; the answer's block and the task line `Review
-/// the change for GitHub issue #<n> in <repo>.` before the editable text.
+/// the change for GitHub issue #<n> in <repo>.` (`pull request #<n>` for a PR's) before the
+/// editable text.
 ///
 /// # Errors
 /// [`TemplateError`] when the template names a value it is not given (a bundled file's bug).
@@ -711,8 +724,12 @@ pub(crate) fn review_prompt(input: &ReviewInput<'_>) -> Result<String, TemplateE
         sha12(input.base),
         sha12(input.sha),
     );
+    let subject = match input.subject {
+        ReviewSubject::Issue => format!("GitHub issue #{}", input.n),
+        ReviewSubject::PullRequest => format!("pull request #{}", input.n),
+    };
     let frame = Frame::of(PromptStep::Review)
-        .with("n", input.n)
+        .with("subject", subject)
         .with("repo", input.repo)
         .with(
             "data",
@@ -1597,6 +1614,7 @@ mod tests {
                 ..crate::domain::prompt::shipped(crate::domain::prompt::PromptStep::Review)
             },
             fence: &fence,
+            subject: ReviewSubject::Issue,
         })
         .unwrap();
 
@@ -1634,6 +1652,7 @@ mod tests {
             rulings: "",
             step: &step,
             fence: &fence,
+            subject: ReviewSubject::Issue,
         };
         let note = "Changed, but left out of the diff below (lock files; Read one if it matters):\n- Cargo.lock: 4 added, 4 deleted\n";
 
@@ -1886,5 +1905,31 @@ mod tests {
             would_line("3f9a2c1d4e5f6a7b", &["claude".to_owned()]),
             "would review 3f9a2c1d4e5f with claude"
         );
+    }
+
+    /// Task 17b fix round 1: a deep review's task line names the pull request, not an issue.
+    #[test]
+    fn a_pull_requests_review_names_the_pull_request() {
+        let fence = FenceId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+        let step = crate::domain::prompt::shipped(crate::domain::prompt::PromptStep::Review);
+        let prompt = review_prompt(&ReviewInput {
+            n: "482",
+            repo: "acme/api",
+            title: "Try the export again",
+            done_when: None,
+            plan: None,
+            base: "1111111111111111",
+            sha: "2222222222222222",
+            diff: "diff --git a/x b/x\n+y\n",
+            left_out: "",
+            rulings: "",
+            step: &step,
+            fence: &fence,
+            subject: ReviewSubject::PullRequest,
+        })
+        .unwrap();
+
+        assert!(prompt.contains("Review the change for pull request #482 in acme/api.\n"));
+        assert!(!prompt.contains("GitHub issue #482"));
     }
 }

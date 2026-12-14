@@ -20,7 +20,7 @@ test("the_flows_tab_lists_steps_in_five_groups", async () => {
   await openFlows();
 
   // Board 3.6: the flow tabs, Feature first, and + New flow in the tab row.
-  expect([...flowsPage().querySelectorAll("[data-flow-tab]")].map((tab) => tab.textContent)).toEqual(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm"]);
+  expect([...flowsPage().querySelectorAll("[data-flow-tab]")].map((tab) => tab.textContent)).toEqual(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Review request"]);
   expect(within(flowsPage()).getByRole("button", { name: "+ New flow" })).toBeTruthy();
   const groups = [...flowsPage().querySelectorAll<HTMLElement>("[data-part=step-group]")];
   expect(groups.map((group) => group.querySelector("[data-part=group-label]")?.textContent)).toEqual(["Intake", "Plan", "Build", "Ship", "Finish"]);
@@ -167,7 +167,7 @@ test("on a phone the flow tabs are one row that scrolls sideways, and the tools 
   expect(within(page()).queryByRole("button", { name: "Show the tools" })?.checkVisibility() ?? false).toBe(false);
   await atWindow(PHONE_WINDOW, async () => {
     const tabs = within(page()).getAllByRole("tab").filter((tab) => tab.dataset["flowTab"] !== undefined);
-    expect(tabs).toHaveLength(6);
+    expect(tabs).toHaveLength(7);
     expect(new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size, "one row").toBe(1);
     expect(tools().checkVisibility()).toBe(false);
     // Parity N2: the fold's words say what a press does.
@@ -284,4 +284,50 @@ test("+ New flow copies the source's full prompts, read back first (D24)", async
   expect(copy?.steps.implement?.prompt).toBe("Implement the issue my way.");
   // Feature's own prompt stays too.
   expect(layer.flows["feature"]?.steps.implement?.prompt).toBe("Implement the issue my way.");
+});
+
+test("the Review request tab (board R.9): V1 and V2 first, each group says when its steps run", async () => {
+  await openFlows();
+  await userEvent.click(flowsPage().querySelector<HTMLElement>('[data-flow-tab="review-request"]')!);
+
+  const groups = [...flowsPage().querySelectorAll<HTMLElement>("[data-part=step-group]")];
+  expect(groups.map((group) => [group.querySelector("[data-part=group-label]")?.textContent, group.querySelector("[data-part=group-note]")?.textContent ?? null])).toEqual([
+    ["Read", "Always"],
+    ["Take over", "Runs only on a take-over"],
+    ["Ship", "After your approval or a take-over"],
+    ["Finish", null],
+  ]);
+  expect(groups.map((group) => [...group.querySelectorAll<HTMLElement>("[data-part=step-number]")].map((each) => each.textContent))).toEqual([["V1", "V2"], ["1", "6", "7", "8", "11"], ["12", "13"], ["15"]]);
+  expect(card("sendReview").querySelector("[data-part=step-summary]")?.textContent).toBe("Sends your answer to GitHub, tied to the commit that was read.");
+  expect(card("sendReview").querySelector("[data-part=decides]")?.textContent).toBe("You");
+  // A fixed kind: no own steps and no user copy (board R.9's FIXED note: the engine refuses both).
+  expect(flowsPage().querySelectorAll("[data-part=your-step]")).toHaveLength(0);
+  expect(within(flowsPage()).queryByRole("button", { name: "+ New flow" })).toBeNull();
+  // No issue may take this flow: no preview on one. Each row says when it runs, in board R.9's words.
+  expect(flowsPage().querySelector("[data-action=tool-preview]")).toBeNull();
+  expect(card("publish").querySelector("[data-part=step-name]")?.textContent).toBe("Publish");
+  expect(card("publish").querySelector("[data-part=run-when]")?.textContent).toBe("on a take-over");
+  expect(card("cleanUp").querySelector("[data-part=run-when]")?.textContent).toBe("always");
+
+  // V2's panel: who decides, and the line that says where Automatic is set.
+  await userEvent.click(card("sendReview").querySelector<HTMLElement>("[data-action=open-step]")!);
+  const panel = flowsPage().querySelector<HTMLElement>("[data-part=step-panel]")!;
+  const decides = within(panel).getByRole("radiogroup", { name: "Who decides" });
+  expect(within(decides).getByRole("radio", { name: /Automatic/ }).hasAttribute("disabled")).toBe(false);
+  // Board R.9 draws the rule as a plain muted line under the choice, not the row's mono note.
+  const note = panel.querySelector<HTMLElement>("[data-part=decides-note]")!;
+  expect(note.textContent).toBe("Automatic is set only here: on the desktop, in this repository's layer. A phone, a flow file and My defaults cannot set it. The same holds for Publish, Follow CI and Merge in this flow.");
+  expect(getComputedStyle(note).textTransform).toBe("none");
+  expect(panel.textContent).toContain("A deep review's draft always waits for your press, also on Automatic.");
+});
+
+test("a paired device's Review request tab keeps Send review on Ask me: Automatic is set at the desktop", async () => {
+  await openFlows({ role: "remote" });
+  await userEvent.click(flowsPage().querySelector<HTMLElement>('[data-flow-tab="review-request"]')!);
+  await userEvent.click(card("sendReview").querySelector<HTMLElement>("[data-action=open-step]")!);
+  const panel = flowsPage().querySelector<HTMLElement>("[data-part=step-panel]")!;
+  const decides = within(panel).getByRole("radiogroup", { name: "Who decides" });
+  expect(within(decides).getByRole("radio", { name: /Automatic/ }).hasAttribute("disabled")).toBe(true);
+  expect(within(decides).getByRole("radio", { name: /Ask me/ }).getAttribute("aria-checked")).toBe("true");
+  expect(panel.querySelector("[data-part=decides-note]")?.textContent).toBe("Stays Ask me here: Automatic is set only on the desktop, in a repository's own layer.");
 });

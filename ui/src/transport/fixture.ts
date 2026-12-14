@@ -4,6 +4,7 @@ import agentNone from "../../../fixtures/agent-none.json";
 import agentReset from "../../../fixtures/agent-reset.json";
 import empty from "../../../fixtures/empty.json";
 import parity from "../../../fixtures/parity.json";
+import reviews from "../../../fixtures/reviews.json";
 import paused from "../../../fixtures/paused.json";
 import starting from "../../../fixtures/starting.json";
 import stopped from "../../../fixtures/stopped.json";
@@ -15,6 +16,7 @@ import claudeWaits from "../../../fixtures/samples/tool-action-claude-waits.json
 import type { AllowEntry } from "../protocol/generated/AllowEntry";
 import type { AssetMeta } from "../protocol/generated/AssetMeta";
 import type { Batch } from "../protocol/generated/Batch";
+import type { BatchId } from "../protocol/generated/BatchId";
 import type { BatchReport } from "../protocol/generated/BatchReport";
 import type { BatchView } from "../protocol/generated/BatchView";
 import type { Item } from "../protocol/generated/Item";
@@ -52,6 +54,7 @@ import type { IssueList } from "../protocol/generated/IssueList";
 import type { IssueRow } from "../protocol/generated/IssueRow";
 import type { LadderStep } from "../protocol/generated/LadderStep";
 import type { ProtocolError } from "../protocol/generated/ProtocolError";
+import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RelayFrame } from "../protocol/generated/RelayFrame";
 import type { RelayPayload } from "../protocol/generated/RelayPayload";
@@ -66,6 +69,8 @@ import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import type { Source } from "../protocol/generated/Source";
+import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
+import type { RoundView } from "../protocol/generated/RoundView";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
@@ -83,7 +88,7 @@ import { mergePatch } from "./merge";
 import type { Transport } from "./transport";
 import type { PairingPort, PairingView } from "./web";
 
-export const FIXTURE_NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity"] as const;
+export const FIXTURE_NAMES = ["working", "stopped", "paused", "working-quiet", "empty", "agent-none", "agent-hot", "agent-reset", "starting", "parity", "reviews"] as const;
 
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -100,6 +105,7 @@ const FIXTURES = {
   "agent-reset": agentReset,
   starting,
   parity,
+  reviews,
 } as unknown as Record<FixtureName, Fixture>;
 
 /**
@@ -118,10 +124,18 @@ export type FixtureBoard = { iteration: number; items: number; views?: Record<st
  * `source.preview`). The engine builds its strips from its own record of each Item and reads issues and boards from
  * GitHub, so its `Fixture` has none of these fields (it ignores the keys in a seed); only this fake engine reads them.
  */
+/** One open PR the review search finds (the Review desk): a draft is counted apart and gets no row. */
+export type FixtureReviewRequest = { repo: string; number: number; title: string; author: string; draft?: boolean };
+
+/** How many PRs the engine's Reviews preview lists (`pick::REVIEW_PREVIEW_ROWS`). */
+const REVIEW_PREVIEW_ROWS = 5;
+
 export type StripFixture = Fixture & {
   strips?: Record<string, StepStrip>;
   issues?: Record<string, FixtureIssue[]>;
   boards?: Record<string, FixtureBoard>;
+  /** The open PRs that request the user's review, in GitHub's order: what the Reviews source's `source.preview` reads. */
+  reviewRequests?: FixtureReviewRequest[];
   reports?: Record<string, ReportFacts>;
   /** "What holds work now" (board 5.16): the engine derives it (`holds_now`, P3 Task 7); a fixture says which Items are held, and why. */
   holds?: HoldLine[];
@@ -144,6 +158,12 @@ export type StripFixture = Fixture & {
    * reads it; a fixture says which. Shown only while the Item has a Worker; an Item left out is not read.
    */
   sessions?: Record<string, SessionActivity>;
+  /**
+   * The Review desk's view of review items, by Item, over the fake engine's own (Start opened it, its read done): what
+   * the engine's lane, quick read and change request rules derive (`fast_lane::lane`, `quick_read::reading`), which this
+   * fake engine runs none of.
+   */
+  reviewViews?: Record<string, Partial<ReviewItemView>>;
   /**
    * The flows and My defaults the snapshot shows, as the engine computed them (`fixtures/flow-views.json`); none: the
    * case of the fixture's `flows` and `myDefaults` docs (`fixtureViews.ts`). A doc sent later changes no view.
@@ -411,6 +431,8 @@ export class FixtureTransport implements Transport {
   #issues: Record<string, FixtureIssue[]>;
   /** The project boards `source.preview` reads, by `owner/number`: the fixture's. */
   #boards: Record<string, FixtureBoard>;
+  /** The open PRs that request the user's review, for the Reviews source's preview: the fixture's, or a driver's. */
+  #reviewRequests: FixtureReviewRequest[];
   /** The facts of each batch's report the Items do not give, by batch: the fixture's (`reports`). */
   readonly #reportFacts: Record<string, ReportFacts>;
   /**
@@ -423,6 +445,10 @@ export class FixtureTransport implements Transport {
   /** The Items whose rating is sent: the fixture's, or a driver's (`setRatingsInFlight`); this fake engine runs no rater. */
   #ratingsInFlight: ReadonlySet<string>;
   #sessions: Readonly<Record<string, SessionActivity>>;
+  /** The review views a fixture or a driver set (`setReviewViews`), over the fake engine's own. */
+  #reviewViews: Readonly<Record<string, Partial<ReviewItemView>>>;
+  /** Each Reviews batch's newest round a driver set (`setRounds`): this fake engine keeps no round of its own. */
+  #rounds: Readonly<Record<string, RoundView>> = {};
   /** What the sweep found: the fixture's, or a driver's (`setResources`); null leaves the snapshot's `resources` out. */
   #resources: MachineResources[] | null;
   /** The model calls that wait for a model place: the fixture's, or a driver's (`setCallHolds`); left out while none. */
@@ -436,11 +462,13 @@ export class FixtureTransport implements Transport {
     this.#flows = structuredClone(fixture.flows ?? flowViewsOf(fixture.inbox));
     this.#issues = structuredClone(fixture.issues ?? {});
     this.#boards = structuredClone(fixture.boards ?? {});
+    this.#reviewRequests = structuredClone(fixture.reviewRequests ?? []);
     this.#reportFacts = structuredClone(fixture.reports ?? {});
     this.#holds = fixture.holds === undefined ? null : structuredClone(fixture.holds);
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
     this.#ratingsInFlight = new Set(fixture.ratingsInFlight ?? []);
     this.#sessions = { ...fixture.sessions };
+    this.#reviewViews = structuredClone(fixture.reviewViews ?? {});
     this.#resources = fixture.resources === undefined ? null : structuredClone(fixture.resources);
     this.#callHolds = structuredClone(fixture.callHolds ?? []);
     this.#hud = structuredClone(fixture.hud);
@@ -613,6 +641,11 @@ export class FixtureTransport implements Transport {
     this.#boards = structuredClone(boards);
   }
 
+  /** The open PRs that request the user's review from now on (GitHub's search, a read: nothing commits). */
+  setReviewRequests(requests: FixtureReviewRequest[]): void {
+    this.#reviewRequests = structuredClone(requests);
+  }
+
   /** Sets the Items whose start is in flight (a start's row showed: it leaves the set), as the engine says it, at a new rev. */
   setStartsInFlight(items: readonly string[]): void {
     this.#startsInFlight = new Set(items);
@@ -622,6 +655,18 @@ export class FixtureTransport implements Transport {
   /** Sets whether each Item's session runs a turn, as the engine's agents poll last read it (issue #102), at a new rev. */
   setSessions(sessions: Readonly<Record<string, SessionActivity>>): void {
     this.#sessions = { ...sessions };
+    this.#commit();
+  }
+
+  /** Sets review items' views as the engine derives them (the lane, a read that runs, whose move), at a new rev; the others keep the fake engine's own. */
+  setReviewViews(views: Readonly<Record<string, Partial<ReviewItemView>>>): void {
+    this.#reviewViews = structuredClone({ ...views });
+    this.#commit();
+  }
+
+  /** Sets each Reviews batch's newest round as the engine's `review_round` derives it, at a new rev: its chip counts it. */
+  setRounds(rounds: Readonly<Record<string, RoundView>>): void {
+    this.#rounds = structuredClone({ ...rounds });
     this.#commit();
   }
 
@@ -911,6 +956,16 @@ export class FixtureTransport implements Transport {
         const issues = counted(source.refs.length, "issue");
         return read(repo === null ? issues : `${issues} in ${repo}`, source.refs.length, repo);
       }
+      case "reviews": {
+        // The engine's `pick::reviews_preview`.
+        const ready = this.#reviewRequests.filter((request) => request.draft !== true);
+        return {
+          ...read(ready.length === 1 ? "1 PR requests your review" : `${ready.length} PRs request your review`, ready.length),
+          repos: new Set(ready.map((request) => request.repo)).size,
+          drafts: this.#reviewRequests.length - ready.length,
+          rows: ready.slice(0, REVIEW_PREVIEW_ROWS).map(({ repo, number, title, author }) => ({ repo, number, title, author })),
+        };
+      }
     }
   }
 
@@ -995,7 +1050,7 @@ export class FixtureTransport implements Transport {
     } else if (doc.kind === "batchSettings") {
       // Taken at once (P3 Task 6, Ruling R16): its batch's settings change, and a close closes it. The engine's inbox
       // slice keeps the newest taken `batchSettings` doc of each batch only (P3 Task 6), so its note is what the HUD shows.
-      taken = { ...doc, doneAt: this.#takeTime(), note: this.#takeBatchSettings(doc) };
+      taken = { ...doc, doneAt: this.#takeTime(), note: doc.approveLane === true ? this.#askLaneCard(doc.batch) : this.#takeBatchSettings(doc) };
       for (const [other, entry] of this.#inbox) {
         if (entry.kind === "batchSettings" && entry.batch === doc.batch && entry.doneAt !== null) {
           this.#inbox.delete(other);
@@ -1129,6 +1184,46 @@ export class FixtureTransport implements Transport {
   }
 
   /**
+   * The engine's `lane_approval::ask` (board R.7): APPROVE n asks the confirm card `<batch>-approve-<k>` over the lane
+   * rows that wait for it (the views say the lane: in it, not sending, not approved by itself), fixed at the ask; its
+   * note instead while one is open or no row waits. Its line names no merge: the fake engine reads no flow's Merge step.
+   */
+  #askLaneCard(batch: BatchId): string | null {
+    const cards = Object.entries(this.#hud.questions).filter(([id]) => id.startsWith(`${batch}-approve-`));
+    if (cards.some(([id]) => [...this.#inbox.values()].every((entry) => !(entry.kind === "answer" && entry.question === id)))) {
+      return "a confirm card of the fast lane is open: answer it first";
+    }
+    const rows = Object.entries(this.#hud.items).flatMap(([id, item]) => {
+      const lane = this.#reviewViews[id]?.lane;
+      return item?.batch === batch && item.requestedReview && lane?.inLane === true && !lane.sending && !lane.approvesByItself
+        ? [{ item: id, repo: item.repo, n: Number(item.n), title: item.title, head: item.requestedReview.head }]
+        : [];
+    });
+    if (rows.length === 0) {
+      return "no row of the fast lane waits for APPROVE n";
+    }
+    const repos = new Set(rows.map((row) => row.repo)).size;
+    const line =
+      rows.length === 1
+        ? "1 approval with no text goes to GitHub, in 1 repository, for the commit Jarvis read."
+        : `${rows.length} approvals with no text go to GitHub, in ${repos} ${repos === 1 ? "repository" : "repositories"}, each for the commit Jarvis read.`;
+    const id = `${batch}-approve-${cards.length + 1}`;
+    const question: Question = {
+      kind: "choice",
+      item: null,
+      question: `Approve ${rows.length} ${rows.length === 1 ? "PR" : "PRs"} in the fast lane?`,
+      recommended: null,
+      evidence: rows.map((row) => `${row.repo} #${row.n} ${row.title}`).join("\n"),
+      options: ["Back", `Confirm ${rows.length}`],
+      draft: null,
+      lane: { rows, line },
+      askedAt: this.now,
+    };
+    this.#hud = { ...this.#hud, questions: { ...this.#hud.questions, [id]: question } };
+    return null;
+  }
+
+  /**
    * The engine's `take_batch_settings` with P3 Task 6's close: a booting or open batch takes the new agents at once and
    * rule for new Items; a close closes it, and every Item of it that has not ended (merged or skipped) leaves it, loose,
    * with the line `left <name>: closed` (Ruling R16: a started one goes on as loose work). A done batch takes a close
@@ -1180,9 +1275,11 @@ export class FixtureTransport implements Transport {
         }
         const outcomes = this.#workOf(batch).map(([, item]) => outcomeOf(item, batch));
         const ended = outcomes.filter((outcome) => outcome !== null).length;
-        const grows = batch.source.type === "iteration" || batch.source.type === "label" || batch.source.type === "view";
-        const allDone = batch.state === "open" && grows && outcomes.length > 0 && ended === outcomes.length;
-        return [[batch.id, { allDone, items: outcomes.length, ended, leftBlocked: outcomes.filter((outcome) => outcome === "blocked").length }]];
+        const grows = ["iteration", "label", "view", "reviews"].includes(batch.source.type);
+        const round = this.#rounds[batch.id];
+        // The Reviews batch is all done for now when its newest round ended (the engine's `review_round`).
+        const allDone = batch.state === "open" && (round ? round.ended : grows && outcomes.length > 0 && ended === outcomes.length);
+        return [[batch.id, { allDone, items: outcomes.length, ended, leftBlocked: outcomes.filter((outcome) => outcome === "blocked").length, ...(round ? { round } : {}) }]];
       }),
     );
   }
@@ -1454,7 +1551,9 @@ export class FixtureTransport implements Transport {
                 ? "Approve this design?"
                 : question.kind === "flowFile"
                   ? `Use the flow file of ${question.repo}?`
-                  : question.question;
+                  : question.kind === "review"
+                    ? "Review this PR?"
+                    : question.question;
     const item = question.kind === "qa" || question.item === null ? undefined : this.#hud.items[question.item];
     return item ? `${item.title}: ${text}` : text;
   }
@@ -1507,6 +1606,9 @@ export class FixtureTransport implements Transport {
               ...(ratings.inFlight.has(id) ? { ratingInFlight: true } : {}),
               ...(wait === undefined ? {} : { waits: wait }),
               ...(item?.worker && this.#sessions[id] !== undefined ? { session: this.#sessions[id] } : {}),
+              // The Review desk: the fake engine runs no quick read and no Start, so a review item reads as one Start
+              // opened, its read done; a head whose fork state the fixture did not say runs no code, as the engine's.
+              ...(item?.requestedReview ? { review: { opened: true, reading: false, draftStale: false, headInFork: item.requestedReview.headInFork ?? true, ...this.#reviewViews[id] } } : {}),
             },
           ];
         }),
@@ -1756,6 +1858,8 @@ function sourceLabel(source: Source): string {
       return `${source.project} view ${source.view}`;
     case "list":
       return source.refs.length === 1 ? (source.refs[0] ?? "") : `${source.refs.length} issues`;
+    case "reviews":
+      return "Reviews";
   }
 }
 
@@ -1772,6 +1876,8 @@ function sourceMark(source: Source): string {
       return `V${source.view}`;
     case "list":
       return "LIST";
+    case "reviews":
+      return "R";
   }
 }
 

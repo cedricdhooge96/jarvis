@@ -1191,3 +1191,93 @@ fn a_rate_limits_end_reads_the_push_right_again() {
         .until(|frame| repo_view(frame, "acme/demo").is_some_and(|view| view["access"] == "write"));
     assert_eq!(repo_checks(&fake), 2, "the limited read and one read again");
 }
+
+/// Review desk Task 6c: a review item connects its repository only after Start, and its
+/// clone comes before its Setup read. No machine holds acme/api: before Start there is no
+/// repository entry and no setup card; Start clones acme/api on the local machine (from a bare
+/// repository, through the home's `insteadOf`), and only then is its Setup read and its card
+/// asked on a proposal (a read before the clone finds none and asks a failed card).
+#[test]
+fn a_review_item_connects_its_repository_only_after_start() {
+    let site = common::Site::with_clones(&[]);
+    site.publishable();
+    let fake = common::fake();
+    common::serve_reviews(&site, &fake);
+    let home = site.path("home");
+    let roots = home.join("Repositories");
+    fs::create_dir_all(&roots).unwrap();
+    let bare = site.path("bare/acme/api.git");
+    let work = site.path("work-api");
+    fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    fs::write(work.join("README.md"), "api\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "first"]);
+    fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    git(
+        &work,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"file://{}/\"]\n\tinsteadOf = https://github.com/\n",
+            site.path("bare").display()
+        ),
+    )
+    .unwrap();
+    let mut engine = common::Engine::spawn(&site, &fake);
+    let hello = engine.hello();
+    let claude = testkit::claude::fake_claude().unwrap();
+    engine.send(&json!({"type": "hosts.set", "req": "hosts", "hosts": [{
+        "name": hello["hosts"][0]["name"], "kind": {"type": "local"},
+        "settings": {"claudePath": claude, "ghPath": site.path("bin/gh"),
+                     "cloneRoots": [&roots], "agentsAtOnce": 1}}]}));
+    engine.until(|frame| {
+        let host = &frame["hosts"][0];
+        host["state"]["type"] == "ok" && host["auth"]["gh"]["login"] == common::ME
+    });
+    let doc = json!({
+        "kind": "newBatch", "source": {"type": "reviews"}, "name": null, "newItems": "ask",
+        "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null});
+    engine.send(
+        &json!({"type": "inbox.add", "req": "s", "id": "1793534400000-newBatch-r", "doc": doc}),
+    );
+
+    let carded = engine.until(|frame| {
+        frame["state"]["questions"]
+            .as_object()
+            .is_some_and(|questions| {
+                questions
+                    .iter()
+                    .any(|(id, asked)| common::batch_gate(id) && asked["kind"] == "start")
+            })
+    });
+    assert!(
+        repo_view(&carded, "acme/api").is_none(),
+        "{}",
+        carded["repos"]
+    );
+    assert!(
+        carded["state"]["questions"]["setup-acme--api"].is_null(),
+        "no setup card before Start"
+    );
+    assert!(!roots.join("api").exists(), "no clone before Start");
+
+    engine.yes(&carded, "1793534400300-answer-start");
+
+    let asked = engine.until(|frame| frame["state"]["questions"]["setup-acme--api"].is_object());
+    assert!(
+        roots.join("api/.git").exists(),
+        "the clone landed on the machine before the card"
+    );
+    let view = repo_view(&asked, "acme/api").unwrap();
+    assert_eq!(view["state"], "proposed", "{view}");
+    assert!(view["failed"].is_null(), "a read on the clone: {view}");
+}

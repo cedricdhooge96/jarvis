@@ -6,11 +6,15 @@ use ts_rs::TS;
 use super::HudState;
 use super::flow::FlowChange;
 use super::host::HostName;
-use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
+use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::Attachment;
+use super::lane_approval::LaneFacts;
 use super::plan_card::PlanCard;
+use super::pr_facts::CheckCounts;
 use super::pr_facts::MergeMethod;
+use super::quick_read::QuickRead;
 use super::review::Severity;
+use super::review_card::{PrSize, ReviewAnswer, ReviewAnswerWord, UnsentReview};
 use super::routing::{Risk, Size, Tier};
 use super::setup_card::SetupCard;
 
@@ -309,6 +313,10 @@ pub enum FileChange {
 }
 
 /// One row of a start card (board 4.4): an Item, how it would start, and where.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one row on the wire, each its own optional field, not states of one machine"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -366,6 +374,51 @@ pub struct StartRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub assigned_to: Vec<String>,
+    /// A review item's row on the Reviews start card (Review desk Task 6a): Start reads its PR,
+    /// it starts no Worker, so the HUD counts it as a read. Absent on every other row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub review: bool,
+    /// How Start reads a review row's PR (board R.2's Read column), counted by the same rule as
+    /// the card's note (`review_start::read_of`), so the column and the counts never disagree.
+    /// Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read: Option<StartRead>,
+    /// A review row no answered card listed in its request round (`review_start::is_new`): a new
+    /// PR or the author's new request, which board R.2's head counts. Absent on every other row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub new_row: bool,
+}
+
+/// How Start reads a review row's PR: a new quick read, a read by rule from the change facts
+/// with no model call, or the read already stored at its head, kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum StartRead {
+    /// A quick read runs after Start.
+    New,
+    /// Read by rule at Start (`quick_read::by_rule`).
+    ByRule,
+    /// The read of its head is kept (`quick_read::kept`).
+    Kept,
+}
+
+/// The repositories of a Reviews start card's rows whose Send review step or Merge step is
+/// Automatic now (board R.2's banner): Start approves the fast lane by itself only in
+/// `approves_in`, and the bot PRs the user approves merge by their Merge step in `merges_in`,
+/// whatever Send review says there. A field, not words in the note, so Start reads it back for
+/// each row's `automatic` and the HUD draws it as its own line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct StartAutomatic {
+    /// The repositories whose fast lane Start approves by itself.
+    pub approves_in: Vec<RepoName>,
+    /// The repositories whose Merge step is Automatic: the bot PRs approved there merge by it.
+    pub merges_in: Vec<RepoName>,
 }
 
 /// Why a start waits (Ruling R34, R43): a start card's row that does not start now
@@ -492,6 +545,12 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         link: Option<String>,
+        /// The confirm card of APPROVE n's facts (`<batch>-approve-<k>`, the Review desk's
+        /// design §5.5, `lane_approval`): the PRs it approves and what a Confirm sends; absent
+        /// on any other `choice`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        lane: Option<LaneFacts>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },
@@ -665,15 +724,28 @@ pub enum Question {
         rows: Vec<StartRow>,
         /// A line under the rows, such as how near a usage rule the week is.
         note: Option<String>,
+        /// On the Reviews start card, the repositories whose Send review or Merge step is
+        /// Automatic now; absent on any other card and when neither is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        automatic: Option<StartAutomatic>,
+        /// On the Reviews start card, when the batch's newest Start was pressed: board R.2's
+        /// "since HH:MM". Absent before the first Start and on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        since: Option<Timestamp>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },
-    /// The issue Jarvis drafted from a request's words (board 4.2): Create and continue, or
-    /// Continue without an issue (an `issueDraft` doc).
+    /// The issue Jarvis drafted from a request's words (board 4.2), or for a taken-over PR
+    /// (the Review desk, Task 18c): Create and continue, or Continue without an issue (an
+    /// `issueDraft` doc, which names its `request`).
     Draft {
-        /// Always `null`: a draft is of a request, not of an Item.
+        /// The taken-over review item it is of; `null` for a request's draft, which has no
+        /// Item yet.
         item: Option<ItemId>,
-        /// The `request` doc it drafts from.
+        /// The `request` doc it drafts from; for a taken-over review item `take-over-<item>`,
+        /// which no doc has, named so the `issueDraft` doc that answers it finds it.
         request: InboxId,
         /// The repository the issue would be in.
         repo: String,
@@ -755,6 +827,38 @@ pub enum Question {
         left_out: Vec<String>,
         /// Whether it is the first file the repository offers.
         first: bool,
+        /// When it was asked.
+        asked_at: Timestamp,
+    },
+    /// A review item's Review card (the Review desk, design §5.6; `domain::review_card`): one
+    /// card per PR at one head (`review-<item>-<head12>`), answered by a `reviewAnswer` doc.
+    /// Built once at its ask: a newer fact asks a new card, never an edit of this one.
+    Review {
+        /// The review item.
+        item: ItemId,
+        /// The PR's repository.
+        repo: RepoName,
+        /// The full oid of the head the card is of: a send goes at it.
+        head: String,
+        /// The PR's author's login; a bot's ends in `[bot]`.
+        author: String,
+        /// How big the PR is.
+        size: PrSize,
+        /// The head's checks.
+        checks: CheckCounts,
+        /// The quick read of the head; a failed one says why.
+        read: Option<QuickRead>,
+        /// What the user may answer: approve, request changes, comment, and take over on a
+        /// trusted bot's PR only.
+        #[ts(as = "Vec<ReviewAnswerWord>")]
+        answers: Vec<ReviewAnswer>,
+        /// The answer the quick read proposes; none for a failed read or no proposal.
+        #[ts(as = "Option<ReviewAnswerWord>")]
+        proposed: Option<ReviewAnswer>,
+        /// The text of a send of the user's that was not sent: the card starts from it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        unsent: Option<UnsentReview>,
         /// When it was asked.
         asked_at: Timestamp,
     },
@@ -865,6 +969,7 @@ impl Question {
             | Self::Report { item, .. }
             | Self::Design { item, .. }
             | Self::FlowFile { item, .. } => item.as_ref(),
+            Self::Review { item, .. } => Some(item),
         }
     }
 
@@ -894,7 +999,10 @@ impl Question {
             | Self::Plan { repo, .. }
             | Self::Qa { repo, .. } => repo.as_deref(),
             Self::Draft { repo, .. } | Self::FlowFile { repo, .. } => Some(repo),
-            Self::Start { .. } | Self::Report { .. } | Self::Design { .. } => None,
+            Self::Start { .. }
+            | Self::Report { .. }
+            | Self::Design { .. }
+            | Self::Review { .. } => None,
         }
     }
 
@@ -912,7 +1020,8 @@ impl Question {
             | Self::Draft { asked_at, .. }
             | Self::Report { asked_at, .. }
             | Self::Design { asked_at, .. }
-            | Self::FlowFile { asked_at, .. } => asked_at,
+            | Self::FlowFile { asked_at, .. }
+            | Self::Review { asked_at, .. } => asked_at,
         }
     }
 
@@ -937,6 +1046,7 @@ impl Question {
             Self::Draft { title, .. } => format!("Create the issue \"{title}\"?"),
             Self::Design { .. } => "Approve this design?".to_owned(),
             Self::FlowFile { repo, .. } => format!("Use the flow file of {repo}?"),
+            Self::Review { .. } => "Review this PR?".to_owned(),
             Self::Permission {
                 reason: Some(reason),
                 ..
@@ -959,7 +1069,8 @@ impl Question {
             | Self::Draft { asked_at, .. }
             | Self::Report { asked_at, .. }
             | Self::Design { asked_at, .. }
-            | Self::FlowFile { asked_at, .. } => *asked_at = now.clone(),
+            | Self::FlowFile { asked_at, .. }
+            | Self::Review { asked_at, .. } => *asked_at = now.clone(),
         }
     }
 
@@ -977,7 +1088,8 @@ impl Question {
             | Self::Draft { .. }
             | Self::Report { .. }
             | Self::Design { .. }
-            | Self::FlowFile { .. } => &[],
+            | Self::FlowFile { .. }
+            | Self::Review { .. } => &[],
         }
     }
 }

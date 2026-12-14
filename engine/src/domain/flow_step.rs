@@ -11,8 +11,9 @@
 //!
 //! [`BuiltInStep`] is the other side of the same flow: the sixteen built-in steps of a code
 //! flow as spec §6.2 numbers and names them (`1` … `4b` … `15`), and since P4 (D6) the steps
-//! of a Research flow (`R1`, `R2`) and a Brainstorm flow (`B1` to `B3`), the marks of the step strip
-//! (`step_strip`). A [`FlowStep`] is where the engine's work is; a [`BuiltInStep`] is what the
+//! of a Research flow (`R1`, `R2`) and a Brainstorm flow (`B1` to `B3`), and since the Review
+//! desk the Review request flow's own two (`V1` Quick read, `V2` Send review), the marks of the
+//! step strip (`step_strip`). A [`FlowStep`] is where the engine's work is; a [`BuiltInStep`] is what the
 //! user sees.
 
 use serde::{Deserialize, Serialize};
@@ -97,13 +98,17 @@ pub enum BuiltInStep {
     Approaches,
     /// B3: a Brainstorm flow's short design.
     ShortDesign,
+    /// V1: the Review request flow's quick read of the PR.
+    QuickRead,
+    /// V2: the Review request flow's review the user sends (the design's "Verdict step").
+    SendReview,
     /// 15: clean up.
     CleanUp,
 }
 
 impl BuiltInStep {
-    /// Every built-in step of a code flow, in the flow's order (a Research or a Brainstorm
-    /// flow has its own list, `flow::steps`).
+    /// Every built-in step of a code flow, in the flow's order (a Research, a Brainstorm or the
+    /// Review request flow has its own list, `flow::steps`).
     pub const ALL: [Self; 16] = [
         Self::Issue,
         Self::Rate,
@@ -147,6 +152,8 @@ impl BuiltInStep {
             Self::Questions => "B1",
             Self::Approaches => "B2",
             Self::ShortDesign => "B3",
+            Self::QuickRead => "V1",
+            Self::SendReview => "V2",
             Self::CleanUp => "15",
         }
     }
@@ -175,6 +182,8 @@ impl BuiltInStep {
             Self::Questions => "Questions",
             Self::Approaches => "Approaches",
             Self::ShortDesign => "A short design",
+            Self::QuickRead => "Quick read",
+            Self::SendReview => "Send review",
             Self::CleanUp => "Clean up",
         }
     }

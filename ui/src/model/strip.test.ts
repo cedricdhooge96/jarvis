@@ -12,7 +12,7 @@ const strips = (parity as unknown as { strips: Record<string, StepStrip>; now: s
 const NOW = Date.parse(parity.now);
 
 describe("the step map", () => {
-  test("names the sixteen steps of spec 6.2 by number, 4b the design proposals, and the Research and Brainstorm steps (P4 D6)", () => {
+  test("names the sixteen steps of spec 6.2 by number, 4b the design proposals, the Research and Brainstorm steps (P4 D6) and the Review request flow's V1 and V2", () => {
     expect(Object.values(STEPS).map(({ number, name }) => `${number} ${name}`)).toEqual([
       "1 Read or create the issue",
       "2 Rate and ask",
@@ -34,6 +34,8 @@ describe("the step map", () => {
       "B1 Questions",
       "B2 Approaches",
       "B3 A short design",
+      "V1 Quick read",
+      "V2 Send review",
       "15 Clean up",
     ]);
   });
@@ -80,6 +82,24 @@ describe("stripView", () => {
 
   test("a plan card waits: the engine names no agent, model or machine, so the box says the step and the time", () => {
     expect(stripView(strips["acme-demo-102"]!, NOW).current).toEqual({ heading: "Step 5 · Plan", facts: "9 min on this step", mark: "yours", limit: "within" });
+  });
+
+  // Task 19b (the 7b carry, board R.8): a taken-over PR's strip names its steps as board R.9's flow builder does.
+  test("a review item's strip names its steps as board R.9 does", () => {
+    const strip: StepStrip = {
+      marks: [
+        { key: "quickRead", number: "V1", mark: "done" },
+        { key: "issue", number: "1", mark: "skipped" },
+        { key: "workspace", number: "6", mark: "done" },
+        { key: "implement", number: "7", mark: "current" },
+        { key: "follow", number: "12", mark: "next" },
+      ],
+      current: { step: "implement", agent: "gh-482", model: "sonnet", machine: "This machine", since: parity.now },
+    };
+    const view = stripView(strip, NOW, undefined, "reviewRequest");
+    expect(view.marks.map(({ name }) => name)).toEqual(["Quick read", "Issue", "Workspace", "Implement", "Follow CI"]);
+    expect(view.current?.heading).toBe("Step 7 · Implement");
+    expect(stripView(strip, NOW).marks.map(({ name }) => name)[3]).toBe("Implement, tests first");
   });
 
   test("counts whole minutes, never below none", () => {

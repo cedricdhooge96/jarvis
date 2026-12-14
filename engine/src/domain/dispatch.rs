@@ -245,9 +245,14 @@ fn is_accounts_line(line: &str) -> bool {
 /// Whether `line` is the `next` of an Item held by its machines' tick, the accounts or its
 /// Tie ([`Held::Unticked`], [`Held::Accounts`], [`Held::NoTiedMachine`], [`Held::Cloning`]).
 fn is_machine_line(line: &str) -> bool {
-    is_unticked_line(line)
-        || is_accounts_line(line)
-        || line == NO_TIED_MACHINE_UP
+    is_unticked_line(line) || is_accounts_line(line) || is_clone_line(line)
+}
+
+/// Whether `line` is the `next` [`clone_hold`]'s holds write ([`Held::NoTiedMachine`],
+/// [`Held::NoMachineToClone`], [`Held::Cloning`], [`Held::CloneFailed`]).
+#[must_use]
+pub(crate) fn is_clone_line(line: &str) -> bool {
+    line == NO_TIED_MACHINE_UP
         || line.starts_with(WAITS_FOR_A_CLONE)
         || line.starts_with(CLONE_FAILED_ON)
 }
@@ -715,7 +720,8 @@ pub(crate) struct WindowCheck<'a> {
 /// The cell a `kind` start of `item` would run on under `bounds` (spec §8.4 to §8.6), as the
 /// start's commit will make it (`worker::routes_committed`): an Agent's role cell (one step up
 /// once its own Worker escalated); the route's pending start (an escalation, a `retry`'s step,
-/// an older store's grant, within the bounds); a fix round's new session on its PR's branch the fix cell; a
+/// an older store's grant, within the bounds); a taken-over review item's start on its PR's branch
+/// its route's cell (the Implement step's); a fix round's new session on its PR's branch the fix cell; a
 /// cherry-pick its own `c2/medium`; else the route's next start, or the rated cell clamped and
 /// never above `c3/high`. None for an Item with no rating and no route.
 #[must_use]
@@ -739,6 +745,11 @@ pub(crate) fn start_cell(item: &Item, kind: &StartKind, bounds: &Bounds) -> Opti
     let rated = item.rating.as_ref().map(|rating| rating.tier);
     match kind {
         StartKind::CherryPick { .. } => Some(routing::Route::cherry_pick(bounds).current()),
+        // A taken-over review item has no rating: its route holds the Implement step's cell
+        // the take over set (`rules::take_over`), the fresh-agent rule, not a fix round's.
+        StartKind::Branch { .. } if super::flow::taken_over(item) => {
+            route.map(|route| routing::limit(route.current(), bounds))
+        }
         StartKind::Branch { .. } if item.pr.is_some() => Some(routing::fix_round(
             route.map_or(rated?, routing::Route::rated),
             bounds,
@@ -1052,6 +1063,16 @@ impl Places<'_> {
         self.machine(name).is_none_or(|machine| machine.up)
     }
 
+    /// The first machine of `tie` that holds a clone of `repo` and is ticked and up: where a
+    /// one-shot read of the clone runs (a review item's quick read). None while there is none.
+    #[must_use]
+    pub(crate) fn tied_clone(&self, repo: &str, tie: &MachineTie) -> Option<HostName> {
+        self.holding(repo, tie)
+            .into_iter()
+            .find(|machine| machine.ticked && machine.up)
+            .map(|machine| machine.name.clone())
+    }
+
     /// The machine Item `item`'s work runs on: [`Item::machine`], else the first machine that
     /// holds its clone (where its start's fill would run). None with neither.
     #[must_use]
@@ -1275,7 +1296,9 @@ pub(crate) fn clone_waits(
     let waiting: Vec<(ItemId, String)> = next
         .items
         .iter()
-        .filter(|(_, item)| waits_for_a_clone(item))
+        .filter(|(_, item)| {
+            waits_for_a_clone(item) && super::review_connect::connects_by_itself(item)
+        })
         .map(|(id, item)| (id.clone(), item.repo.clone()))
         .collect();
     let mut work: Vec<Work> = Vec::new();
@@ -1335,7 +1358,11 @@ pub(crate) fn restart_place(
 /// repository's server's 16, then each Part's, issue #7) that no live Worker holds (`held`)
 /// and nothing listens on; `None` when none is free, and when the Setup has no dev server.
 #[must_use]
-fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> Option<u16> {
+pub(crate) fn free_port(
+    setup: &ResolvedSetup,
+    held: &[u16],
+    listening: &BTreeSet<u16>,
+) -> Option<u16> {
     setup
         .worker_ports()
         .into_iter()
@@ -1409,6 +1436,8 @@ fn to_dispatch(
             && item.tier.is_some()
             && !has_live_worker(item)
             && !facts.parked.contains(*id)
+            // Jarvis never pushes to a teammate's PR: a review item that is not taken over.
+            && super::review_start::may_start_a_worker(item)
             // A Research Item that reported waits on its REPORT card or its write; its `next`
             // says which (`domain::research`).
             && !(is_research(state, inbox, item) && has_report(item))
@@ -1650,17 +1679,25 @@ fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, 
 }
 
 /// The Worker ports `state` holds: a Worker's port is held while it lives and while its PR is
-/// open (`in-review`), until a read reports the merge; a `blocked` Item lets it go.
+/// open (`in-review`), until a read reports the merge; a `blocked` Item lets it go. A deep
+/// review's QA that serves on a Worker port holds it while it is in flight (Task 17e).
 pub(super) fn held_ports(state: &HudState) -> Vec<u16> {
     held_ports_among(state.items.values())
 }
 
-/// The Worker ports `items` hold, as [`held_ports`] reads them.
+/// The Worker ports `items` hold, as [`held_ports`] reads them: each live Worker's, and each
+/// deep review's QA in flight that took one (Task 17e), which serves there in place of a Worker.
 pub(crate) fn held_ports_among<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<u16> {
     items
         .into_iter()
-        .filter(|item| has_live_worker(item) || item.class.follows_a_pr())
-        .filter_map(|item| item.worker.as_ref()?.port)
+        .flat_map(|item| {
+            let worker = (has_live_worker(item) || item.class.follows_a_pr())
+                .then(|| item.worker.as_ref()?.port)
+                .flatten();
+            worker
+                .into_iter()
+                .chain(super::deep_review::qa::held_port(item))
+        })
         .collect()
 }
 
@@ -3089,6 +3126,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let kept = &carried.items[&item_id("acme-demo-1")];
         assert_eq!(kept.worker, live.items[&item_id("acme-demo-1")].worker);
@@ -3118,6 +3156,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox(),
             CarryMode::Live,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let kept = &kept_blocked.items[&item_id("acme-demo-1")];
         let was = &with_pr.items[&item_id("acme-demo-1")];
@@ -3141,6 +3180,7 @@ mod tests {
                 &BTreeSet::new(),
                 &inbox(),
                 CarryMode::Live,
+                &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
             );
             let row = &carried.items[&item_id("acme-demo-1")];
             assert!(

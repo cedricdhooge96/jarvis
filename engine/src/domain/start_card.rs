@@ -30,6 +30,9 @@
 //! later (spec §7, whatever `newItems` says; the repository's `prGate` went in P4); its Start
 //! admits its rows but the left-out ones, its Not now leaves them all out ([`LEFT_OUT_ALL`]),
 //! and the batch goes on.
+//!
+//! The Reviews batch's card is `review_start`'s (Review desk Task 6a): [`gate`], [`later_gate`]
+//! and [`admission`] hand it over, its Not now sets no [`declined`], and [`refresh`] leaves it.
 
 use super::host::HostName;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +51,7 @@ use super::ids::{BatchId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, UsageRules};
 use super::item::{Class, Item, has_live_worker};
 use super::probe::{PrKey, followed_prs};
-use super::question::{Question, StartRow, YesNo};
+use super::question::{Question, StartAutomatic, StartRow, YesNo};
 use super::repo_settings::bounds_of;
 use super::routing::{LadderStep, clamp};
 use super::worker::StartKind;
@@ -91,18 +94,20 @@ pub(crate) const WAITS_FOR_YOUR_YES: &str = "waits for your Yes";
 /// words, as [`LEFT_OUT_ALL`]).
 pub(crate) const LEFT_OUT: &str = "left out at the gate";
 
-/// The flows a row's chip offers: `repo`'s flows, each id with its name.
+/// The flows a row's chip offers: the flows of `item`'s repository that `item` may take
+/// (`flow::flow_refusal_for`), each id with its name.
 fn flow_choices(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
-    repo: &str,
+    item: &Item,
 ) -> Vec<(FlowId, String)> {
-    RepoName::new(repo).map_or_else(
+    RepoName::new(item.repo.as_str()).map_or_else(
         |_| Vec::new(),
         |repo| {
             flow::flows_of(state, inbox, &repo)
                 .flows
                 .into_iter()
+                .filter(|flow| flow::flow_refusal_for(item, &flow.id).is_none())
                 .map(|flow| (flow.id, flow.name))
                 .collect()
         },
@@ -264,12 +269,29 @@ fn first_gate(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<u
         .min()
 }
 
-/// Whether the batch's newest card was answered Not now before any Start: no card is asked
-/// again until the user asks it (Ruling 4a-1).
-fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
+/// This batch's answered cards but the one its first Start answered ([`first_gate`], which
+/// [`passed`] reads).
+pub(super) fn answered_but_the_first_start(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<QuestionId> {
+    let prefix = gate_prefix(state);
+    let first = first_gate(state, inbox);
     run_gates(state, inbox)
-        .first()
-        .is_some_and(|(_, _, answer)| matches!(answer, Some(GateAnswer::No)))
+        .into_iter()
+        .filter(|(id, _, answer)| answer.is_some() && id.number_of(&prefix) != first)
+        .map(|(id, _, _)| id.clone())
+        .collect()
+}
+
+/// Whether the batch's newest card was answered Not now before any Start: no card is asked
+/// again until the user asks it (Ruling 4a-1). Never the Reviews batch's.
+fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
+    // The Reviews batch: only a new row asks its card again (`review_start::card`).
+    !super::review_start::is_reviews(state)
+        && run_gates(state, inbox)
+            .first()
+            .is_some_and(|(_, _, answer)| matches!(answer, Some(GateAnswer::No)))
 }
 
 /// Where Item `id` stands with the cards (Ruling 3B-P4), in this order:
@@ -288,7 +310,9 @@ fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
 /// 7. any other Class is past the cards: they decide only the Items they start and the followed
 ///    PRs.
 ///
-/// An `umbrella` Item is admitted first, card or not: it starts no Worker (Ruling R37).
+/// An `umbrella` Item is admitted first, card or not: it starts no Worker (Ruling R37). A review
+/// item of the Reviews batch is admitted while Start opened it at its head, else it waits
+/// (`review_start::admission`): it is never left out.
 #[must_use]
 pub(crate) fn admission(
     state: &HudState,
@@ -301,6 +325,9 @@ pub(crate) fn admission(
     // An umbrella starts no Worker: no card names it, and none holds it (Ruling R37).
     if item.class == Class::Umbrella {
         return Admission::Admitted;
+    }
+    if let Some(admission) = super::review_start::admission(state, item) {
+        return admission;
     }
     if is_loose(state) {
         return loose_admission(item);
@@ -486,8 +513,8 @@ fn row(
     StartRow {
         item: id.clone(),
         title: item.title.clone(),
-        flow: item.flow.clone().unwrap_or_else(FlowId::feature),
-        flows: flow_choices(state, inbox, &item.repo),
+        flow: flow::named_flow(item),
+        flows: flow_choices(state, inbox, item),
         tier,
         host,
         size: signals.map(|signals| signals.size),
@@ -504,6 +531,9 @@ fn row(
             .and_then(|answer| answer.clone().err())
             .and_then(|row| row.usage_above),
         assigned_to: item.assigned_to_others.clone(),
+        review: false,
+        read: None,
+        new_row: false,
     }
 }
 
@@ -560,6 +590,9 @@ fn rows(
                 waits: None,
                 usage_above: None,
                 assigned_to: Vec::new(),
+                review: false,
+                read: None,
+                new_row: false,
             }
         }));
     }
@@ -643,7 +676,10 @@ pub(crate) fn drop_open_cards(
 /// The cards `state` holds that a new card replaces: every one but this batch's answered ones
 /// (Ruling 3B-P6: an answered card decides its Items, and the first Start is what [`passed`]
 /// reads; an older batch's card, answered or not, goes).
-fn replaceable_gates(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Vec<QuestionId> {
+pub(super) fn replaceable_gates(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<QuestionId> {
     state
         .questions
         .iter()
@@ -665,17 +701,36 @@ fn same_rows(left: &[StartRow], right: &[StartRow]) -> bool {
     key(left) == key(right)
 }
 
-/// Asks the card of `rows` (and `note`) in `state` at `now`. An open old gate (a `confirm` a
+/// What a start card holds beside its rows: its note, and the Reviews start card's facts
+/// (`automatic`, `since`), none on any other card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct CardExtra {
+    pub note: Option<String>,
+    pub automatic: Option<StartAutomatic>,
+    pub since: Option<Timestamp>,
+}
+
+impl CardExtra {
+    /// A batch's card with `note` alone.
+    pub(super) fn note(note: Option<String>) -> Self {
+        Self {
+            note,
+            ..Self::default()
+        }
+    }
+}
+
+/// Asks the card of `rows` (and `extra`) in `state` at `now`. An open old gate (a `confirm` a
 /// store of schema 7 held, not answered) is kept as it was asked. A replaceable card
 /// ([`replaceable_gates`]) that lists the same Items ([`same_rows`]) is kept, its rows and note
 /// refreshed in place (its id and `askedAt` stay). Otherwise a new `<batch>-<k>` `start`
 /// Question (its id from `next_question_id`) replaces the replaceable ones, which are deleted.
 /// Only an ask that replaces none raises `notify`. A state without a batch asks nothing.
-fn ask(
+pub(super) fn ask(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: Vec<StartRow>,
-    note: Option<String>,
+    extra: CardExtra,
     now: &Timestamp,
 ) -> GateStep {
     let open = replaceable_gates(state, inbox);
@@ -692,11 +747,15 @@ fn ask(
         if let Some(Question::Start {
             rows: open_rows,
             note: open_note,
+            automatic: open_automatic,
+            since: open_since,
             ..
         }) = state.questions.get_mut(&same)
         {
             *open_rows = rows;
-            *open_note = note;
+            *open_note = extra.note;
+            *open_automatic = extra.automatic;
+            *open_since = extra.since;
         }
         return GateStep::Kept;
     }
@@ -719,7 +778,9 @@ fn ask(
             batch: Some(batch),
             item: None,
             rows,
-            note,
+            note: extra.note,
+            automatic: extra.automatic,
+            since: extra.since,
             asked_at: now.clone(),
         },
     );
@@ -741,6 +802,9 @@ pub(crate) fn gate(
     facts: &CardFacts<'_>,
     now: &Timestamp,
 ) -> GateStep {
+    if super::review_start::is_reviews(state) {
+        return super::review_start::card(state, inbox, now);
+    }
     if declined(state, inbox) {
         return GateStep::Kept;
     }
@@ -778,7 +842,7 @@ fn first_card(
         }
         return GateStep::NoRows;
     }
-    ask(state, inbox, rows, facts.note.clone(), now)
+    ask(state, inbox, rows, CardExtra::note(facts.note.clone()), now)
 }
 
 /// What a batch's `startAgain` asks (Ruling R31): after its first card was answered Not now
@@ -972,6 +1036,8 @@ fn loose_cards_of(
                         item: Some(item),
                         rows: vec![row],
                         note: facts.note.clone(),
+                        automatic: None,
+                        since: None,
                         asked_at: now.clone(),
                     },
                 );
@@ -999,6 +1065,9 @@ pub(crate) fn later_gate(
     facts: &CardFacts<'_>,
     now: &Timestamp,
 ) -> GateStep {
+    if super::review_start::is_reviews(state) {
+        return super::review_start::card(state, inbox, now);
+    }
     let Some(first) = first_gate(state, inbox) else {
         return GateStep::Kept;
     };
@@ -1052,7 +1121,7 @@ pub(crate) fn later_gate(
         return GateStep::NoRows;
     }
     let rows = rows(state, inbox, &todo, &prs, false, facts);
-    ask(state, inbox, rows, facts.note.clone(), now)
+    ask(state, inbox, rows, CardExtra::note(facts.note.clone()), now)
 }
 
 /// The open start card of the batch `state` views, refreshed (its rows' Tier, machine and
@@ -1063,6 +1132,10 @@ pub(crate) fn refresh(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     facts: &CardFacts<'_>,
 ) {
+    // The Reviews card's rows have no live facts; its Settled refreshes it.
+    if super::review_start::is_reviews(state) {
+        return;
+    }
     let open: Vec<QuestionId> = replaceable_gates(state, inbox)
         .into_iter()
         .filter(|id| !asked_before_the_batch(state, &state.questions[id]))
@@ -1379,12 +1452,21 @@ pub(crate) fn rows_refusal(
                         .any(|clone| clone.host == **host && clone.repo.as_str() == repo)
                 })
                 .map(|host| format!("{}: {host} holds no clone of {repo}", row.item));
-            // P4 Task 6: the flow chip offers the repository's flows only.
-            let flow = row
-                .flow
-                .as_ref()
-                .filter(|flow| !super::flow::has_flow(state, inbox, &repo, flow))
-                .map(|flow| format!("{}: {}", row.item, super::flow::no_flow(&repo, flow)));
+            // P4 Task 6: the flow chip offers the repository's flows only, and of them the ones
+            // the row's Item may take (the Review desk: a review item the Review request flow
+            // alone, any other Item never it).
+            let flow = row.flow.as_ref().and_then(|flow| {
+                let why = if super::flow::has_flow(state, inbox, &repo, flow) {
+                    state
+                        .items
+                        .get(&row.item)
+                        .and_then(|item| super::flow::flow_refusal_for(item, flow))?
+                        .to_owned()
+                } else {
+                    super::flow::no_flow(&repo, flow)
+                };
+                Some(format!("{}: {why}", row.item))
+            });
             tier.into_iter().chain(host).chain(flow)
         })
         .collect();
@@ -1693,6 +1775,8 @@ mod tests {
             item: None,
             rows: Vec::new(),
             note: None,
+            automatic: None,
+            since: None,
             asked_at: now(),
         };
         let old: Question = serde_json::from_value(json!({
@@ -1715,6 +1799,8 @@ mod tests {
             item: Some(item_id("acme-demo-7")),
             rows: Vec::new(),
             note: None,
+            automatic: None,
+            since: None,
             asked_at: now(),
         };
         assert!(!is_gate(

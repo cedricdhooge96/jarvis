@@ -1,0 +1,53 @@
+{
+  "n": 482,
+  "batch": "b3",
+  "repo": "acme/api",
+  "title": "Bump serde from 1.0.210 to 1.0.215",
+  "source": "board",
+  "class": "in-review",
+  "worker": null,
+  "pr": {
+    "number": 482,
+    "review": "REVIEW_REQUIRED",
+    "gates": [
+      "ok",
+      "ok",
+      "wait",
+      "na"
+    ]
+  },
+  "requestedReview": {
+    "author": "dependabot[bot]",
+    "authorIsBot": true,
+    "createdAt": "2026-12-06T08:12:00.000Z",
+    "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+    "base": "main",
+    "draft": false,
+    "headInFork": false,
+    "changes": {
+      "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+      "kind": "bump",
+      "additions": 10,
+      "deletions": 4,
+      "files": 2,
+      "filesComplete": true,
+      "botCommitsOnly": true,
+      "major": false,
+      "security": false,
+      "bumpFiles": "manifestAndLock",
+      "devDependencies": false
+    },
+    "read": {
+      "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+      "summary": "A patch bump of serde in Cargo.toml and Cargo.lock.",
+      "risk": "low",
+      "proposed": "approve",
+      "byRule": true,
+      "at": "2026-12-07T09:30:00.000Z"
+    }
+  },
+  "next": "",
+  "history": {
+    "1796634000000": "listed by the review search"
+  }
+}

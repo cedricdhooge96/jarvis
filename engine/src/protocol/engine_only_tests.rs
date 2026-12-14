@@ -95,6 +95,28 @@ const CLEARED: &[(&str, &[&str])] = &[
         ],
     ),
     ("request", &["draftsFor"]),
+    (
+        "requestedReview",
+        &[
+            "request",
+            "started",
+            "listedAt",
+            "connect",
+            "pendingSend",
+            "unsent",
+            "unlisted",
+            "checks",
+            "laneOutcome",
+            "mergedByMergeStep",
+            "prEnded",
+        ],
+    ),
+    ("deep", &["diffLines", "machine"]),
+    ("deepQa", &["login"]),
+    (
+        "takenOver",
+        &["workerWaits", "pushed", "beforePush", "issueStep"],
+    ),
 ];
 
 /// The engine-only keys the snapshot keeps (Rulings P5-R51, P5-R52), by the same objects.
@@ -124,6 +146,10 @@ fn objects<'a>(
         ("pr", &item["pr"]),
         ("item", item),
         ("request", request),
+        ("requestedReview", &item["requestedReview"]),
+        ("deep", &item["requestedReview"]["deep"]),
+        ("deepQa", &item["requestedReview"]["deep"]["qa"]),
+        ("takenOver", &item["requestedReview"]["takenOver"]),
     ]))
 }
 
@@ -236,6 +262,28 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     let tier = json!("c2/high");
     item.route = Some(of(json!({"rated": tier, "current": tier}))?);
     item.plan = Some(of(json!({"text": "THE PLAN TEXT"}))?);
+    // The review item's engine-only fields (the Review desk): the pending send holds the
+    // user's review text before it is sent.
+    item.requested_review = Some(of(json!({"author": "teammate-a", "authorIsBot": false,
+        "createdAt": at, "head": "abc", "base": "main", "draft": false, "request": 2,
+        "started": {"head": "abc", "request": 2, "card": "b1-3", "at": at, "automatic": false,
+            "answered": true},
+        "listedAt": {"head": "abc", "request": 2},
+        "connect": {"kind": "clone", "machine": "Laptop"},
+        "pendingSend": {"head": "abc", "event": "approve", "body": "THE REVIEW BODY",
+            "phase": "confirmed"},
+        "unsent": {"head": "abc", "event": "comment", "body": "THE LOST REVIEW BODY",
+            "phase": "sending"},
+        "unlisted": true,
+        "checks": {"head": "abc", "counts": {"pass": 2, "fail": 0, "pending": 0, "skipping": 0,
+            "cancel": 0}},
+        "laneOutcome": {"head": "abc", "end": "failed"},
+        "mergedByMergeStep": true, "prEnded": true,
+        "deep": {"head": "abc", "state": "ready", "worktree": "gh-101-deep",
+            "diffLines": {"src/a.rs": [[1, 9]]}, "machine": "Laptop",
+            "qa": {"verdicts": [], "state": "running", "login": "admin@acme.test"}},
+        "takenOver": {"at": at, "head": "abc", "workerWaits": true, "pushed": true, "beforePush": "abd",
+            "issueStep": "creating"}}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

@@ -15,8 +15,9 @@
 //! the GitHub writes of no source's board (`poll::PollWork::is_the_executors`: a merge, a review
 //! write, a reply, an issue's close, a branch's read and delete, an umbrella's children, a
 //! Research Item's issue comments) on a poll that probes nothing, the agents poll of every followed Worker
-//! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides) and the QA
-//! tunnels.
+//! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides), the QA
+//! tunnels, and the Review desk's reads (`work::quick_read`: a review item's change facts read and
+//! its quick read, one per item and head at a time, and the delete of its PR head ref at its end).
 //!
 //! New work waits for room first (bounded resources, [`room::RoomGate`]): a Worker's or an
 //! Agent's start, the checks, an own command, an automated QA run, a dev server's start and an
@@ -26,12 +27,24 @@
 //! for a model place ([`places::PlaceGate`]): a Worker's start or resume (its place kept until
 //! the agents poll reads the session idle or gone), the checks, an own command and an automated
 //! QA run take a build place (a QA server takes none: it is no build); the review, an own review, a fresh agent, the QA author, the plan
-//! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
+//! reviewer, the design check, a setup read, an issue draft and a quick read a model place. Their waits go to
 //! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
 //! is never stopped. A Worker's start runs only while the state still wants it
 //! (`ExecutorStart::starts`, `dispatch::starts_wanted`, final review I8): one a Skip, a Stop, a
 //! close or an end took back while it waited ends at once as `WorkerEvent::TakenBack`, nothing
-//! run, and its waits are cleared.
+//! run, and its waits are cleared. A quick read runs the same way only while the state still
+//! wants a read of its item at its head (`ExecutorStart::quick_reads`), and a change facts read
+//! only when it is wanted as it arrives (`ExecutorStart::change_reads`); one taken back sends
+//! nothing.
+//!
+//! A review item's deep review (`work::deep_review`, Task 17b) runs one per item at a time
+//! (`deep_runs`; a second order for one that runs is dropped, as the rules never send one). Its
+//! machine is the rules' own pick over the machines and clones the actor tells at each snapshot
+//! (`ExecutorStart::machines`, `Places::tied_clone`), picked again while the pick's helper is
+//! down, all within [`MACHINE_WAIT`]: past it the deep review fails, so it is never left running.
+//! It runs only while the state still wants it (`ExecutorStart::deep_reviews`), checked after
+//! the pick and after each place, and every end, a panic too, sends its outcome. A PR ref's
+//! delete waits for a deep review of its item as for a quick read: both fetch the ref.
 //!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
@@ -41,6 +54,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use tokio::task::{self, JoinSet};
@@ -48,12 +62,15 @@ use tokio::task::{self, JoinSet};
 use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
-    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down, places,
-    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, room, serve_work,
-    setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
+    clean_up, deep_review, design_check, draft, ensure_dev_server, flow_file, instant_of,
+    note_down, places, plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, quick_read,
+    resume, review, room, serve_work, setup, setup_work, shots, start, start_worker, stop, tunnel,
+    window_work, workers, write_trust,
 };
-use crate::domain::hold::NewIssue;
+use crate::domain::dispatch::Places;
 use crate::domain::qa::TunnelKey;
+use crate::domain::qa_port::QaFor;
+use crate::domain::repo_setup::MachineTie;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
 use crate::domain::{
@@ -85,13 +102,204 @@ pub struct ExecutorStart {
     /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
     /// read every 15 s (bounded resources, `room::follow`).
     pub room_holds: watch::Receiver<BTreeSet<HostName>>,
-    /// The Items whose QA server the state wants (`qa_port::qa_servers_wanted`): the server of
-    /// any other stops (bounded resources, Task 11); none under the write guard.
-    pub qa_servers: watch::Receiver<BTreeSet<ItemId>>,
+    /// The QA servers the state wants, each Item's own and each deep review's
+    /// (`qa_port::qa_servers_wanted`): any other stops (bounded resources, Task 11); none
+    /// under the write guard.
+    pub qa_servers: watch::Receiver<BTreeSet<workers::QaServerKey>>,
     /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`), told
     /// before each start is sent: a start that waited for room or a build place runs only while
     /// its Item is here (final review I8).
     pub starts: watch::Receiver<BTreeSet<ItemId>>,
+    /// The review items whose quick read the state still wants, with their heads
+    /// (`quick_read::reads_wanted`), told before each read is sent: a read that waited for its
+    /// model place runs only while its pair is here.
+    pub quick_reads: watch::Receiver<BTreeSet<(ItemId, String)>>,
+    /// The review items whose change facts the state still wants read, with their heads
+    /// (`quick_read::changes_wanted`), told before each read is sent.
+    pub change_reads: watch::Receiver<BTreeSet<(ItemId, String)>>,
+    /// The machines and clones the rules last read, as the actor last told: a deep review's
+    /// machine is picked over them.
+    pub machines: watch::Receiver<MachineFacts>,
+    /// The review items and heads whose deep review the state still wants
+    /// (`deep_review::wanted`), told as the quick reads are: a run checks it before each paid
+    /// call.
+    pub deep_reviews: watch::Receiver<BTreeSet<(ItemId, String)>>,
+}
+
+/// The machines in the user's order with their live facts, and each machine's clones, as the
+/// rules read them (`WorkContext`): the executor picks a deep review's machine with the rules'
+/// own rule over them (`Places::tied_clone`), as the dispatch picks a quick read's, so the two
+/// never disagree on which machine of the Tie holds the clone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MachineFacts {
+    machines: Vec<crate::domain::Machine>,
+    clones: Vec<crate::domain::CloneCandidate>,
+}
+
+impl MachineFacts {
+    /// The facts of `machines` and their `clones`.
+    #[must_use]
+    pub(crate) fn new(
+        machines: Vec<crate::domain::Machine>,
+        clones: Vec<crate::domain::CloneCandidate>,
+    ) -> Self {
+        Self { machines, clones }
+    }
+
+    /// The first machine of `tie` that holds `repo`'s clone and is ticked and up.
+    fn tied_clone(&self, repo: &RepoName, tie: &MachineTie) -> Option<HostName> {
+        Places {
+            machines: &self.machines,
+            clones: &self.clones,
+            whole: None,
+            failed: &[],
+            idle: &[],
+        }
+        .tied_clone(repo.as_str(), tie)
+    }
+}
+
+/// How long a deep review waits for a machine of its Tie that is up and holds the clone, as
+/// the checks wait for their host (`checks::HOST_WAIT`): the rules send a deep review once, so a
+/// wait with no end would leave it running, and its row out of the fast lane, for as long as the
+/// engine lives.
+const MACHINE_WAIT: Duration = checks::HOST_WAIT;
+
+/// What the wait for a deep review's machine came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Picked {
+    /// The machine it runs on.
+    Host(HostName),
+    /// None came up before the deadline: why, the deep review's failure.
+    Late(String),
+    /// The actor that tells the machines is gone: the engine is ending.
+    Gone,
+}
+
+/// The reason of a deep review no machine of whose Tie came up in time.
+fn no_machine_line() -> String {
+    format!(
+        "no machine of the Tie came up in {} min",
+        MACHINE_WAIT.as_secs() / 60
+    )
+}
+
+/// The machine of `tie` that holds `repo`'s clone, once one is up: the quick read's rule, which
+/// waits while none is, here until `until`.
+async fn tied_machine(
+    facts: &mut watch::Receiver<MachineFacts>,
+    repo: &RepoName,
+    tie: &MachineTie,
+    until: tokio::time::Instant,
+) -> Picked {
+    loop {
+        if let Some(host) = facts.borrow_and_update().tied_clone(repo, tie) {
+            return Picked::Host(host);
+        }
+        tracing::info!(%repo, "the deep review waits for a machine of the Tie that holds the clone");
+        match tokio::time::timeout_at(until, facts.changed()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Picked::Gone,
+            Err(_) => return Picked::Late(no_machine_line()),
+        }
+    }
+}
+
+/// [`tied_machine`], again while its pick's helper is down (the actor's facts can lag the
+/// helper's), until another machine of the Tie is up or the pick's helper is back, by `until`.
+async fn pick_machine(
+    mut facts: watch::Receiver<MachineFacts>,
+    mut hosts: HostTokens,
+    (repo, tie): (&RepoName, &MachineTie),
+    until: tokio::time::Instant,
+) -> Picked {
+    loop {
+        let host = match tied_machine(&mut facts, repo, tie, until).await {
+            Picked::Host(host) => host,
+            other => return other,
+        };
+        if !matches!(
+            hosts.rating_host_on(repo, Some(&host)),
+            crate::host::RatingHost::Down { .. }
+        ) {
+            return Picked::Host(host);
+        }
+        tracing::info!(%repo, %host, "the deep review's machine is down: it picks again");
+        tokio::select! {
+            told = facts.changed() => if told.is_err() { return Picked::Gone },
+            up = hosts.changed() => if !up { return Picked::Gone },
+            () = tokio::time::sleep_until(until) => return Picked::Late(no_machine_line()),
+        }
+    }
+}
+
+/// The machine of `picked`, or the outcome of review item `item`'s deep review of `head` that
+/// had none: failed when none came up in time, stopped when the engine is ending.
+fn picked_or_outcome(
+    picked: Picked,
+    item: &ItemId,
+    head: &str,
+) -> Result<HostName, Box<WorkOutcome>> {
+    match picked {
+        Picked::Host(host) => Ok(host),
+        Picked::Late(reason) => Err(Box::new(WorkOutcome::DeepReviewed {
+            item: item.clone(),
+            head: head.to_owned(),
+            outcome: Err(reason),
+        })),
+        Picked::Gone => Err(Box::new(deep_review::stopped(
+            item.clone(),
+            head.to_owned(),
+        ))),
+    }
+}
+
+/// What a deep run that ended (`joined`) answers, its item taken out of `running`: its outcome
+/// and the lines before it, or the run stopped when it panicked or was cut. None for a task
+/// `running` does not hold.
+fn deep_ended(
+    joined: Result<(task::Id, (WorkOutcome, Vec<WorkOutcome>)), task::JoinError>,
+    running: &mut Fetching,
+) -> Option<(ItemId, WorkOutcome, Vec<WorkOutcome>)> {
+    let (id, ran) = match joined {
+        Ok((id, ran)) => (id, Some(ran)),
+        Err(error) => {
+            tracing::error!(%error, "a deep review ended without a result");
+            (error.id(), None)
+        }
+    };
+    let (item, head) = running.remove(&id)?;
+    let (outcome, before) =
+        ran.unwrap_or_else(|| (deep_review::stopped(item.clone(), head), Vec::new()));
+    Some((item, outcome, before))
+}
+
+/// A deep review's places: the executor's room and place gates, held for its review item.
+struct DeepGates {
+    room: room::RoomGate,
+    gate: places::PlaceGate,
+    item: ItemId,
+}
+
+impl deep_review::DeepPlaces for DeepGates {
+    // Boxed: the gates' own place is the work layer's, not the trait's public face.
+    type Place = Box<dyn std::any::Any + Send>;
+
+    async fn model(&self, host: &HostName) -> Self::Place {
+        Box::new(self.gate.call(Some(host), vec![self.item.clone()]).await)
+    }
+
+    async fn build(&self, host: &HostName) -> Self::Place {
+        self.room
+            .wait(Some(host), std::slice::from_ref(&self.item))
+            .await;
+        let lease = places::Lease::Run(format!("deep review of {}", self.item));
+        Box::new(
+            self.gate
+                .build(Some(host), lease, vec![self.item.clone()])
+                .await,
+        )
+    }
 }
 
 /// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
@@ -187,6 +395,10 @@ pub(super) async fn run(
         room_holds,
         qa_servers: mut qa_wanted,
         starts: starts_wanted,
+        quick_reads: quick_wanted,
+        change_reads: changes_wanted,
+        machines: machine_facts,
+        deep_reviews: deep_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
@@ -276,7 +488,9 @@ pub(super) async fn run(
     // The automated QA runs (issue #67), one per card and press at a time: a reconcile's second
     // for one in flight is the same run.
     let mut qa_runs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
-    let mut running_qa: HashMap<task::Id, (ItemId, QuestionId, Timestamp)> = HashMap::new();
+    // Task 17d: a deep review's run carries its head, so its outcome goes to the deep review.
+    let mut running_qa: HashMap<task::Id, (ItemId, QuestionId, Timestamp, Option<String>)> =
+        HashMap::new();
     let mut qa_run_sent: Unanswered<(QuestionId, Timestamp)> = Unanswered::default();
     let mut designs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut checking: HashMap<task::Id, design_check::Checking> = HashMap::new();
@@ -295,13 +509,30 @@ pub(super) async fn run(
     // their servers' ports read again at each tick: once each listens (started by hand) it is
     // sent as up, and its Items go (Task 15 review).
     let mut down: BTreeMap<RepoName, Vec<String>> = BTreeMap::new();
-    // The stops of servers no open work uses any more (Ruling R24), and of QA servers.
+    // The stops of servers no open work uses any more (Ruling R24), and of QA servers; the
+    // deletes of the PR head refs of review items that ended.
     let mut releases: JoinSet<()> = JoinSet::new();
+    // The Review desk's reads: one per review item and head at a time. A quick read that waited
+    // for its model place and is no longer wanted ends with nothing (`None`).
+    let mut quick_reads: JoinSet<Option<(Option<WorkOutcome>, Vec<WorkOutcome>)>> = JoinSet::new();
+    let mut reading_quick: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    // One fetch at a time in each clone; a PR ref's delete takes the same lock.
+    let fetch_locks = quick_read::FetchLocks::default();
+    // The PR refs' deletes of items whose read still runs: each goes once that read ended, or
+    // its fetch would write the ref again.
+    let mut drops_after_read: Vec<(ItemId, RepoName, u32)> = Vec::new();
+    let mut quick_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut change_reads: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut reading_changes: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut changes_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    // The deep reviews, one per review item at a time: two would share its worktree.
+    let mut deep_runs: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+    let mut running_deep: HashMap<task::Id, (ItemId, String)> = HashMap::new();
     // The Items' QA servers' starts (bounded resources, Task 11), one per Item and commit at a
     // time: a second for one in flight is the same start.
     let mut qa_serves: JoinSet<WorkOutcome> = JoinSet::new();
-    let mut serving_qa: HashMap<task::Id, (ItemId, String)> = HashMap::new();
-    let mut qa_serve_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut serving_qa: HashMap<task::Id, (ItemId, QaFor, String)> = HashMap::new();
+    let mut qa_serve_sent: Unanswered<(ItemId, QaFor, String)> = Unanswered::default();
     let mut recheck = tokio::time::interval_at(
         tokio::time::Instant::now() + workers::DEV_SERVER_RECHECK,
         workers::DEV_SERVER_RECHECK,
@@ -402,7 +633,10 @@ pub(super) async fn run(
                     // Final review I8: a Skip, a Stop or an end while it waits takes it back, and
                     // nothing runs.
                     let (room, places) = (room.clone(), gate.clone());
-                    let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
+                    // Boxed: a start's fill (its fetches, Task 18a's head pin) is too large a
+                    // future to move into the wait below.
+                    let start =
+                        Box::pin(start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me));
                     let (waiting, wanted) = (item.clone(), starts_wanted.clone());
                     let start = async move {
                         let waits = async {
@@ -469,7 +703,7 @@ pub(super) async fn run(
                 // takes no build place (a long-lived server, no build). An Item that left its QA
                 // while it started has it stopped at once.
                 Some(WorkCommand::ServeQa(order)) => {
-                    let key = (order.item.clone(), order.sha.clone());
+                    let key = (order.item.clone(), order.target.clone(), order.sha.clone());
                     if !serving_qa.values().any(|running| *running == key)
                         && !qa_serve_sent.holds(applied, |sent| *sent == key)
                     {
@@ -480,18 +714,19 @@ pub(super) async fn run(
                         let task = qa_serves.spawn(async move {
                             room.wait(host.as_ref(), std::slice::from_ref(&order.item)).await;
                             let outcome = dev_servers.serve_qa(&hosts, &order).await;
-                            let left = !wanted.borrow().contains(&order.item);
+                            let slot = (order.item.clone(), order.target.kind());
+                            let left = !wanted.borrow().contains(&slot);
                             if outcome.is_ok() && left {
-                                dev_servers.stop_qa(&order.item).await;
+                                dev_servers.stop_qa(&slot).await;
                             }
-                            WorkOutcome::QaServed { item: order.item, sha: order.sha, outcome }
+                            WorkOutcome::QaServed { item: order.item, sha: order.sha, target: order.target, outcome }
                         });
                         serving_qa.insert(task.id(), key);
                     }
                 }
-                Some(WorkCommand::StopQa(item)) => {
+                Some(WorkCommand::StopQa(stopped_key)) => {
                     let dev_servers = Arc::clone(&machine.dev_servers);
-                    releases.spawn(async move { dev_servers.stop_qa(&item).await });
+                    releases.spawn(async move { dev_servers.stop_qa(&stopped_key).await });
                 }
                 Some(WorkCommand::PurgeLog(order)) => {
                     tracing::info!(
@@ -528,7 +763,7 @@ pub(super) async fn run(
                 }
                 Some(WorkCommand::QaRun(order)) => {
                     let key = (order.question.clone(), order.at.clone());
-                    if !running_qa.values().any(|(_, question, at)| (question, at) == (&key.0, &key.1))
+                    if !running_qa.values().any(|(_, question, at, _)| (question, at) == (&key.0, &key.1))
                         && !qa_run_sent.holds(applied, |sent| *sent == key)
                     {
                         let item = order.item.clone();
@@ -542,7 +777,29 @@ pub(super) async fn run(
                             let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             run.await
                         });
-                        running_qa.insert(task.id(), (item, key.0, key.1));
+                        running_qa.insert(task.id(), (item, key.0, key.1, None));
+                    }
+                }
+                // Task 17d: the card's run, unchanged, in the deep review's worktree; its
+                // outcome is the deep review's.
+                Some(WorkCommand::DeepQaRun(order, head)) => {
+                    let key = (order.question.clone(), order.at.clone());
+                    if !running_qa.values().any(|(_, question, at, _)| (question, at) == (&key.0, &key.1))
+                        && !qa_run_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let item = order.item.clone();
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
+                        let run = qa_run::run(Arc::clone(&rater), *order);
+                        let (waiting, deep) = (item.clone(), head.clone());
+                        let task = qa_runs.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("automated QA of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                            let (outcome, agent) = run.await;
+                            (deep_ran(outcome, deep), agent)
+                        });
+                        running_qa.insert(task.id(), (item, key.0, key.1, Some(head)));
                     }
                 }
                 // One run per Item and commit: a second for one in flight (a reconcile, an Item
@@ -700,6 +957,76 @@ pub(super) async fn run(
                         reviewing.insert(task.id(), call);
                     }
                 }
+                Some(WorkCommand::QuickRead(order)) => {
+                    let key = (order.item.clone(), order.head.clone());
+                    if fresh(&key, &reading_quick, &quick_sent, applied) {
+                        let reading = rater
+                            .reading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        let (places, host, items) = (gate.clone(), order.host.clone(), vec![order.item.clone()]);
+                        let wanted = quick_wanted.clone();
+                        let waiting = key.clone();
+                        let still = quick_read::StillWanted::new(key.0.clone(), key.1.clone(), quick_wanted.clone());
+                        let read = quick_read::quick_read(
+                            rater.hosts.clone(),
+                            rater.github.clone(),
+                            reading,
+                            (fetch_locks.clone(), still),
+                            *order,
+                        );
+                        let task = quick_reads.spawn(async move {
+                            let place = places.call(Some(&host), items.clone());
+                            let read = in_its_place(&waiting, wanted, place, read).await;
+                            if read.is_none() {
+                                tracing::info!(item = %waiting.0, "a quick read is no longer wanted: no call");
+                                places.clear(items);
+                            }
+                            read
+                        });
+                        reading_quick.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::DeepReview(order)) => {
+                    if running_deep.values().any(|(item, _)| *item == order.item) {
+                        // The rules refuse a press while one runs, so this never comes; an
+                        // answer to it would fail the run that goes on.
+                        tracing::warn!(item = %order.item, "a deep review of this item runs already: the order is dropped");
+                        continue;
+                    }
+                    let reading = rater
+                        .reading
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let gates = DeepGates { room: room.clone(), gate: gate.clone(), item: order.item.clone() };
+                    let (hosts, fetches, facts) = (rater.hosts.clone(), fetch_locks.clone(), machine_facts.clone());
+                    let key = (order.item.clone(), order.head.clone());
+                    let still = quick_read::StillWanted::new(key.0.clone(), key.1.clone(), deep_wanted.clone());
+                    let task = deep_runs.spawn(async move {
+                        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+                        let picked = pick_machine(facts, hosts.clone(), (&order.repo, &order.tie), until).await;
+                        let host = match picked_or_outcome(picked, &order.item, &order.head) {
+                            Ok(host) => host,
+                            Err(outcome) => return (*outcome, Vec::new()),
+                        };
+                        if !still.now() {
+                            return (deep_review::stopped(order.item, order.head), Vec::new());
+                        }
+                        deep_review::run_deep_review(hosts, reading, (fetches, gates, still), (host, until), *order).await
+                    });
+                    running_deep.insert(task.id(), key);
+                }
+                Some(WorkCommand::ReadChanges(order)) => {
+                    let key = (order.item.clone(), order.head.clone());
+                    if fresh(&key, &reading_changes, &changes_sent, applied)
+                        && changes_wanted.borrow().contains(&key)
+                    {
+                        let task = change_reads.spawn(quick_read::read_changes(rater.github.clone(), *order));
+                        reading_changes.insert(task.id(), key);
+                    }
+                }
                 Some(WorkCommand::Raters(book)) => {
                     raters_now.send_replace(book);
                 }
@@ -718,10 +1045,22 @@ pub(super) async fn run(
                         own_sent.answered(applied);
                         push_sent.answered(applied);
                         qa_serve_sent.answered(applied);
+                        quick_sent.answered(applied);
+                        changes_sent.answered(applied);
                     }
                     let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = &command else {
                         continue;
                     };
+                    for piece in work {
+                        if let Work::DropPrRef { item, repo, n } = piece {
+                            let fetching = |running: &HashMap<task::Id, (ItemId, String)>| running.values().any(|(of, _)| of == item);
+                            if fetching(&reading_quick) || fetching(&running_deep) {
+                                drops_after_read.push((item.clone(), repo.clone(), *n));
+                            } else {
+                                releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo.clone(), *n));
+                            }
+                        }
+                    }
                     for job in poll::PollWork::of(work) {
                         // The writes' poll lives as long as this loop.
                         let _ = poll_work.send(job);
@@ -839,16 +1178,11 @@ pub(super) async fn run(
                                 });
                                 drafting.insert(task.id(), (request.clone(), repo.clone()));
                             }
-                            Work::CreateIssue { request, draft: doc, repo, title, body }
-                                if !creating.values().any(|running| running.request == *request) =>
-                            {
-                                let order = draft::CreateOrder {
-                                    request: request.clone(),
-                                    draft: doc.clone(),
-                                    issue: NewIssue { repo: repo.clone(), title: title.clone(), body: body.clone() },
-                                };
-                                let task = creates.spawn(draft::create(rater.github.clone(), order.clone()));
-                                creating.insert(task.id(), order);
+                            Work::CreateIssue { .. } | Work::CreateTakeOverIssue { .. } => {
+                                if let Some(order) = draft::order_of(piece, creating.values()) {
+                                    let task = creates.spawn(draft::create(rater.github.clone(), order.clone()));
+                                    creating.insert(task.id(), order);
+                                }
                             }
                             _ => {}
                         }
@@ -885,11 +1219,12 @@ pub(super) async fn run(
                         (error.id(), None)
                     }
                 };
-                let Some((item, sha)) = serving_qa.remove(&id) else { continue };
-                let key = (item.clone(), sha.clone());
+                let Some((item, target, sha)) = serving_qa.remove(&id) else { continue };
+                let key = (item.clone(), target.clone(), sha.clone());
                 let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaServed {
                     item,
                     sha,
+                    target,
                     outcome: Err("the QA server's start stopped".to_owned()),
                 });
                 if !link.send(outcome).await {
@@ -949,12 +1284,7 @@ pub(super) async fn run(
                     }
                 };
                 let Some(call) = authoring.remove(&id) else { continue };
-                let Authoring { item, url, sha, round } = Authoring {
-                    item: call.item.clone(),
-                    url: call.url.clone(),
-                    sha: call.sha.clone(),
-                    round: call.round,
-                };
+                let Authoring { item, url, sha, round, target } = call.clone();
                 if let Some(agent) = agent
                     && !link.send(agent).await
                 {
@@ -966,6 +1296,7 @@ pub(super) async fn run(
                     url,
                     sha,
                     round,
+                    target,
                     outcome: crate::domain::qa::QaOutcome::Failed("the QA author stopped".to_owned()),
                 });
                 if !link.send(outcome).await {
@@ -981,18 +1312,24 @@ pub(super) async fn run(
                         (error.id(), None, None)
                     }
                 };
-                let Some((item, question, at)) = running_qa.remove(&id) else { continue };
+                let Some((item, question, at, deep)) = running_qa.remove(&id) else { continue };
                 if let Some(agent) = agent
                     && !link.send(agent).await
                 {
                     return;
                 }
                 // A run that panicked failed: the card says so, and the hand path stays.
-                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaRan {
-                    item,
-                    question: question.clone(),
-                    at: at.clone(),
-                    outcome: Err("the run stopped".to_owned()),
+                let outcome = outcome.unwrap_or_else(|| {
+                    let stopped = WorkOutcome::QaRan {
+                        item,
+                        question: question.clone(),
+                        at: at.clone(),
+                        outcome: Err("the run stopped".to_owned()),
+                    };
+                    match deep {
+                        Some(head) => deep_ran(stopped, head),
+                        None => stopped,
+                    }
                 });
                 if !link.send(outcome).await {
                     return;
@@ -1196,6 +1533,71 @@ pub(super) async fn run(
                     return;
                 }
                 own_sent.sent(key, link.sent());
+            },
+            Some(joined) = quick_reads.join_next_with_id(), if !quick_reads.is_empty() => {
+                let (id, ran) = match joined {
+                    Ok((id, ran)) => (id, Some(ran)),
+                    Err(error) => {
+                        tracing::error!(%error, "a quick read ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, head)) = reading_quick.remove(&id) else { continue };
+                for (repo, n) in drops_now(&mut drops_after_read, &item, (&reading_quick, &running_deep)) {
+                    releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo, n));
+                }
+                let (outcome, before) = match ran {
+                    Some(Some(ran)) => ran,
+                    // Taken back while it waited: the state holds what came instead.
+                    Some(None) => continue,
+                    None => {
+                        let stopped = Err("the quick read stopped".to_owned());
+                        (Some(WorkOutcome::QuickRead { item: item.clone(), head: head.clone(), outcome: stopped }), Vec::new())
+                    }
+                };
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                // No longer wanted after its place: nothing to answer.
+                let Some(outcome) = outcome else { continue };
+                if !link.send(outcome).await {
+                    return;
+                }
+                quick_sent.sent((item, head), link.sent());
+            },
+            Some(joined) = deep_runs.join_next_with_id(), if !deep_runs.is_empty() => {
+                let Some((item, outcome, before)) = deep_ended(joined, &mut running_deep) else { continue };
+                for (repo, n) in drops_now(&mut drops_after_read, &item, (&reading_quick, &running_deep)) {
+                    releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo, n));
+                }
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = change_reads.join_next_with_id(), if !change_reads.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a change facts read ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, head)) = reading_changes.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::ChangesRead {
+                    item: item.clone(),
+                    outcome: Err("the change facts read stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                changes_sent.sent((item, head), link.sent());
             },
             Some(joined) = review_runs.join_next_with_id(), if !review_runs.is_empty() => {
                 let (id, outcome, before) = match joined {
@@ -1445,13 +1847,65 @@ impl Starting {
     }
 }
 
+/// The quick reads or the deep reviews that run, each with its review item and head: each
+/// fetches its PR's head into the ref an ended item's delete would remove.
+type Fetching = HashMap<task::Id, (ItemId, String)>;
+
+/// The PR refs' deletes of `drops` that waited for a fetch of `item`, taken out, once no quick
+/// read and no deep review of `item` runs any more (`running`): a read of another head may have
+/// begun meanwhile, and each fetch would write the ref again.
+fn drops_now(
+    drops: &mut Vec<(ItemId, RepoName, u32)>,
+    item: &ItemId,
+    running: (&Fetching, &Fetching),
+) -> Vec<(RepoName, u32)> {
+    let (reading, deep) = running;
+    if reading
+        .values()
+        .chain(deep.values())
+        .any(|(running, _)| running == item)
+    {
+        return Vec::new();
+    }
+    let (now, later): (Vec<_>, Vec<_>) = std::mem::take(drops)
+        .into_iter()
+        .partition(|(of, _, _)| of == item);
+    *drops = later;
+    now.into_iter().map(|(_, repo, n)| (repo, n)).collect()
+}
+
+/// Whether a run of `key` is new: none runs (`running`) and no result of one waits for the
+/// actor's answer (`sent`, with `applied` answers in). The rules send a read again at each commit
+/// while its item waits for it.
+fn fresh<K: PartialEq>(
+    key: &K,
+    running: &HashMap<task::Id, K>,
+    sent: &Unanswered<K>,
+    applied: usize,
+) -> bool {
+    !running.values().any(|run| run == key) && !sent.holds(applied, |done| done == key)
+}
+
+/// `run` in the place `place` gives, while the state still wants `key` (`wanted`,
+/// `quick_read::reads_wanted`): none, and nothing run, once it no longer does. The place is held
+/// to `run`'s end.
+async fn in_its_place<K: Ord, P, T>(
+    key: &K,
+    wanted: watch::Receiver<BTreeSet<K>>,
+    place: impl std::future::Future<Output = P>,
+    run: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let _place = when_wanted(key, wanted, place).await?;
+    Some(run.await)
+}
+
 /// What a start of Item `item` waits on (`waits`: its machine's room, then a build place) gives,
 /// while the state still wants the start (`wanted`, `dispatch::starts_wanted`); none once it no
 /// longer does, at once (the waits dropped) or when they end (final review I8). An actor gone
 /// takes nothing back: the engine is ending.
-async fn when_wanted<P>(
-    item: &ItemId,
-    mut wanted: watch::Receiver<BTreeSet<ItemId>>,
+async fn when_wanted<K: Ord, P>(
+    item: &K,
+    mut wanted: watch::Receiver<BTreeSet<K>>,
     waits: impl std::future::Future<Output = P>,
 ) -> Option<P> {
     let taken_back = async {
@@ -1495,9 +1949,26 @@ fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<I
     by_host
 }
 
+/// The automated QA run's `outcome` of a deep review at `head` (Task 17d): the runner answers as
+/// for a card; the deep review takes it as [`WorkOutcome::DeepQaRan`].
+fn deep_ran(outcome: WorkOutcome, head: String) -> WorkOutcome {
+    match outcome {
+        WorkOutcome::QaRan {
+            item, at, outcome, ..
+        } => WorkOutcome::DeepQaRan {
+            item,
+            head,
+            at,
+            outcome,
+        },
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn item(id: &str) -> ItemId {
         ItemId::new(id).unwrap()
@@ -1534,6 +2005,265 @@ mod tests {
         assert_eq!(late, None);
     }
 
+    fn read_of(head: &str) -> (ItemId, String) {
+        (item("acme-api-482"), head.to_owned())
+    }
+
+    /// Review desk Task 9: the quick read holds one model place to its end. On a machine of one
+    /// model place a second read waits until the first ends, and a read whose pair the state no
+    /// longer wants gets none and runs nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_quick_read_holds_a_model_place() {
+        let host = HostName::new("box").unwrap();
+        let places = places::Places::default();
+        places.limits(Some(&host), 1, 1);
+        let key = read_of(&"a".repeat(40));
+        let (tell, wanted) = watch::channel(BTreeSet::from([key.clone()]));
+        let (end_first, first_ends) = tokio::sync::oneshot::channel::<()>();
+        let first = tokio::spawn({
+            let (places, host, key, wanted) =
+                (places.clone(), host.clone(), key.clone(), wanted.clone());
+            async move {
+                let place = places.call(Some(&host), |_| {});
+                in_its_place(&key, wanted, place, async { first_ends.await.ok() }).await
+            }
+        });
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let second = tokio::spawn({
+            let (places, host, key, wanted, ran) = (
+                places.clone(),
+                host.clone(),
+                key.clone(),
+                wanted.clone(),
+                Arc::clone(&ran),
+            );
+            async move {
+                tokio::task::yield_now().await;
+                let place = places.call(Some(&host), |_| {});
+                in_its_place(&key, wanted, place, async move {
+                    ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                })
+                .await
+            }
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!second.is_finished(), "the second read waits for the place");
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        end_first.send(()).unwrap();
+        assert_eq!(first.await.unwrap(), Some(Some(())));
+        assert_eq!(second.await.unwrap(), Some(()));
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+
+        tell.send_replace(BTreeSet::new());
+        let place = places.call(Some(&host), |_| {});
+        let dropped = in_its_place(&key, wanted, place, async { panic!("no call") }).await;
+        assert_eq!(dropped, None::<()>);
+    }
+
+    /// Review desk Task 9: a repeat read of the same item and head is dropped while one runs,
+    /// and while its result waits for the actor's answer; another head is a new read.
+    #[test]
+    fn a_repeat_read_of_one_head_is_dropped() {
+        let key = read_of(&"a".repeat(40));
+        let other = read_of(&"b".repeat(40));
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let id = runtime.block_on(async { tasks.spawn(async {}).id() });
+        let running = HashMap::from([(id, key.clone())]);
+        let mut sent = Unanswered::default();
+        assert!(!fresh(&key, &running, &sent, 0));
+        assert!(fresh(&other, &running, &sent, 0));
+
+        let none = HashMap::new();
+        sent.sent(key.clone(), 1);
+        assert!(
+            !fresh(&key, &none, &sent, 0),
+            "its result is not answered yet"
+        );
+        sent.answered(1);
+        assert!(fresh(&key, &none, &sent, 1));
+    }
+
+    /// Task 9 fix round 1: through the executor's loop, on a machine of one model place, two
+    /// quick reads of different items run one after the other, and a repeat of one (the rules
+    /// send a read again at each commit while it waits) spawns nothing. No machine holds the
+    /// clone here, so each read ends at its machine with a failed read once GitHub answered; the
+    /// first read's GitHub answer is slowed, so it holds the place meanwhile.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scenario through the executor's loop: its setup, the sends and the checks"
+    )]
+    async fn two_quick_reads_share_one_model_place_and_a_repeat_runs_nothing() {
+        use crate::domain::prompt::{PromptStep, shipped};
+        use crate::domain::routing::{Bounds, LadderStep};
+        use crate::github::{GithubOptions, Token, TokenFuture, TokenSource, Url};
+
+        struct Fixed;
+        impl TokenSource for Fixed {
+            fn token(&self) -> TokenFuture<'_> {
+                Box::pin(async { Ok(Token::new("gho_fake")) })
+            }
+        }
+
+        let fake = testkit::github::FakeGithub::start().unwrap();
+        let skipped = fake
+            .serve_dir(&testkit::github::reviews_fixtures_dir())
+            .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        fake.delay_next_on("ReviewPrInput", 482, std::time::Duration::from_millis(800));
+        let github = GithubClient::new(
+            Url::parse(fake.url()).unwrap(),
+            Arc::new(Fixed),
+            Arc::new(crate::store::SystemClock),
+            GithubOptions::default(),
+        );
+        let (events, _events) = mpsc::channel(8);
+        let hosts = crate::host::Hosts::with_options(
+            Vec::new(),
+            events,
+            crate::host::HostsOptions::default(),
+        );
+        let host = HostName::new("box").unwrap();
+        let machine = Machine::default();
+        machine.places.limits(Some(&host), 1, 1);
+        let head_of = |n: u32| {
+            format!("{n}")
+                .repeat(40)
+                .chars()
+                .take(40)
+                .collect::<String>()
+        };
+        let order = |n: u32| {
+            let item = ItemId::new(format!("acme-api-{n}")).unwrap();
+            quick_read::QuickReadOrder::new(
+                item,
+                RepoName::new("acme/api").unwrap(),
+                n,
+                head_of(n),
+                "main".to_owned(),
+                host.clone(),
+                shipped(PromptStep::QuickRead),
+                &Bounds::capped(LadderStep::C1Medium, LadderStep::C4High),
+            )
+        };
+        let wanted: BTreeSet<(ItemId, String)> = [482, 483]
+            .into_iter()
+            .map(|n| (ItemId::new(format!("acme-api-{n}")).unwrap(), head_of(n)))
+            .collect();
+        let start = ExecutorStart {
+            workers: watch::channel(Vec::new()).1,
+            tunnels: watch::channel(BTreeSet::new()).1,
+            setups: watch::channel(SetupBook::default()).1,
+            raters: RaterBook::default(),
+            write_guard: false,
+            repos: watch::channel(BTreeSet::new()).1,
+            room_holds: watch::channel(BTreeSet::new()).1,
+            qa_servers: watch::channel(BTreeSet::new()).1,
+            starts: watch::channel(BTreeSet::new()).1,
+            quick_reads: watch::channel(wanted).1,
+            change_reads: watch::channel(BTreeSet::new()).1,
+            machines: watch::channel(MachineFacts::default()).1,
+            deep_reviews: watch::channel(BTreeSet::new()).1,
+        };
+        let (results, mut heard) = crate::stdio::HeardWaits::new();
+        let (commands, received) = mpsc::unbounded_channel();
+        let executor = tokio::spawn(run(
+            github,
+            hosts.tokens(),
+            machine,
+            start,
+            results,
+            received,
+        ));
+        for n in [482, 482, 483, 482] {
+            commands
+                .send(WorkCommand::QuickRead(Box::new(order(n))))
+                .unwrap();
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let asked = |fake: &testkit::github::FakeGithub| -> Vec<u64> {
+            fake.requests()
+                .iter()
+                .filter_map(|request| request.body.as_ref())
+                .filter(|body| body["operationName"] == "ReviewPrInput")
+                .filter_map(|body| body["variables"]["number"].as_u64())
+                .collect()
+        };
+        // The fake records a delayed request as it answers it.
+        assert!(!asked(&fake).contains(&483), "483 waits for the place");
+        let (waits, _) = heard.heard();
+        assert!(
+            waits.contains(&(
+                ItemId::new("acme-api-483").unwrap(),
+                Some(crate::domain::StartWait::CallPlace)
+            )),
+            "{waits:?}"
+        );
+
+        let mut outcomes = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while outcomes.len() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                outcomes.extend(heard.heard().1);
+            }
+        })
+        .await
+        .expect("both reads end");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        outcomes.extend(heard.heard().1);
+        let read: Vec<&ItemId> = outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                WorkOutcome::QuickRead { item, .. } => Some(item),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read.len(), 2, "one outcome each: {outcomes:?}");
+        assert_eq!(asked(&fake), [482, 483], "the repeats ran nothing");
+        executor.abort();
+    }
+
+    /// Task 9 fix round 1: a PR ref's delete that came while a read of its item ran goes once
+    /// no read of that item runs, and only then: the read's fetch would write the ref again.
+    #[test]
+    fn a_ref_delete_waits_for_the_items_read() {
+        let repo = RepoName::new("acme/api").unwrap();
+        let mut drops = vec![
+            (item("acme-api-482"), repo.clone(), 482),
+            (item("acme-api-483"), repo.clone(), 483),
+        ];
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let id = runtime.block_on(async { tasks.spawn(async {}).id() });
+        let reading = HashMap::from([(id, read_of(&"b".repeat(40)))]);
+
+        let none = HashMap::new();
+        assert_eq!(
+            drops_now(&mut drops, &item("acme-api-482"), (&reading, &none)),
+            []
+        );
+        assert_eq!(drops.len(), 2);
+        // Task 17b: a deep review's fetch writes the same ref, so it holds the delete too.
+        assert_eq!(
+            drops_now(&mut drops, &item("acme-api-482"), (&none, &reading)),
+            []
+        );
+        assert_eq!(drops.len(), 2);
+        assert_eq!(
+            drops_now(&mut drops, &item("acme-api-482"), (&none, &none)),
+            [(repo.clone(), 482)]
+        );
+        assert_eq!(drops, [(item("acme-api-483"), repo, 483)]);
+    }
+
     /// Final review I5: a stop that ends with no result lands as a stop that failed, never as a
     /// start that failed (which would keep a healthy Worker `failed`).
     #[test]
@@ -1561,5 +2291,132 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn machine(name: &str, up: bool) -> crate::domain::Machine {
+        crate::domain::Machine {
+            name: HostName::new(name).unwrap(),
+            agents_at_once: 1,
+            up,
+            ticked: true,
+            account: crate::domain::AccountFit::Same,
+            low: None,
+        }
+    }
+
+    fn clone_on(host: &str) -> crate::domain::CloneCandidate {
+        crate::domain::CloneCandidate {
+            repo: RepoName::new("acme/api").unwrap(),
+            folder: "api".to_owned(),
+            host: HostName::new(host).unwrap(),
+        }
+    }
+
+    fn api() -> RepoName {
+        RepoName::new("acme/api").unwrap()
+    }
+
+    /// Task 17b: a deep review's machine is the rules' own pick, the first machine of the Tie
+    /// that is up and holds the clone: a first machine that is down is passed over.
+    #[test]
+    fn a_deep_review_picks_the_tied_machine_that_is_up() {
+        let facts = MachineFacts::new(
+            vec![machine("desk", false), machine("box", true)],
+            vec![clone_on("desk"), clone_on("box")],
+        );
+
+        assert_eq!(
+            facts.tied_clone(&api(), &MachineTie::All),
+            Some(HostName::new("box").unwrap())
+        );
+    }
+
+    /// Task 17b: with no machine of the Tie up, the deep review waits for one and takes it once
+    /// the actor tells it.
+    #[tokio::test(start_paused = true)]
+    async fn a_deep_review_waits_for_a_machine_the_actor_tells_later() {
+        let (tell, mut facts) = watch::channel(MachineFacts::default());
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+        let told = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            tell.send_replace(MachineFacts::new(
+                vec![machine("box", true)],
+                vec![clone_on("box")],
+            ));
+            tell
+        });
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        assert_eq!(picked, Picked::Host(HostName::new("box").unwrap()));
+        drop(told.await.unwrap());
+    }
+
+    /// Task 17b fix round 1: a wait for a machine ends at its deadline with a reason, so the deep
+    /// review fails and is never left running.
+    #[tokio::test(start_paused = true)]
+    async fn a_deep_review_stops_waiting_for_a_machine_at_its_deadline() {
+        let (_tell, mut facts) = watch::channel(MachineFacts::default());
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        let Picked::Late(reason) = picked else {
+            panic!("{picked:?}");
+        };
+        assert!(
+            reason.starts_with("no machine of the Tie came up in"),
+            "{reason}"
+        );
+        let outcome = picked_or_outcome(Picked::Late(reason.clone()), &item("acme-api-482"), "h");
+        assert_eq!(
+            outcome,
+            Err(Box::new(WorkOutcome::DeepReviewed {
+                item: item("acme-api-482"),
+                head: "h".to_owned(),
+                outcome: Err(reason),
+            }))
+        );
+    }
+
+    /// Task 17b fix round 1: the actor gone (its machines' sender dropped) ends the wait with
+    /// the run stopped.
+    #[tokio::test]
+    async fn a_dropped_machines_sender_stops_the_deep_review() {
+        let (tell, mut facts) = watch::channel(MachineFacts::default());
+        drop(tell);
+        let until = tokio::time::Instant::now() + MACHINE_WAIT;
+
+        let picked = tied_machine(&mut facts, &api(), &MachineTie::All, until).await;
+
+        assert_eq!(picked, Picked::Gone);
+        assert_eq!(
+            picked_or_outcome(picked, &item("acme-api-482"), "h"),
+            Err(Box::new(deep_review::stopped(
+                item("acme-api-482"),
+                "h".to_owned()
+            )))
+        );
+    }
+
+    /// Task 17b fix round 1: a deep run that panics still answers, with the run stopped, so the
+    /// deep review is never left running.
+    #[tokio::test]
+    async fn a_deep_run_that_panics_is_stopped() {
+        let mut runs: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+        let id = runs.spawn(async { panic!("a deep run broke") }).id();
+        let mut running: Fetching = HashMap::from([(id, (item("acme-api-482"), "h".to_owned()))]);
+
+        let joined = runs.join_next_with_id().await.unwrap();
+
+        assert_eq!(
+            deep_ended(joined, &mut running),
+            Some((
+                item("acme-api-482"),
+                deep_review::stopped(item("acme-api-482"), "h".to_owned()),
+                Vec::new()
+            ))
+        );
+        assert!(running.is_empty());
     }
 }

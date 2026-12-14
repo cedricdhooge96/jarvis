@@ -1,0 +1,9 @@
+{
+  "kind": "newBatch",
+  "source": { "type": "reviews" },
+  "name": null,
+  "newItems": "ask",
+  "at": "2026-12-07T09:20:00Z",
+  "doneAt": null,
+  "note": null
+}

@@ -28,7 +28,7 @@ import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
 import type { Clock } from "../store/clock";
 import type { TransitionEvent } from "../store/transitions";
-import { FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type FixtureName, type StripFixture } from "../transport/fixture";
+import { FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type FixtureName, type FixtureReviewRequest, type StripFixture } from "../transport/fixture";
 import type { FixtureFlows } from "../transport/fixtureViews";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { ShellApi } from "../transport/shell";
@@ -43,7 +43,7 @@ import { useQuestionMemory } from "../hooks/useQuestionMemory";
 import type { StoredItem, StoredQuestion } from "../model/types";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import { App, MESSAGE_OPEN_KEY, SELECTED_KEY } from "./App";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, type QuestionCardProps } from "./QuestionCard";
 import { HIVE_OPEN_KEY } from "./Hive";
 import { HISTORY_COLLAPSED_KEY } from "./History";
 import { REFUSAL_SEEN_KEY, REPORTS_SHOWN_KEY } from "../model/batchMenu";
@@ -393,6 +393,7 @@ export function seeded({
   strips,
   issues,
   boards,
+  reviewRequests,
   paused = null,
   holds,
   startsInFlight,
@@ -411,6 +412,8 @@ export function seeded({
   issues?: Record<string, FixtureIssue[]>;
   /** The project boards the fake engine's `source.preview` reads, by `owner/number`; none by default. */
   boards?: Record<string, FixtureBoard>;
+  /** The open PRs that request the user's review: the Reviews source's preview reads them; none by default. */
+  reviewRequests?: FixtureReviewRequest[];
   /** The workspace's pause (`workspace.paused`); not paused by default. */
   paused?: Paused | null;
   /** What holds work now (the snapshot's `holds`, board 5.16); none by default. */
@@ -425,7 +428,7 @@ export function seeded({
   // An Item is in the seeded batch (user-flow P3: a batch's Items carry its id), unless it names its own or there is none.
   const placed = batch === null ? items : Object.fromEntries(Object.entries(items).map(([id, entry]) => [id, entry.batch === undefined ? { ...entry, batch: "run" } : entry]));
   const hud: HudState = { workspace: { ...workspaceOfBatch(batch), paused, ...(setupPassed !== null && { setupPassed }) }, items: placed, questions, ...(repos && { repos }) };
-  return { now: new Date(FIXED_NOW).toISOString(), hud, inbox, ...(strips && { strips }), ...(issues && { issues }), ...(boards && { boards }), ...(holds && { holds }), ...(startsInFlight && { startsInFlight }), ...(ratingsInFlight && { ratingsInFlight }) };
+  return { now: new Date(FIXED_NOW).toISOString(), hud, inbox, ...(strips && { strips }), ...(issues && { issues }), ...(boards && { boards }), ...(reviewRequests !== undefined && { reviewRequests }), ...(holds && { holds }), ...(startsInFlight && { startsInFlight }), ...(ratingsInFlight && { ratingsInFlight }) };
 }
 
 /** A second Item on the board, todo and idle: selecting it takes item 101's cards out of the column. */
@@ -483,7 +486,7 @@ export function storedItem(id: string, fields: Partial<Item> = {}): StoredItem {
  * cards (the drafts and the memory). Every write is taken (`ok`). Returns the card and, as they come, the docs it wrote
  * and the texts it put on the clipboard.
  */
-export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number) {
+export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number, more: Pick<QuestionCardProps, "queue" | "claimFocus"> & Partial<Pick<QuestionCardProps, "onAnswered">> = {}) {
   const docs: InboxDoc[] = [];
   const copied: string[] = [];
   const send = (request: Request): Promise<Reply> => {
@@ -528,6 +531,7 @@ export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem
         onClarified={() => {}}
         onNotice={() => {}}
         copy={(text) => (copied.push(text), Promise.resolve())}
+        {...more}
       />
     ) : null;
   }

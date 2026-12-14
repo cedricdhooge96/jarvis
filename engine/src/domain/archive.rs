@@ -4,7 +4,11 @@
 //! (`store::archive`); only then does the same commit take it out of the state.
 //!
 //! - **What is due** ([`due`]): a **done batch** that moves whole, or a **loose** Item that
-//!   moves alone. An Item is ready when it is over for good ([`clean_up::over`], Task 4's one
+//!   moves alone, as does an ended review item of the open Reviews batch whose PR ended on
+//!   GitHub (the Review desk, Task 19a: that batch never ends, so it never moves whole),
+//!   unless it belongs to the batch's newest round (its Start card is the newest one): the
+//!   round and its report are derived from the items, so they stay until a newer Start.
+//!   An Item is ready when it is over for good ([`clean_up::over`], Task 4's one
 //!   predicate: it ended (Done, Skipped or left blocked), has no live Worker, is not in its
 //!   clean up step, and each record of it has its `cleaned_at`), and
 //!   - no record of it has a `kept_at` (a kept worktree stays visible),
@@ -19,7 +23,7 @@
 //!   itself (its start or rate card, `batch_remove::goes_with`, that no inbox doc answered)
 //!   stays, and its newest line is
 //!   [`ARCHIVE_DAYS`] old: the newest history line of its Items, or its `doneAt` when that is
-//!   newer. A loose Item is due when it is ready and its own newest line is that old. An Item
+//!   newer. An Item that moves alone is due when it is ready and its own newest line is that old. An Item
 //!   with no history line has no age, and stays. A batch that is not done (open, booting or
 //!   closed: its Remove is the user's) never moves.
 //! - **What moves** ([`entries`], [`take_out`]): the batch, its [`BatchReport`] (derived at the
@@ -37,9 +41,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::batch_remove;
 use super::batch_report::{self, BatchReport};
 use super::clean_up;
-use super::ids::{BatchId, InboxId, ItemId};
+use super::ids::{BatchId, InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
-use super::workspace::BatchState;
+use super::review_round;
+use super::workspace::{BatchState, Source};
 use super::{Batch, HudState, Item, Timestamp};
 
 /// How many days after its newest line ended work moves to the archive.
@@ -52,7 +57,8 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 pub struct Due {
     /// The done batches.
     pub batches: Vec<BatchId>,
-    /// The loose Items (no batch): an Item of a due batch is not listed here.
+    /// The Items that move alone: loose ones, and the ended review items of the open Reviews
+    /// batch. An Item of a due batch is not listed here.
     pub items: Vec<ItemId>,
 }
 
@@ -71,10 +77,10 @@ impl Due {
 }
 
 /// What the store writes as one archive line: a batch with its report and its Items, or the
-/// loose Items alone.
+/// Items that move alone.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Entry {
-    /// The batch and its report; none for loose Items.
+    /// The batch and its report; none for Items that move alone.
     pub batch: Option<(Batch, BatchReport)>,
     /// The Items, in the state's order.
     pub items: Vec<(ItemId, Item)>,
@@ -141,12 +147,57 @@ pub(crate) fn due(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, now: &T
             due.batches.push(batch.id.clone());
         }
     }
+    let newest_rounds: BTreeMap<&BatchId, &QuestionId> = state
+        .workspace
+        .batches
+        .keys()
+        .filter_map(|batch| Some((batch, &review_round::newest_start(state, batch)?.card)))
+        .collect();
     for (id, item) in &state.items {
-        if item.batch.is_none() && ready(state, id, item) && old(newest_line(item)) {
+        if moves_alone(state, item)
+            && !in_newest_round(item, &newest_rounds)
+            && ready(state, id, item)
+            && old(newest_line(item))
+        {
             due.items.push(id.clone());
         }
     }
     due
+}
+
+/// Whether `item` of `state` moves alone, not with its batch: a loose Item, or a review item
+/// of an open Reviews batch whose PR ended on GitHub. That batch never ends by itself, so
+/// without this its ended review items would grow the store and the snapshot without end (the
+/// Review desk, Task 19a); one the user skipped on a PR that still asks for the review stays,
+/// as the next search would make it a new item.
+fn moves_alone(state: &HudState, item: &Item) -> bool {
+    match &item.batch {
+        None => true,
+        Some(batch) => {
+            item.requested_review
+                .as_ref()
+                .is_some_and(|review| review.pr_ended)
+                && state.workspace.batches.get(batch).is_some_and(|batch| {
+                    batch.is_live() && matches!(batch.source, Source::Reviews {})
+                })
+        }
+    }
+}
+
+/// Whether review item `item` belongs to its batch's newest round (`newest_rounds`, each
+/// batch's newest Start card): the round and its report are derived from the items in the
+/// state, so the archive keeps them until a newer Start, or the report would shrink or fall
+/// back to an older round.
+fn in_newest_round(item: &Item, newest_rounds: &BTreeMap<&BatchId, &QuestionId>) -> bool {
+    let started = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.started.as_ref());
+    item.batch
+        .as_ref()
+        .and_then(|batch| newest_rounds.get(batch))
+        .zip(started)
+        .is_some_and(|(newest, started)| **newest == started.card)
 }
 
 /// The key of Item `item`'s newest history line, in epoch milliseconds.
@@ -204,14 +255,17 @@ pub(crate) fn entries(
             .map(|(item, row)| (item.clone(), row.clone()))
             .collect();
         entries.push(Entry {
-            batch: Some((batch.clone(), batch_report::report(state, inbox, batch))),
+            batch: Some((
+                batch.clone(),
+                batch_report::report(state, inbox, batch, None),
+            )),
             items,
         });
     }
     let loose: Vec<(ItemId, Item)> = state
         .items
         .iter()
-        .filter(|(id, item)| item.batch.is_none() && due.items.contains(id))
+        .filter(|(id, _)| due.items.contains(id))
         .map(|(id, item)| (id.clone(), item.clone()))
         .collect();
     if !loose.is_empty() {
@@ -240,7 +294,7 @@ pub(crate) fn take_out(
     let items: BTreeSet<ItemId> = state
         .items
         .iter()
-        .filter(|(id, item)| item.batch.is_none() && due.items.contains(id))
+        .filter(|(id, _)| due.items.contains(id))
         .map(|(id, _)| id.clone())
         .collect();
     if !items.is_empty() {
@@ -441,6 +495,7 @@ mod tests {
         let held = || {
             vec![crate::domain::rules::Work::StopQa {
                 item: id("acme-demo-2"),
+                target: crate::domain::qa_port::QaFor::Item,
             }]
         };
         let mut paused = done_batch();
@@ -466,6 +521,7 @@ mod tests {
         loose.session_logs.push(record("acme-demo-3", true));
         loose.workspace.usage_held.held = vec![crate::domain::rules::Work::StopQa {
             item: id("acme-demo-3"),
+            target: crate::domain::qa_port::QaFor::Item,
         }];
         assert_eq!(
             due(&loose, &BTreeMap::new(), &now_after(60)).items,

@@ -48,10 +48,10 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView,
-    ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
-    ResourceWorktree, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview, TailscaleView,
-    UnnamedResource,
+    LaneView, MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice,
+    RepoView, ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
+    ResourceWorktree, ReviewItemView, ReviewRequestRow, RoomLow, RoomView, RoundView, ServeView,
+    SnapshotFrame, SourcePreview, TailscaleView, UnnamedResource,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -59,7 +59,14 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (49: bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
+/// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
+/// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
+/// `pendingSend`, `unsent`, `unlisted`, `checks`, `laneOutcome`, `mergedByMergeStep` and `prEnded` left out of every frame, and the Reviews start card's `StartRow.review`, `StartRow.read` (`StartRead`), `StartRow.newRow`, and the `start` Question's `automatic` (`StartAutomatic`) and `since`, and the Reviews preview's `SourcePreview` `repos`, `drafts` and `rows` (`ReviewRequestRow`); the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` and `deepReviewQa` commands and `DeepQa`'s `state`, `url` and `tests` (`DeepQaState`); APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); the review round, `BatchView.round` (`RoundView`), `BatchReport.round` (`RoundReport`) and the `ReportOutcome`s `approved`, `changesAsked`, `commented` and `takenOver`;
+/// and, changed in place under 50 before it shipped: `ChangeFacts`' `additions`, `deletions` and
+/// `files` (in place of `lines`), `bumpFiles` (`BumpFiles`) and `devDependencies`, `LaneView.failed`,
+/// `DeepQa.port`, `RoundView.endedCount`, `ReviewDraft.threads` as `DraftThread` and its
+/// `findings`, `reviewers` and `checks` (`DraftChecks`), and `ReviewItemView.answered`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -86,7 +93,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 49;
+pub const PROTOCOL_VERSION: u32 = 50;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -322,6 +329,41 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
+    // A pending send (and an unsent one) holds the user's review text, and the Start record and
+    // the card's listing are the rules' own keys of a round, and the connect step is the rules'
+    // own sequencing: none is the HUD's, nor a paired device's. What the HUD needs of the Start
+    // reaches it derived, as `ItemView.review` (`opened`, `answered`), so it never restates the
+    // engine's round rule. The lane's checks reach the HUD as
+    // `ItemView.review.lane`, never raw. A deep review's diff lines only fit its threads at
+    // the send; its machine and its QA's login only route its QA's calls. A take over's wait for its
+    // Worker, whether its head is Jarvis's own push and where its Issue step stands are the rules'
+    // own sequencing too. How the PR ended only feeds the round's report and the archive.
+    if let Some(review) = item.requested_review.as_mut() {
+        review.request = 0;
+        review.started = None;
+        review.listed_at = None;
+        review.connect = None;
+        review.pending_send = None;
+        review.unsent = None;
+        review.unlisted = false;
+        review.checks = None;
+        review.lane_outcome = None;
+        review.merged_by_merge_step = false;
+        review.pr_ended = false;
+        if let Some(taken) = review.taken_over.as_mut() {
+            taken.worker_waits = false;
+            taken.before_push = None;
+            taken.pushed = false;
+            taken.issue_step = crate::domain::review_items::IssueStep::NotRun;
+        }
+        if let Some(deep) = review.deep.as_mut() {
+            deep.diff_lines = None;
+            deep.machine = None;
+            if let Some(qa) = deep.qa.as_mut() {
+                qa.login = None;
+            }
+        }
+    }
     if let Some(worker) = item.worker.as_mut() {
         worker.last_result = None;
         worker.resumed = false;
@@ -476,11 +518,18 @@ fn batch_views(snapshot: &Snapshot) -> BTreeMap<BatchId, BatchView> {
                 .get(&batch.id)
                 .copied()
                 .unwrap_or_default();
+            let round = snapshot.batches.rounds.get(&batch.id);
             let view = BatchView {
-                all_done: batch_report::all_done_for_now(batch, counts),
+                all_done: batch_report::all_done_for_now(batch, counts, round),
                 items: counts.items,
                 ended: counts.ended,
                 left_blocked: counts.left_blocked,
+                round: round.map(|round| RoundView {
+                    started_at: round.started_at.clone(),
+                    ended: round.ended,
+                    count: u32::try_from(round.items.len()).unwrap_or(u32::MAX),
+                    ended_count: round.ended_items,
+                }),
             };
             (batch.id.clone(), view)
         })
@@ -1046,10 +1095,44 @@ fn item_views(
                         .pr
                         .as_ref()
                         .and_then(|_| live.pr_reads.get(id).cloned()),
+                    review: review_view((state, inbox), id, item),
                 },
             )
         })
         .collect()
+}
+
+/// The review facts of review item `id` (`item`) of `state` the HUD draws; none for an Item that
+/// is no review item. A fork state that was not read counts as a fork: such a head runs no code.
+fn review_view(
+    (state, inbox): (
+        &HudState,
+        &BTreeMap<crate::domain::InboxId, crate::domain::InboxDoc>,
+    ),
+    id: &ItemId,
+    item: &crate::domain::Item,
+) -> Option<ReviewItemView> {
+    use crate::domain::fast_lane::{Lane, approves_by_itself, lane};
+    let review = item.requested_review.as_ref()?;
+    let lane = lane(item).map(|lane| LaneView {
+        in_lane: lane == Lane::In,
+        hold: match lane {
+            Lane::Held(hold) => Some(hold),
+            Lane::In | Lane::Out => None,
+        },
+        approves_by_itself: approves_by_itself(state, inbox, item),
+        sending: review.pending_send.as_ref().is_some_and(|send| send.lane),
+        failed: crate::domain::lane_approval::failure(item).map(str::to_owned),
+    });
+    Some(ReviewItemView {
+        opened: crate::domain::review_start::opened(item),
+        answered: crate::domain::review_start::round_answered(item),
+        reading: crate::domain::quick_read::reading(state, id),
+        waits_for: crate::domain::review_card::waits_for(item).map(str::to_owned),
+        draft_stale: crate::domain::deep_review::stale(item),
+        head_in_fork: !crate::domain::deep_review::runs_code(item),
+        lane,
+    })
 }
 
 /// D7: each Item whose start is in flight (`rules::start_in_flight`) on a machine that is
@@ -1879,6 +1962,205 @@ mod tests {
                 .item_views
                 .values()
                 .all(|view| view.batch_mark.is_none())
+        );
+        Ok(())
+    }
+
+    /// Review desk Task 17a: `draftStale` is the domain's rule on the wire: false while the
+    /// deep review's draft is of the head, true once the head moved past it.
+    #[test]
+    fn the_view_says_whether_the_deep_draft_is_stale() -> TestResult {
+        use crate::domain::review_items::{DeepReview, DeepState, ReviewDraft};
+        use crate::domain::review_write::ReviewEvent;
+
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let mut snapshot = store.snapshot();
+        let mut row = |n: u32, moved: bool| -> Result<ItemId, Box<dyn Error>> {
+            let mut item: crate::domain::Item = serde_json::from_str(include_str!(
+                "../../../fixtures/samples/item-review-request.json"
+            ))?;
+            item.n = crate::domain::ItemNumber::Int(n);
+            let review = item.requested_review.as_mut().ok_or("no review")?;
+            review.deep = Some(DeepReview {
+                head: review.head.clone(),
+                state: DeepState::Ready,
+                draft: Some(ReviewDraft {
+                    summary: "No findings.".to_owned(),
+                    threads: Vec::new(),
+                    proposed: ReviewEvent::Approve,
+                    findings: None,
+                    reviewers: None,
+                    checks: None,
+                }),
+                qa: None,
+                worktree: format!("gh-{n}-deep"),
+                diff_lines: None,
+                machine: None,
+            });
+            if moved {
+                review.head = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d".to_owned();
+            }
+            let id = ItemId::new(format!("acme-api-{n}"))?;
+            snapshot.state.items.insert(id.clone(), item);
+            Ok(id)
+        };
+        let at_head = row(482, false)?;
+        let moved = row(483, true)?;
+
+        let wire = serde_json::to_value(to_wire(snapshot, &Live::default()))?;
+
+        assert_eq!(
+            wire["itemViews"][at_head.as_str()]["review"]["draftStale"],
+            json!(false)
+        );
+        assert_eq!(
+            wire["itemViews"][moved.as_str()]["review"]["draftStale"],
+            json!(true)
+        );
+        Ok(())
+    }
+
+    /// Review desk Task 13: two lane rows, each opened by a Start that said its repository
+    /// approves by itself; only acme/api's Send review step is on Automatic now, so only its row
+    /// approves by itself. A row Start did not open has no lane.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one desk whose rows are each a case of the lane view, read in one frame"
+    )]
+    fn the_view_says_which_rows_approve_by_themselves() -> TestResult {
+        use crate::domain::fast_lane::{HeadChecks, LaneHold};
+        use crate::domain::pr_facts::CheckCounts;
+        use crate::domain::review_items::ReviewStart;
+
+        type Edit = fn(&mut crate::domain::review_items::RequestedReview);
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let mut snapshot = store.snapshot();
+        let mut lane_row = |repo: &str, n: u32, edit: Edit| -> Result<ItemId, Box<dyn Error>> {
+            let mut item: crate::domain::Item = serde_json::from_str(include_str!(
+                "../../../fixtures/samples/item-review-request.json"
+            ))?;
+            item.repo = repo.to_owned();
+            item.n = crate::domain::ItemNumber::Int(n);
+            let review = item.requested_review.as_mut().ok_or("no review")?;
+            review.started = Some(ReviewStart {
+                head: review.head.clone(),
+                request: 0,
+                card: crate::domain::QuestionId::new("b3-1")?,
+                at: Timestamp::new("2026-12-07T09:00:00.000Z")?,
+                automatic: true,
+                answered: false,
+                kept: false,
+                by_rule: false,
+            });
+            review.checks = Some(HeadChecks {
+                head: review.head.clone(),
+                counts: CheckCounts {
+                    pass: 1,
+                    ..CheckCounts::default()
+                },
+                truncated: false,
+            });
+            edit(review);
+            let id = ItemId::new(format!("{}-{n}", repo.replace('/', "-")))?;
+            snapshot.state.items.insert(id.clone(), item);
+            Ok(id)
+        };
+        let api = lane_row("acme/api", 482, |_| {})?;
+        let web = lane_row("acme/web-app", 77, |_| {})?;
+        let unopened = lane_row("acme/engine-core", 9, |review| review.started = None)?;
+        let held = lane_row("acme/web-app", 78, |review| {
+            if let Some(checks) = review.checks.as_mut() {
+                checks.counts.pending = 1;
+            }
+        })?;
+        let asked_changes = lane_row("acme/web-app", 79, |review| {
+            review.verdict = Some(crate::domain::review_items::SentVerdict {
+                event: crate::domain::review_write::ReviewEvent::RequestChanges,
+                commit: review.head.clone(),
+                at: None,
+                on_github: false,
+            });
+        })?;
+        // Task 15 fix round 1: a row whose lane approval is on its way says so, so APPROVE n
+        // does not count it.
+        let sending = lane_row("acme/web-app", 80, |review| {
+            review.pending_send = Some(crate::domain::review_write::PendingSend {
+                head: review.head.clone(),
+                event: crate::domain::review_write::ReviewEvent::Approve,
+                body: String::new(),
+                threads: Vec::new(),
+                phase: crate::domain::review_write::SendPhase::Sending,
+                lane: true,
+                automatic: false,
+                draft: false,
+                guarded: false,
+                sending_at: None,
+                left_at: None,
+                lost_at: None,
+            });
+        })?;
+        // Task 16 round 2: a row whose lane approval GitHub refused says why (board R.7).
+        let failed = lane_row("acme/web-app", 81, |review| {
+            review.lane_outcome = Some(crate::domain::lane_approval::LaneOutcome {
+                head: review.head.clone(),
+                end: crate::domain::lane_approval::LaneEnd::Failed,
+                reason: Some("could not send the review: Something went wrong".to_owned()),
+            });
+        })?;
+        let automatic: InboxDoc = serde_json::from_value(json!({
+            "kind": "flows", "repo": "acme/api",
+            "layer": {"flows": {"review-request": {"steps": {
+                "sendReview": {"decides": "automatic"}}}}},
+            "at": "2026-12-07T08:00:00.000Z", "doneAt": "2026-12-07T08:00:01.000Z", "note": null
+        }))?;
+        snapshot
+            .inbox
+            .insert(InboxId::new("1796630000000-flows-ab12")?, automatic);
+
+        let frame = to_wire(snapshot, &Live::default());
+
+        let lane = |id: &ItemId| {
+            frame.item_views[id]
+                .review
+                .as_ref()
+                .and_then(|review| review.lane.clone())
+        };
+        let api_lane = lane(&api).ok_or("acme/api has no lane")?;
+        let web_lane = lane(&web).ok_or("acme/web-app has no lane")?;
+        assert!(api_lane.in_lane && web_lane.in_lane);
+        assert!(api_lane.approves_by_itself);
+        assert!(!web_lane.approves_by_itself);
+        assert_eq!(lane(&unopened), None);
+        let wire = serde_json::to_value(api_lane)?;
+        assert_eq!(
+            wire,
+            json!({"inLane": true, "approvesByItself": true, "sending": false}),
+            "{wire}"
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&held).ok_or("the held row has no lane")?)?,
+            json!({"inLane": false, "hold": "checksNotGreen", "approvesByItself": false,
+                "sending": false})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&asked_changes).ok_or("the row has no lane")?)?,
+            json!({"inLane": false, "approvesByItself": false, "sending": false})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&sending).ok_or("the sending row has no lane")?)?,
+            json!({"inLane": true, "approvesByItself": false, "sending": true})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&failed).ok_or("the failed row has no lane")?)?,
+            json!({"inLane": true, "approvesByItself": false, "sending": false,
+                "failed": "could not send the review: Something went wrong"})
+        );
+        assert_eq!(
+            serde_json::to_value(LaneHold::NotABumpOrDocsOrTests)?,
+            json!("notABumpOrDocsOrTests")
         );
         Ok(())
     }
@@ -3220,7 +3502,8 @@ mod tests {
     /// replaced its hash and pinned it. From Task 4b on, row 5 is edited no more. Row 6 is the
     /// same case: the user-flow MVP's Task 12 added it and Part 2's final fix wave replaced it.
     /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it. Row 49 too:
-    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18).
+    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18). Row 50 too: the
+    /// Review desk plan's Task 3a adds it and its later tasks replace it.
     const BINDINGS_BY_PROTOCOL: &[(u32, &str)] = &[
         (
             3,
@@ -3549,6 +3832,45 @@ mod tests {
         (
             49,
             "7193d9f3485faf60ef96e5ea06d939f4ffeab1dfa4e7fd15d641b7821595187f",
+        ),
+        // The Review desk, Task 3a: `Item.requestedReview` (`RequestedReview`, `QuickRead`
+        // (`ReadRisk`), `ChangeFacts` (`ChangeKind`), `SentVerdict`, `DeepReview` (`DeepState`,
+        // `ReviewDraft`, `DeepQa`) and `TakeOver`), and `ReviewEvent`, `ReviewThread` and
+        // `DiffSide`. The plan's later tasks that change an exported type replace this hash
+        // in place, each with its line here, while protocol 50 has not left its branch.
+        // Task 3b: `Source`'s `reviews`, the Reviews batch.
+        // Task 7a: `FlowKind`'s `reviewRequest`, `BuiltInStep`'s `quickRead` and `sendReview`,
+        // `RunWhen`'s `takenOver` and `approvedOrTakenOver`, the Review request flow.
+        // Task 6a: `StartRow.review`, and `ChangeFacts.security`'s evidence rule.
+        // Task 10 fix round 1: `SentVerdict.at` optional, GitHub's time or none.
+        // Task 11: `Question`'s `review` (`PrSize`, `CheckCounts`, `ReviewAnswer`,
+        // `UnsentReview`), `InboxDoc`'s `reviewAnswer`, and `ItemView.review`
+        // (`ReviewItemView`).
+        // Task 13: `ReviewItemView.lane` (`LaneView`, `LaneHold`) and `CommandType`'s
+        // `outOfLane`.
+        // Task 15: `Question` `choice`'s `lane` (`LaneFacts`, `LaneRow`), `InboxDoc`
+        // `batchSettings`' `approveLane`, and the lane view's docs; fix round 1: `LaneView.sending`.
+        // Task 17a: `CommandType`'s `deepReview`, and `ReviewItemView.draftStale`'s doc.
+        // Task 17d: `CommandType`'s `deepReviewQa`, `DeepQa`'s `state`, `url` and `tests`,
+        // and `DeepQaState`; fix round 1: `DeepQaState`'s doc.
+        // Task 17e: `DeepQa.port`, the Worker port of a QA with no fixed QA port.
+        // Task 18c: the `draft` Question's `item` and `request` docs, a taken-over PR's draft.
+        // Task 19a: `ReportOutcome`'s `approved`, `changesAsked`, `commented` and `takenOver`,
+        // `BatchReport.round` (`RoundReport`), `BatchView.round` (`RoundView`) and its
+        // `allDone` doc; fix round 1: `RoundView.endedCount`.
+        // Task 6b fix round 1: `StartRow.read` (`StartRead`), the `start` Question's
+        // `automatic` (`StartAutomatic`), and `SourcePreview`'s `repos`, `drafts` and `rows`
+        // (`ReviewRequestRow`); fix round 2: `StartRow.newRow` and the `start` Question's `since`; fix round 3:
+        // the `automatic` doc names the Merge step too.
+        // Task 14: `ChangeFacts`' `additions`, `deletions` and `files` (in place of `lines`),
+        // `bumpFiles` (`BumpFiles`) and `devDependencies`, the desk's lane rows.
+        // Task 16 round 2: `LaneView.failed`, why a row's lane approval failed.
+        // Task 19b: `ReviewDraft.threads` as `DraftThread` (`blocks`), and `ReviewDraft`'s
+        // `findings`, `reviewers` and `checks` (`DraftChecks`).
+        // Final review: `ReviewItemView.answered`, the round's answer the desk reads.
+        (
+            50,
+            "1a6e89d3415e511926f5fa5fecd3e2d2b0fde4078f4456f2d7775c7dcffa33a1",
         ),
     ];
 

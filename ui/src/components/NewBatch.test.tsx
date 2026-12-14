@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import "../index.css";
 import type { Request } from "../protocol/generated/Request";
 import type { RepoEntry } from "../protocol/generated/RepoEntry";
-import type { FixtureIssue } from "../transport/fixture";
+import type { FixtureIssue, FixtureReviewRequest } from "../transport/fixture";
 import { atWindow, FIXED_NOW, mountApp, PHONE_WINDOW, seeded, unmountAll, type Mounted } from "./test-support";
 
 afterEach(unmountAll);
@@ -19,12 +19,25 @@ const DEMO_ISSUES: FixtureIssue[] = [
   { ref: "acme/demo#110", title: "Fix the date picker", labels: ["bug"], assignee: null },
 ];
 
+/** The review search's open PRs: six in four repositories, and two drafts that get no row. */
+const REVIEW_REQUESTS: FixtureReviewRequest[] = [
+  { repo: "acme/api", number: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]" },
+  { repo: "acme/web-app", number: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]" },
+  { repo: "acme/api", number: 9, title: "Try the new parser", author: "teammate-a", draft: true },
+  { repo: "acme/engine-core", number: 324, title: "Add a timeout to the example runner", author: "teammate-a" },
+  { repo: "acme/docs-site", number: 88, title: "Fix two broken links in the setup guide", author: "teammate-b" },
+  { repo: "acme/api", number: 497, title: "Validate the import header", author: "teammate-a" },
+  { repo: "acme/web-app", number: 7, title: "Sketch the new page", author: "teammate-b", draft: true },
+  { repo: "acme/api", number: 501, title: "Retry the export on a timeout", author: "teammate-a" },
+];
+
 /** No batch yet, acme/demo connected with its issues, and the board acme/6 at iteration 12. */
 const SEED = seeded({
   batch: null,
   repos: { "acme/demo": CONNECTED },
   issues: { "acme/demo": DEMO_ISSUES },
   boards: { "acme/6": { iteration: 12, items: 6, views: { "3": 4 } } },
+  reviewRequests: REVIEW_REQUESTS,
 });
 
 const dialog = () => document.querySelector<HTMLDialogElement>("[data-part=new-batch-dialog]")!;
@@ -46,7 +59,7 @@ async function openNewBatch() {
   await waitFor(() => expect(dialog().open).toBe(true));
 }
 
-test("five_sources_as_board_4_3", async () => {
+test("the six sources of boards 4.3 and R.1", async () => {
   mountApp({ fixture: SEED });
   await openNewBatch();
   expect(within(dialog()).getByRole("heading").textContent).toBe("New batch");
@@ -57,6 +70,7 @@ test("five_sources_as_board_4_3", async () => {
     "Label or milestoneOpen issues with a label or milestone",
     "Board viewA saved view, with a filter",
     "Hand-pickedA list of issues",
+    "PRs that request my reviewOpen PRs that ask you or your teams for a review",
   ]);
   // Board 4.3 opens on the epic: its field asks for one.
   expect(within(cards).getByRole("radio", { checked: true }).textContent).toContain("Epic, start to end");
@@ -69,6 +83,48 @@ test("five_sources_as_board_4_3", async () => {
   await userEvent.keyboard("{ArrowRight}");
   expect(within(cards).getByRole("radio", { checked: true }).textContent).toContain("Hand-picked");
   expect(sourceField().labels?.[0]?.textContent).toBe("Issues");
+});
+
+describe("the Reviews source card (board R.1)", () => {
+  test("the New batch lists PRs that request my review", async () => {
+    const app = mountApp({ fixture: SEED });
+    await openNewBatch();
+    await userEvent.click(within(dialog()).getByRole("radio", { name: /^PRs that request my review/ }));
+
+    // The search is the user's own requests: no line to type, and Jarvis reads it at once.
+    expect(within(dialog()).getAllByRole("textbox").map((field) => field.getAttribute("name"))).toEqual(["name"]);
+    // Board R.1: its caption is Read, then the count, its repositories, the first five PRs, the rest and the drafts.
+    await waitFor(() => expect(readBack().textContent).toBe("Read6 PRs request your review, in 4 repositories"));
+    expect(previews(app.transport.sent)).toEqual([expect.objectContaining({ source: { type: "reviews" } })]);
+    const rows = [...dialog().querySelectorAll<HTMLElement>("[data-part=review-request]")];
+    // The phone lists three, as board R.1's phone does.
+    expect(rows.map((row) => [...row.children].map((part) => part.textContent))).toEqual([
+      ["api #482", "Bump spring-boot from 3.4 to 3.5", "dependabot"],
+      ["web-app #415", "Bump vite from 7.1 to 7.2", "dependabot"],
+      ["engine-core #324", "Add a timeout to the example runner", "teammate-a"],
+    ]);
+    expect(dialog().querySelector("[data-part=reviews-more]")?.textContent).toBe("+ 3 more. 2 draft PRs get no row until they are marked ready.");
+    expect(dialog().querySelector("[data-part=reviews-terms]")?.textContent).toBe("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
+    expect(dialog().querySelector("[data-part=reviews-terms] .font-mono")?.textContent).toBe("review-requested:@me");
+    expect(nameField().value).toBe("Reviews");
+
+    await userEvent.click(create());
+    await waitFor(() => expect(newBatchDocs(app.transport.sent)).toHaveLength(1));
+    expect(newBatchDocs(app.transport.sent)[0]).toMatchObject({ source: { type: "reviews" }, name: "Reviews", newItems: "ask" });
+  });
+
+  test("the source card is gone while a Reviews batch is open", async () => {
+    const fixture = structuredClone(SEED);
+    fixture.hud.workspace.batches = {
+      b7: { id: "b7", name: "Reviews", mark: "R", source: { type: "reviews" }, iteration: null, state: "open", newItems: "ask", repos: [], beganAt: FIXED_NOW - 60_000 },
+    };
+    mountApp({ fixture });
+    await openNewBatch();
+
+    const cards = within(dialog()).getByRole("radiogroup", { name: "Source" });
+    expect(within(cards).getAllByRole("radio")).toHaveLength(5);
+    expect(within(cards).queryByRole("radio", { name: /^PRs that request my review/ })).toBeNull();
+  });
 });
 
 describe("the source's line", () => {

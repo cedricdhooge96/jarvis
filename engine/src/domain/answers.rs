@@ -30,7 +30,7 @@ use super::commands::{
 use super::design;
 use super::dispatch::{DEV_SERVER_DOWN, Held, WAITS_FOR_ANSWER, held_for_a_while, start_port};
 use super::dispute;
-use super::flow::{self, SkipWhy, plan_rule_for};
+use super::flow::{SkipWhy, plan_rule_for};
 use super::flow_step::BuiltInStep;
 use super::follow;
 use super::guard::{self, NOTHING_SENT};
@@ -58,6 +58,7 @@ use super::repo_setup::{self, AllowEntry};
 use super::request::{asked_by, continue_request};
 use super::research;
 use super::review;
+use super::review_start;
 use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
@@ -108,8 +109,8 @@ pub(crate) const RATE_NOT_NOW: &str = "not rated: the batch is closed";
 const STAYS_ON_HOLD: &str = "stays On Hold";
 
 /// Whether `doc` answers the Question `id` as it was asked: the same id and the same
-/// `askedAt`, compared exactly. A Plan card is answered by a `planAnswer` doc, any other
-/// Question by an `answer` doc.
+/// `askedAt`, compared exactly. A Plan card is answered by a `planAnswer` doc, a Review card
+/// by a `reviewAnswer` doc, any other Question by an `answer` doc.
 #[must_use]
 pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> bool {
     let (answered, asked_at) = match (doc, question) {
@@ -120,6 +121,14 @@ pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> b
                 ..
             },
             Question::Plan { .. },
+        )
+        | (
+            InboxDoc::ReviewAnswer {
+                question: answered,
+                question_asked_at,
+                ..
+            },
+            Question::Review { .. },
         ) => (answered, question_asked_at),
         (
             InboxDoc::Answer {
@@ -128,7 +137,9 @@ pub(crate) fn answers(doc: &InboxDoc, id: &QuestionId, question: &Question) -> b
                 ..
             },
             asked,
-        ) if !plan_card::is_plan_card(asked) => (answered, question_asked_at),
+        ) if !plan_card::is_plan_card(asked) && !matches!(asked, Question::Review { .. }) => {
+            (answered, question_asked_at)
+        }
         _ => return false,
     };
     answered == id && asked_at.as_str() == question.asked_at().as_str()
@@ -264,6 +275,20 @@ pub(crate) fn take_answer(
     // The test data card (issue #15) needs no live batch and no Board commit.
     if seeded::is_card(question, asked) {
         return Some(seeded::take_answer(state, (id, doc), question, asked, now));
+    }
+    // APPROVE n's confirm card names review items only: no live batch or Board commit needed.
+    if let Question::Choice {
+        lane: Some(facts), ..
+    } = asked
+        && super::lane_approval::is_card(question, asked)
+    {
+        return Some(super::rules::lane_approval::take_answer(
+            (state, inbox),
+            (id, doc),
+            (question, asked, facts),
+            (answer, *clarify),
+            ctx,
+        ));
     }
     if setup_card::is_setup_card(asked) {
         return Some(setup_card::take_setup_answer(
@@ -996,7 +1021,7 @@ fn take_proposal(
                 &mut next,
                 (Trigger::Blocked, &reason),
                 now,
-                guarded,
+                (guarded, ctx.workspace.unwrap_or(state)),
             ),
             None => Patch::default(),
         };
@@ -2090,6 +2115,7 @@ fn take_gate(
     let now = ctx.wake.now;
     let only = |note: Option<&str>| noted(id, doc, now, note);
     let InboxDoc::Answer {
+        question,
         answer,
         clarify,
         left_out,
@@ -2106,6 +2132,22 @@ fn take_gate(
         return only(None);
     }
     let said = start_card::said(asked, answer);
+    // The Reviews start card (Review desk Task 6a): Start opens its rows but the left-out ones;
+    // Not now and a row left out leave the item for the next card, with no note.
+    if let (Some(said), true) = (said, review_start::is_reviews(state)) {
+        let mut working = state.clone();
+        let start = said == start_card::Said::Start;
+        review_start::answered(&mut working, (question, asked), start, left_out, now);
+        review_start::drop_answered_cards(&mut working, inbox);
+        if let Some(batch) = working.workspace.live_mut() {
+            batch.state = BatchState::Open;
+        }
+        return Taking::Taken(Patch {
+            state: (working != *state).then_some(working),
+            inbox: taken(id, doc, now, None),
+            ..Patch::default()
+        });
+    }
     let listed = start_card::listed(asked).unwrap_or_default();
     let mut working = state.clone();
     // D14's chips are a start card's: an old gate's answer sets no `startOn` (its `rows` never
@@ -2321,10 +2363,10 @@ fn chosen_rows(
             continue;
         }
         let known = state.items.get(&chosen.item).is_some_and(|item| {
-            chosen
-                .flow
-                .as_ref()
-                .is_some_and(|flow| super::flow::has_flow(state, inbox, &item.repo, flow))
+            chosen.flow.as_ref().is_some_and(|flow| {
+                super::flow::has_flow(state, inbox, &item.repo, flow)
+                    && super::flow::flow_refusal_for(item, flow).is_none()
+            })
         });
         let Some(item) = state.items.get_mut(&chosen.item) else {
             continue;
@@ -2686,7 +2728,9 @@ fn to_the_worker(
 ///   (final wave T4).
 ///   Past the first Yes, on an Item with a PR, a row a gate left out or still decides is taken
 ///   with `start_card::held_by_the_gate`'s line, and another's PR under `otherPRs` other than `follow`
-///   with `follow::no_new_worker`'s (final review M3): no Worker starts.
+///   with `follow::no_new_worker`'s (final review M3): no Worker starts. `otherPRs` is read
+///   through `review_items::other_prs`, so a review item's PR, or a PR a review item holds,
+///   never gets a Worker.
 /// - Neither: taken with [`NO_WORKER_NO_BRANCH`].
 ///
 /// Every take of a message that waited to start (for the gate or a dev server,
@@ -2878,15 +2922,16 @@ fn message_taken(
         }
         let began_at = state.workspace.began_at();
         // The Item's own flow, its copy once it started (D3, P4 Task 4).
-        let refused = follow::no_new_worker(
-            follow::is_own(it, began_at),
-            flow::of_item(state, inbox, it).other_prs(),
-        );
+        let other_prs = super::review_items::other_prs(ctx.workspace.unwrap_or(state), it, &flow);
+        let refused = follow::no_new_worker(follow::is_own(it, began_at), other_prs);
         if let Some(note) = refused {
             return only(note);
         }
     }
+    // A taken-over PR's new Worker is pinned as every start on its bot's branch is (Task 18b).
     let kind = StartKind::Branch {
+        head: super::take_over::pinned_head(it),
+        take_over: false,
         branch: branch.to_owned(),
         text: text.clone(),
         doc: Some(id.clone()),
@@ -3146,7 +3191,8 @@ fn with_always(
 }
 
 /// What taking the `dismiss` doc `id` does, at `now`: the user handled a `permission` or an
-/// input-wait `text` Question (`worker::is_input_wait`) in a terminal. One that matches its
+/// input-wait `text` Question (`worker::is_input_wait`) in a terminal, or closed APPROVE n's
+/// confirm card (`lane_approval`), which approves nothing. One that matches its
 /// Question as it was asked is taken with no note and deletes the Question (the next agents
 /// poll reads where the Worker is); any other is taken with [`SUPERSEDED`]. A `permission` Question's approval that
 /// still waits (its row read gave up) is taken [`SUPERSEDED`] with it, and the Item's
@@ -3167,8 +3213,11 @@ pub(crate) fn take_dismiss(
     else {
         return None;
     };
+    // APPROVE n's confirm card: its Esc is its Back, and a new APPROVE n asks it again.
     let dismissed = state.questions.get(question).filter(|asked| {
-        (matches!(asked, Question::Permission { .. }) || is_input_wait(asked))
+        (matches!(asked, Question::Permission { .. })
+            || is_input_wait(asked)
+            || super::lane_approval::is_card(question, asked))
             && asked.asked_at().as_str() == question_asked_at.as_str()
     });
     if dismissed.is_none() {

@@ -173,7 +173,7 @@ pub async fn pick_issues(
 /// What a source covers, in words (D13, board 4.3): "epic #40 · 9 sub-issues in acme/demo",
 /// "label bug · 14 open issues", "iteration 12 · 6 Items", "view 3 of acme/6 · 4 Items",
 /// "2 issues in acme/demo".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preview {
     /// What Jarvis understood, in words.
     pub understood: String,
@@ -181,7 +181,31 @@ pub struct Preview {
     pub count: u32,
     /// Its repository, when it has one.
     pub repo: Option<RepoName>,
+    /// The Reviews source's: how many repositories the listed PRs are in; none for any other.
+    pub repos: Option<u32>,
+    /// The Reviews source's: how many draft PRs request the review and get no row until they
+    /// are marked ready; none for any other.
+    pub drafts: Option<u32>,
+    /// The Reviews source's first PRs, no draft, in GitHub's order (board R.1); empty for any
+    /// other.
+    pub rows: Vec<ReviewRequest>,
 }
+
+/// One PR of the Reviews source's preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRequest {
+    /// Its repository.
+    pub repo: RepoName,
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// Its author's login; a bot's ends in `[bot]`.
+    pub author: String,
+}
+
+/// How many PRs the Reviews preview lists (board R.1): the rest is a count.
+const REVIEW_PREVIEW_ROWS: usize = 5;
 
 /// What a source preview came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +247,7 @@ pub fn what_was_read(source: &Source) -> String {
         Source::Iteration { project, .. } => project.clone(),
         Source::View { project, view, .. } => format!("{project} view {view}"),
         Source::List { refs } => refs.join(" "),
+        Source::Reviews {} => "the PRs that request your review".to_owned(),
     }
 }
 
@@ -290,6 +315,7 @@ pub async fn preview(client: &GithubClient, source: &Source) -> Previewed {
                         },
                         count: count_of(listed.len()),
                         repo: RepoName::new(repo).ok(),
+                        ..Preview::default()
                     }
                 })
         }
@@ -305,10 +331,14 @@ pub async fn preview(client: &GithubClient, source: &Source) -> Previewed {
                         understood: format!("{what} · {}", counted(read.items.len(), "Item")),
                         count: count_of(read.items.len()),
                         repo: None,
+                        ..Preview::default()
                     }
                 })
         }
         Source::List { refs } => preview_list(refs),
+        Source::Reviews {} => read_scope_as(client, source, CallKind::UserRead)
+            .await
+            .map(|read| reviews_preview(&read.items)),
     };
     previewed(source, read)
 }
@@ -339,7 +369,60 @@ fn malformed(source: &Source) -> bool {
         Source::Epic { reference } => reference_of(reference).is_err(),
         Source::List { refs } => preview_list(refs).is_err(),
         Source::Label { repo, .. } => RepoName::new(repo).is_err(),
-        Source::Iteration { .. } | Source::View { .. } => false,
+        Source::Iteration { .. } | Source::View { .. } | Source::Reviews {} => false,
+    }
+}
+
+/// How many of the review search's `items` are no draft: a draft asks no review yet, so the
+/// Reviews batch lists none (`board::rows_of`), and its preview counts none.
+fn ready_for_review(items: &[super::board::ScopeItem]) -> usize {
+    items
+        .iter()
+        .filter(|item| !item.review.as_ref().is_some_and(|hit| hit.draft))
+        .count()
+}
+
+/// The Reviews source's preview of the search's `items`: the PRs that are no draft (the batch
+/// lists no draft, `board::rows_of`) counted with their repositories, the first
+/// [`REVIEW_PREVIEW_ROWS`] of them, and the drafts counted apart.
+fn reviews_preview(items: &[super::board::ScopeItem]) -> Preview {
+    let hits: Vec<&crate::domain::review_items::ReviewHit> = items
+        .iter()
+        .filter_map(|item| item.review.as_ref())
+        .collect();
+    let ready: Vec<_> = hits.iter().filter(|hit| !hit.draft).collect();
+    let mut repos: Vec<&RepoName> = Vec::new();
+    for hit in &ready {
+        if !repos.contains(&&hit.repo) {
+            repos.push(&hit.repo);
+        }
+    }
+    let count = ready_for_review(items);
+    Preview {
+        understood: reviews_words(count),
+        count: count_of(count),
+        repo: None,
+        repos: Some(count_of(repos.len())),
+        drafts: Some(count_of(hits.len() - ready.len())),
+        rows: ready
+            .iter()
+            .take(REVIEW_PREVIEW_ROWS)
+            .map(|hit| ReviewRequest {
+                repo: hit.repo.clone(),
+                number: hit.n,
+                title: hit.title.clone(),
+                author: hit.author.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The words of the Reviews source's preview: how many open PRs request the user's review.
+fn reviews_words(n: usize) -> String {
+    if n == 1 {
+        "1 PR requests your review".to_owned()
+    } else {
+        format!("{n} PRs request your review")
     }
 }
 
@@ -364,6 +447,7 @@ async fn preview_epic(
         understood: format!("epic #{number} · {} in {repo}", counted(subs, "sub-issue")),
         count: count_of(subs),
         repo: Some(repo),
+        ..Preview::default()
     })
 }
 
@@ -392,6 +476,7 @@ fn preview_list(refs: &[String]) -> Result<Preview, ReadError> {
         understood,
         count: count_of(refs.len()),
         repo,
+        ..Preview::default()
     })
 }
 
@@ -399,9 +484,89 @@ fn preview_list(refs: &[String]) -> Result<Preview, ReadError> {
 mod tests {
     use super::{
         PickFilter, Previewed, ReadError, counted, iteration_words, label_words, not_a_source,
-        pick_query, preview_list, previewed,
+        pick_query, preview_list, previewed, ready_for_review, reviews_preview,
     };
     use crate::domain::{RepoName, Source};
+
+    /// The Reviews preview counts no draft PR: the batch would list none.
+    #[test]
+    fn the_reviews_preview_counts_no_draft() {
+        let hit = |n: u32, draft: bool| crate::domain::review_items::ReviewHit {
+            repo: RepoName::new("acme/api").unwrap(),
+            n,
+            title: format!("Change {n}"),
+            created_at: crate::domain::Timestamp::new("2026-12-07T09:00:00.000Z").unwrap(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            base: "main".to_owned(),
+            draft,
+            head_in_fork: Some(false),
+            author: "teammate-a".to_owned(),
+            author_is_bot: false,
+        };
+        let items = [
+            super::super::board::ScopeItem::review(hit(1, false)),
+            super::super::board::ScopeItem::review(hit(2, true)),
+        ];
+        assert_eq!(ready_for_review(&items), 1);
+    }
+
+    /// Board R.1's preview: the requests counted with no draft, their repositories, the drafts
+    /// that get no row, and the first five PRs in GitHub's order.
+    #[test]
+    fn the_reviews_preview_lists_the_first_prs_their_repositories_and_the_drafts() {
+        let hit = |repo: &str, n: u32, draft: bool| crate::domain::review_items::ReviewHit {
+            repo: RepoName::new(repo).unwrap(),
+            n,
+            title: format!("Change {n}"),
+            created_at: crate::domain::Timestamp::new("2026-12-07T09:00:00.000Z").unwrap(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            base: "main".to_owned(),
+            draft,
+            head_in_fork: Some(false),
+            author: if n.is_multiple_of(2) {
+                "dependabot[bot]"
+            } else {
+                "teammate-a"
+            }
+            .to_owned(),
+            author_is_bot: n.is_multiple_of(2),
+        };
+        let items: Vec<_> = [
+            hit("acme/api", 482, false),
+            hit("acme/web-app", 415, false),
+            hit("acme/api", 9, true),
+            hit("acme/engine-core", 324, false),
+            hit("acme/docs-site", 88, false),
+            hit("acme/api", 497, false),
+            hit("acme/web-app", 7, true),
+            hit("acme/api", 501, false),
+        ]
+        .into_iter()
+        .map(super::super::board::ScopeItem::review)
+        .collect();
+
+        let preview = reviews_preview(&items);
+
+        assert_eq!(preview.understood, "6 PRs request your review");
+        assert_eq!(preview.count, 6);
+        assert_eq!((preview.repos, preview.drafts), (Some(4), Some(2)));
+        let rows: Vec<(String, u32, &str)> = preview
+            .rows
+            .iter()
+            .map(|row| (row.repo.to_string(), row.number, row.author.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("acme/api".to_owned(), 482, "dependabot[bot]"),
+                ("acme/web-app".to_owned(), 415, "teammate-a"),
+                ("acme/engine-core".to_owned(), 324, "dependabot[bot]"),
+                ("acme/docs-site".to_owned(), 88, "dependabot[bot]"),
+                ("acme/api".to_owned(), 497, "teammate-a"),
+            ]
+        );
+        assert_eq!(preview.rows[0].title, "Change 482");
+    }
 
     #[test]
     fn issues_list_builds_the_search() {

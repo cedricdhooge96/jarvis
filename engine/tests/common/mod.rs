@@ -452,6 +452,69 @@ pub fn pid_of(call: &Value) -> u32 {
     u32::try_from(call["pid"].as_u64().unwrap()).unwrap()
 }
 
+/// The review search's PRs (the Review desk, `fixtures/github-reviews/`), served from copies in
+/// `site` so a test can change them ([`change_reviews`]).
+pub fn serve_reviews(site: &Site, fake: &FakeGithub) {
+    for name in REVIEW_FILES {
+        let copy = site.path(name);
+        fs::copy(testkit::github::reviews_fixtures_dir().join(name), &copy).unwrap();
+        fake.serve_file(&copy).unwrap();
+    }
+}
+
+/// The served review PR files [`serve_reviews`] copies.
+const REVIEW_FILES: [&str; 2] = [
+    "pulls-acme-api.graphql.json",
+    "pulls-acme-web-app.graphql.json",
+];
+
+/// Changes the served acme/api review PR `number`'s node with `change`, as GitHub would change.
+pub fn change_review(site: &Site, fake: &FakeGithub, number: u64, change: impl FnOnce(&mut Value)) {
+    let path = site.path(REVIEW_FILES[0]);
+    let mut served: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let node = served["responses"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|response| response["variables"]["number"] == number)
+        .map(|response| &mut response["body"]["data"]["repository"]["pullRequest"])
+        .unwrap();
+    change(node);
+    fs::write(&path, served.to_string()).unwrap();
+    fake.serve_file(&path).unwrap();
+}
+
+/// The store's open batch `b1` made the Reviews batch, with no Item and no Question: served
+/// again, the engine resumes it and its read is the review search. A test makes it so to start
+/// from a Reviews batch with no Item, card or answer of its own.
+pub fn make_b1_the_reviews_batch(site: &Site) {
+    let path = site.path("data/store.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let hud = &mut stored["hud"];
+    let batch = &mut hud["workspace"]["batches"]["b1"];
+    batch["source"] = json!({"type": "reviews"});
+    batch["newItems"] = json!("ask");
+    hud["items"] = json!({});
+    hud["questions"] = json!({});
+    fs::write(&path, stored.to_string()).unwrap();
+}
+
+/// Whether `request` is a GraphQL call `operation` whose variables name `number`.
+pub fn asks_for(request: &testkit::github::RecordedRequest, operation: &str, number: u64) -> bool {
+    request.body.as_ref().is_some_and(|body| {
+        body["operationName"] == operation && names_number(&body["variables"], number)
+    })
+}
+
+fn names_number(value: &Value, number: u64) -> bool {
+    match value {
+        Value::Number(found) => found.as_u64() == Some(number),
+        Value::Array(list) => list.iter().any(|value| names_number(value, number)),
+        Value::Object(map) => map.values().any(|value| names_number(value, number)),
+        _ => false,
+    }
+}
+
 /// A fake GitHub serving the recorded acme board, its issues and their rating facts.
 pub fn fake() -> FakeGithub {
     let fake = FakeGithub::start().unwrap();

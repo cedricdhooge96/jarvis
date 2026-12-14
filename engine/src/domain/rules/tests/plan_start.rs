@@ -257,6 +257,8 @@ fn a_cherry_pick_start_gets_no_plan() {
         open: None,
     };
     let fix = StartKind::Branch {
+        head: None,
+        take_over: false,
         branch: "fix/15".to_owned(),
         text: "fix: the review".to_owned(),
         doc: None,

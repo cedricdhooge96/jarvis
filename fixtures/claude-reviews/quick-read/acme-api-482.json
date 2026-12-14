@@ -1,0 +1,8 @@
+{
+  "answer": {
+    "summary": "The export job tries again after a failed upload. A new test covers the retry.",
+    "risk": "medium",
+    "proposed": "comment",
+    "draft": "Say how many times the job tries again."
+  }
+}

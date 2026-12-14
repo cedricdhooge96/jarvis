@@ -26,7 +26,9 @@
 //!   `na`) has a third option, "Merge without a reviewer" (issue #141): it writes the line
 //!   `pr_merge::without_reviewer_line` on the head and reads the PR again, whose read asks the merge
 //!   card's question (MERGE? "You are the only check."); the line is no move of the Item, so the end
-//!   card is not asked again before it. Its answer is `answers::take_end_card`. The epic's own Item is the source, not work
+//!   card is not asked again before it. Its answer is `answers::take_end_card`. A review item is
+//!   never asked it (Review desk Task 5): its Retry and "Merge without a reviewer" would act on a
+//!   teammate's PR. The epic's own Item is the source, not work
 //!   (Ruling R41): it is left out of the counts and the rows, and holds the batch open only while
 //!   the app's close of it is due (every child merged or closed, no answer of the user on it). A batch whose Board commit landed ends while booting too (one whose Items had all
 //!   ended at its board read asks no start card).
@@ -69,6 +71,7 @@ use super::plan_review::review_in_flight;
 use super::pr_merge;
 use super::question::Question;
 use super::repo_settings::bounds_of;
+use super::review_round::{self, ReviewRound, RoundReport};
 use super::routing::{Route, Tier, above_ceiling};
 use super::start_card::{self, Admission};
 use super::token_use::{StepTokens, per_step};
@@ -92,6 +95,16 @@ pub enum ReportOutcome {
     /// (issues filed, task boxes ticked) and its branch had no commit.
     #[serde(rename = "noPr")]
     NoPr,
+    /// A review item the user approved in its round (the Review desk, `review_round`).
+    Approved,
+    /// A review item the user asked changes of in its round.
+    #[serde(rename = "changesAsked")]
+    ChangesAsked,
+    /// A review item the user commented on in its round.
+    Commented,
+    /// A review item the user took over, whatever its PR did after.
+    #[serde(rename = "takenOver")]
+    TakenOver,
 }
 
 /// How often the batch waited on the user, and how long.
@@ -209,6 +222,11 @@ pub struct BatchReport {
     /// What a person did by hand while it ran, oldest first (issue #154: the "Done by hand"
     /// section, one row per step to give a root cause).
     pub by_hand: Vec<ByHand>,
+    /// The Reviews batch's round this report is of (the Review desk, design §5.13); absent for
+    /// any other batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub round: Option<RoundReport>,
 }
 
 /// Engine-only: the usage readings a batch saw while it was open (`Batch.usageMarks`), for its
@@ -272,12 +290,16 @@ impl UsageMarks {
 }
 
 /// Whether a batch of `source` ends by itself (spec §5.6): a hand-picked list and an epic do;
-/// an iteration, a label and a view can still grow, and say "all done for now" instead.
+/// an iteration, a label, a view and the Reviews batch can still grow, and say "all done for
+/// now" instead.
 #[must_use]
 pub fn ends_by_itself(source: &Source) -> bool {
     match source {
         Source::List { .. } | Source::Epic { .. } => true,
-        Source::Iteration { .. } | Source::Label { .. } | Source::View { .. } => false,
+        Source::Iteration { .. }
+        | Source::Label { .. }
+        | Source::View { .. }
+        | Source::Reviews {} => false,
     }
 }
 
@@ -497,10 +519,15 @@ fn count(n: usize) -> u32 {
 }
 
 /// Whether an open batch's view says "all done for now": a growing source whose Items all
-/// ended (a batch that ends by itself becomes `done` instead).
+/// ended (a batch that ends by itself becomes `done` instead). The Reviews batch says it per
+/// `round`, its newest: its Items never all end, as it never closes by itself.
 #[must_use]
-pub fn all_done_for_now(batch: &Batch, counts: BatchCounts) -> bool {
-    batch.state == BatchState::Open && !ends_by_itself(&batch.source) && counts.all_ended
+pub fn all_done_for_now(batch: &Batch, counts: BatchCounts, round: Option<&ReviewRound>) -> bool {
+    let ended = match batch.source {
+        Source::Reviews {} => round.is_some_and(|round| round.ended),
+        _ => counts.all_ended,
+    };
+    batch.state == BatchState::Open && !ends_by_itself(&batch.source) && ended
 }
 
 /// The answer that counts an Item as ended, left blocked.
@@ -595,6 +622,7 @@ pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Questi
         round: None,
         dispute: None,
         link: None,
+        lane: None,
         asked_at: now.clone(),
     }
 }
@@ -792,7 +820,10 @@ pub(crate) fn end_pass(
         let cards: Vec<(ItemId, Question)> = open_items
             .iter()
             .filter(|(id, item, _)| {
+                // A review item's PR is a teammate's: Retry or Merge without a reviewer would
+                // act on it, and the review's own cards ask what the user may do.
                 qualify.contains(*id)
+                    && !super::review_items::is_review_item(item)
                     && !has_an_open_end_card(next, inbox, id)
                     && !asked_since_its_last_line(next, id, item)
             })
@@ -856,15 +887,45 @@ pub fn reports(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
 ) -> BTreeMap<BatchId, BatchReport> {
+    let counts = state
+        .workspace
+        .batches
+        .keys()
+        .map(|id| (id.clone(), counts(state, inbox, id)))
+        .collect();
+    reports_with(
+        state,
+        inbox,
+        &counts,
+        &review_round::rounds_of(state, inbox),
+    )
+}
+
+/// [`reports`] over each batch's `counts` and Reviews `rounds` the caller derived already: a
+/// round reads every Question of its items, so a snapshot derives it once (design §8 item 2).
+#[must_use]
+pub fn reports_with(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    counts: &BTreeMap<BatchId, BatchCounts>,
+    rounds: &BTreeMap<BatchId, ReviewRound>,
+) -> BTreeMap<BatchId, BatchReport> {
     state
         .workspace
         .batches
         .values()
         .filter(|batch| {
             batch.state == BatchState::Done
-                || all_done_for_now(batch, counts(state, inbox, &batch.id))
+                || all_done_for_now(
+                    batch,
+                    counts.get(&batch.id).copied().unwrap_or_default(),
+                    rounds.get(&batch.id),
+                )
         })
-        .map(|batch| (batch.id.clone(), report(state, inbox, batch)))
+        .map(|batch| {
+            let round = rounds.get(&batch.id);
+            (batch.id.clone(), report(state, inbox, batch, round))
+        })
         .collect()
 }
 
@@ -873,47 +934,23 @@ fn started(state: &HudState, id: &ItemId, item: &Item) -> bool {
     item.worker.is_some() || state.session_logs.iter().any(|record| record.item == *id)
 }
 
-/// The report of `batch` (see [`reports`]).
+/// The report of `batch` (see [`reports`]); of its `round` when it is the Reviews batch.
 pub(crate) fn report(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     batch: &Batch,
+    round: Option<&ReviewRound>,
 ) -> BatchReport {
-    let each = outcomes(state, inbox, &batch.id);
+    let (each, began_at) = match round {
+        Some(round) => (
+            review_round::outcomes(state, round),
+            u64::try_from(round.started_at.epoch_millis()).unwrap_or(batch.began_at),
+        ),
+        None => (outcomes(state, inbox, &batch.id), batch.began_at),
+    };
     let rows: Vec<ReportRow> = each
         .iter()
-        .filter_map(|(id, item, outcome)| {
-            let outcome = (*outcome)?;
-            let ran_on = item
-                .route
-                .as_ref()
-                .filter(|_| started(state, id, item))
-                .map(Route::ran_on);
-            Some(ReportRow {
-                item: (*id).clone(),
-                title: item.title.clone(),
-                pr: item.pr.as_ref().map(|pr| ReportPr {
-                    number: pr.number,
-                    url: format!("https://github.com/{}/pull/{}", item.repo, pr.number),
-                }),
-                outcome,
-                reason: match outcome {
-                    ReportOutcome::Blocked => item.next.clone().filter(|next| !next.is_empty()),
-                    ReportOutcome::NoPr => item.no_code.as_ref().map(|report| report.why.clone()),
-                    _ => None,
-                },
-                writes: item
-                    .no_code
-                    .as_ref()
-                    .map(|report| report.writes.clone())
-                    .unwrap_or_default(),
-                ran_on,
-                above_limit: ran_on
-                    .is_some_and(|tier| above_ceiling(tier, &bounds_of(inbox, &item.repo))),
-                tokens: item.tokens.total(),
-                steps: per_step(&item.tokens),
-            })
-        })
+        .filter_map(|(id, item, outcome)| Some(row(state, inbox, (id, item), (*outcome)?)))
         .collect();
     let tally =
         |outcome: ReportOutcome| count(rows.iter().filter(|row| row.outcome == outcome).count());
@@ -924,13 +961,13 @@ pub(crate) fn report(
             each.iter()
                 .filter_map(|(_, item, _)| item.history.keys().next_back().copied())
                 .max()
-                .unwrap_or(batch.began_at)
+                .unwrap_or(began_at)
         },
         |at| u64::try_from(at.epoch_millis()).unwrap_or_default(),
     );
     BatchReport {
         batch: batch.id.clone(),
-        took_secs: end.saturating_sub(batch.began_at) / 1000,
+        took_secs: end.saturating_sub(began_at) / 1000,
         merged: tally(ReportOutcome::Merged),
         skipped: tally(ReportOutcome::Skipped),
         blocked: tally(ReportOutcome::Blocked),
@@ -971,13 +1008,52 @@ pub(crate) fn report(
             inbox,
             &own,
             (
-                batch.began_at,
+                began_at,
                 batch
                     .done_at
                     .as_ref()
                     .and_then(|at| u64::try_from(at.epoch_millis()).ok()),
             ),
         ),
+        round: round.map(|round| review_round::report(round, &each)),
+    }
+}
+
+/// The report row of Item `id` (`item`) of `state`, which came to `outcome`.
+fn row(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, item): (&ItemId, &Item),
+    outcome: ReportOutcome,
+) -> ReportRow {
+    let ran_on = item
+        .route
+        .as_ref()
+        .filter(|_| started(state, id, item))
+        .map(Route::ran_on);
+    ReportRow {
+        item: id.clone(),
+        title: item.title.clone(),
+        pr: item.pr.as_ref().map(|pr| ReportPr {
+            number: pr.number,
+            url: format!("https://github.com/{}/pull/{}", item.repo, pr.number),
+        }),
+        outcome,
+        reason: match outcome {
+            ReportOutcome::Blocked => item.next.clone().filter(|next| !next.is_empty()),
+            ReportOutcome::NoPr => item.no_code.as_ref().map(|report| report.why.clone()),
+            ReportOutcome::TakenOver => review_round::reason(item, outcome),
+            _ => None,
+        },
+        writes: item
+            .no_code
+            .as_ref()
+            .map(|report| report.writes.clone())
+            .unwrap_or_default(),
+        ran_on,
+        above_limit: ran_on.is_some_and(|tier| above_ceiling(tier, &bounds_of(inbox, &item.repo))),
+        tokens: item.tokens.total(),
+        steps: per_step(&item.tokens),
     }
 }
 

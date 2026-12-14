@@ -55,8 +55,9 @@ describe("the marks", () => {
     const marks = within(shown).getAllByRole("button");
 
     expect(marks).toHaveLength(16);
-    // The code flow's sixteen; the five Research and Brainstorm steps are named too (P4 D6).
-    expect(Object.keys(STEPS)).toHaveLength(21);
+    // The code flow's sixteen; the five Research and Brainstorm steps (P4 D6) and the Review request flow's V1 and V2
+    // are named too.
+    expect(Object.keys(STEPS)).toHaveLength(23);
     expect(marks.map((mark) => mark.textContent)).toEqual(["1", "2", "3", "4", "4b", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
     expect(marks[4]?.getAttribute("aria-label")).toBe("step 4b Design proposals skipped");
   });

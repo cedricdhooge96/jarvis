@@ -25,6 +25,7 @@ pub mod branch_name;
 pub mod by_hand;
 pub(crate) mod card_catch_up;
 pub(crate) mod carry;
+pub mod change_facts;
 pub mod checks;
 pub(crate) mod ci_start;
 pub(crate) mod ci_workflows;
@@ -33,6 +34,7 @@ pub mod clean_up;
 pub mod cli_agent;
 pub(crate) mod clone_folder;
 mod commands;
+pub mod deep_review;
 pub(crate) mod design;
 pub mod design_check;
 pub(crate) mod dispatch;
@@ -40,6 +42,7 @@ pub mod dispute;
 pub(crate) mod epic;
 #[cfg(test)]
 pub(crate) mod examples;
+pub mod fast_lane;
 pub(crate) mod fix_round;
 pub mod flow;
 pub mod flow_file;
@@ -57,6 +60,7 @@ mod inbox;
 pub mod issue_draft;
 pub(crate) mod issue_facts;
 mod item;
+pub mod lane_approval;
 pub mod log_purge;
 pub mod machine_setup;
 pub(crate) mod make_issues;
@@ -73,6 +77,7 @@ pub(crate) mod pr_actions;
 pub(crate) mod pr_branch;
 pub mod pr_facts;
 pub(crate) mod pr_merge;
+pub(crate) mod pr_ref;
 pub mod pr_template;
 pub(crate) mod probe;
 pub mod prompt;
@@ -84,6 +89,7 @@ pub mod qa_preview;
 pub mod qa_ready;
 pub mod qa_run;
 mod question;
+pub mod quick_read;
 #[doc(hidden)]
 pub mod rater_bench;
 mod rating;
@@ -97,7 +103,13 @@ pub mod repo_setup;
 pub(crate) mod request;
 pub mod research;
 pub mod review;
+pub mod review_card;
+pub(crate) mod review_connect;
 pub mod review_decisions;
+pub mod review_items;
+pub mod review_round;
+pub(crate) mod review_start;
+pub mod review_write;
 pub mod room;
 pub mod routing;
 pub(crate) mod rules;
@@ -113,6 +125,7 @@ pub(crate) mod start_card;
 pub mod step_strip;
 pub mod sweep;
 pub mod tailnet;
+pub(crate) mod take_over;
 mod template;
 pub(crate) mod text;
 pub mod token_budget;
@@ -173,10 +186,10 @@ pub use item::{Class, Item, ItemNumber, SessionActivity, StartChoice};
 pub use merge::merge;
 pub use pr_merge::BranchDeletion;
 pub(crate) use probe::{BoardChange, GoneAs, ProbeDiff, PullLine, gone_as};
-pub use probe::{BoardProbe, PrKey, ProbeKey, probe_diff};
+pub use probe::{BoardProbe, PrKey, ProbeKey, ProbeLine, ReviewLines, probe_diff};
 pub(crate) use question::question_title;
 pub use question::{QaRun, QaRunResult, QaRunVerdict, QaTest};
-pub use question::{Question, StartRow, StartWait};
+pub use question::{Question, StartAutomatic, StartRead, StartRow, StartWait};
 pub use rating::{
     BranchCheck, COST_CAP_STOP, ChangedFile, Comment, LinkedPrFacts, ParentFacts, RATER_BUDGET,
     RATER_TIMEOUT, RaterInput, Rating, RatingFacts, RatingRefusal, RatingRules, TASK_LEAD,
@@ -194,11 +207,11 @@ pub(crate) use rules::{Begin, RatingOutcome, WorkerEvent};
 pub use rules::{BoardRead, Patch, RatingSubject, Work, WorkOutcome, WorkResult};
 pub(crate) use scope::{probe_resource, scope_targets};
 pub(crate) use slice::inbox_slice;
-pub(crate) use workspace::OldScope;
 pub use workspace::{
     Batch, BatchState, CallHold, CallOf, HoldLine, Iteration, NewItems, Paused, Source, Usage,
     UsageHeld, UsageWindow, Workspace,
 };
+pub(crate) use workspace::{OldScope, reviews_batch_refusal};
 
 #[cfg(test)]
 pub(crate) use item::{Worker, WorkerState};

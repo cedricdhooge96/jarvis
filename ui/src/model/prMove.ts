@@ -263,6 +263,7 @@ const ASK_NEXT: Partial<Record<ItemAskKind, string>> = {
   plan: "waits for your answer on the plan",
   permission: "waits for your permission",
   question: "waits for your answer",
+  review: "waits for your review",
   qa: "waits for your QA",
 };
 

@@ -107,6 +107,7 @@ pub(super) fn row(repo: &str, n: u32) -> Row {
         blockers: Vec::new(),
         labels: Vec::new(),
         unfinished: None,
+        review: None,
     }
 }
 
@@ -289,6 +290,7 @@ pub(super) fn change(rows: Vec<Row>) -> BoardChange {
         gone: BTreeMap::new(),
         holds: Vec::new(),
         changed: std::collections::BTreeSet::new(),
+        unlisted: std::collections::BTreeSet::new(),
     }
 }
 

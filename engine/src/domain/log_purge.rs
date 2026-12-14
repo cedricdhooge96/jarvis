@@ -262,8 +262,9 @@ pub(crate) fn made_by(
 
 /// What `work` makes on a host, as the record names it: the worktree of the Worker or Agent it
 /// starts, resumes or pins (a [`Work::Dispatch`], also the planner's pin of its worktree; a
-/// [`Work::Resume`] or [`Work::Relay`] of the Item's Worker; a [`Work::Stop`]'s `then`), and
-/// each helper stage folder it makes.
+/// [`Work::Resume`] or [`Work::Relay`] of the Item's Worker; a [`Work::Stop`]'s `then`; a
+/// review item's deep review, [`Work::DeepReview`], by its `worker`), and each helper stage
+/// folder it makes.
 ///
 /// A worktree's name is the one the Item's Worker has in `state` (a resume, a relay) or the
 /// start's own role (a start), as [`session_of`] names it. A stage folder is attached to the
@@ -344,6 +345,15 @@ fn made(
                 && let Some(record) = record_of(logs, (item, found), None, now_ms)
             {
                 stage(record, qa_run::run_folder(item, at));
+            }
+        }
+        Work::DeepReview { item, worker, .. } => {
+            if let Some(found) = state.items.get(item)
+                && let Some(record) = record_named(logs, (item, found), worker, now_ms)
+            {
+                // A new press makes the worktree again: no clean up or keep stands.
+                record.cleaned_at = None;
+                record.kept_at = None;
             }
         }
         Work::DesignCheck { item, head, .. } => {
@@ -983,6 +993,8 @@ mod tests {
             stored: None,
             orphan: false,
             kind: StartKind::Branch {
+                head: None,
+                take_over: false,
                 branch: "feat/7".to_owned(),
                 text: "Look at the log.".to_owned(),
                 doc: Some(InboxId::new(doc).unwrap()),

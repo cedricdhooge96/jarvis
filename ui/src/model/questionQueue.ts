@@ -11,6 +11,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import { ALL, type ChipValue } from "./batches";
 import { isSessionChoice } from "./brainstorm";
+import { laneCardBatch } from "./laneCard";
 import { isRateCard, isStartCard, startCardBatch } from "./startCard";
 import { type StoredQuestion, awaitsAnswer } from "./types";
 
@@ -38,9 +39,14 @@ function isRatingQuestion(question: Queued, notStarted: ReadonlySet<ItemId>): bo
   );
 }
 
+/** Whether `question` is an open Review card (the Review desk, board R.5): the desk answers them one at a time too. */
+function isOpenReview(question: Queued): boolean {
+  return question.kind === "review" && awaitsAnswer(question);
+}
+
 /**
- * The focus queue: the open rating Questions, in dispatch order (their Items' order in `items`, the engine's), each
- * Item's as asked; a card the user skipped goes to the end, in the order skipped.
+ * The focus queue: the open rating Questions and Review cards, in dispatch order (their Items' order in `items`, the
+ * engine's), each Item's as asked; a card the user skipped goes to the end, in the order skipped.
  */
 export function focusQueue<Q extends Queued>(questions: readonly Q[], items: readonly QueueItem[], skipped: readonly QuestionId[]): Q[] {
   const place = new Map(items.map((item, index) => [item.id, index]));
@@ -52,7 +58,7 @@ export function focusQueue<Q extends Queued>(questions: readonly Q[], items: rea
     Date.parse(question.askedAt) || 0,
   ];
   return questions
-    .filter((question) => isRatingQuestion(question, notStarted))
+    .filter((question) => isRatingQuestion(question, notStarted) || isOpenReview(question))
     .toSorted((left, right) => {
       const [a, b] = [rank(left), rank(right)];
       return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || left.id.localeCompare(right.id);
@@ -73,20 +79,52 @@ export function focusOf<Q extends Pick<Queued, "item">>(queue: readonly Q[], sel
  * The Questions under the shown chip: All shows every one; another chip shows the Questions of its Items (`cells`,
  * the hive's cells under it), a batch's own start and rate cards when the chip is that batch, and the cards of no
  * Item and no batch (a setup card, a request's "Which repository?"). A Question of an Item on the board under
- * another chip, or of another batch, is left out.
+ * another chip, or of another batch, is left out. A Review card shows only under the Reviews chip (`reviews`, the open
+ * Reviews batch), never under All: the desk is where the user reviews, one card at a time (board R.5). A review item's
+ * other cards (`reviewItems`: a MERGE?, a setup card) show under All and the Reviews chip, never under another batch's:
+ * a review item has no cell, so the desk takes them over (Task 14). APPROVE n's confirm card (`<batch>-approve-<k>`,
+ * board R.7) shows only under its batch's chip, as a Review card does.
  */
 export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(
   questions: readonly Q[],
-  { shown, cells, board }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId> },
+  {
+    shown,
+    cells,
+    board,
+    reviews = null,
+    reviewItems = NO_ITEMS,
+  }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId>; reviews?: BatchId | null; reviewItems?: ReadonlySet<ItemId> },
 ): Q[] {
+  const ofDesk = (question: Q) => onlyOnTheDesk(question);
+  const others = questions.filter((question) => !ofDesk(question));
   if (shown === ALL) {
-    return [...questions];
+    return others;
   }
-  return questions.filter((question) => {
-    if (question.item !== null && board.has(question.item)) {
-      return cells.has(question.item);
-    }
-    const batch = isStartCard(question) || isRateCard(question) ? startCardBatch(question) : null;
-    return batch === null || batch === shown;
-  });
+  const ofReviewItem = (question: Q) => question.item !== null && reviewItems.has(question.item);
+  if (shown === reviews) {
+    return questions.filter((question) => (ofDesk(question) ? question.kind === "review" || laneCardBatch(question) === reviews : ofReviewItem(question) || underBatch(question, { shown, cells, board })));
+  }
+  return others.filter((question) => !ofReviewItem(question) && underBatch(question, { shown, cells, board }));
+}
+
+const NO_ITEMS: ReadonlySet<ItemId> = new Set();
+
+/**
+ * Whether `question` shows only under the Reviews chip: a Review card, or APPROVE n's confirm card (board R.7), which
+ * belongs to the desk as a Review card does. A click on its notification switches to that chip first.
+ */
+export function onlyOnTheDesk(question: Pick<Queued, "id" | "kind" | "item">): boolean {
+  return question.kind === "review" || laneCardBatch(question) !== null;
+}
+
+/** Whether a Question that is no Review card shows under a batch's chip. */
+function underBatch<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(
+  question: Q,
+  { shown, cells, board }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId> },
+): boolean {
+  if (question.item !== null && board.has(question.item)) {
+    return cells.has(question.item);
+  }
+  const batch = isStartCard(question) || isRateCard(question) ? startCardBatch(question) : null;
+  return batch === null || batch === shown;
 }

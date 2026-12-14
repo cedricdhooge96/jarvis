@@ -123,7 +123,8 @@ pub(crate) fn focus_of(state: &HudState, id: &ItemId) -> Option<Focus> {
 
 /// Who owns the Question `id`: its Item's focus; a start card's batch; an issue draft's loose
 /// group; the batch whose id is
-/// its prefix (`b2-1`, `run-3`, a rate card's `b2-rate-1`) or the loose group (`loose-1`); else
+/// its prefix (`b2-1`, `run-3`, a rate card's `b2-rate-1`, a confirm card's `b2-approve-1`) or
+/// the loose group (`loose-1`); else
 /// every view.
 fn owner_of_question(state: &HudState, id: &QuestionId, question: &Question) -> Owner {
     if let Some(item) = question.item() {
@@ -148,8 +149,12 @@ fn owner_of_question(state: &HudState, id: &QuestionId, question: &Question) -> 
     if prefix == BatchId::LOOSE {
         return Owner::Of(Focus::Loose);
     }
-    // A batch's rate card, `<batch>-rate-<k>` (P3 Task 4a), is its batch's.
-    let prefix = prefix.strip_suffix("-rate").unwrap_or(prefix);
+    // A batch's rate card, `<batch>-rate-<k>` (P3 Task 4a), and the Reviews batch's confirm
+    // card of APPROVE n, `<batch>-approve-<k>` (the Review desk, Task 15), are its batch's.
+    let prefix = prefix
+        .strip_suffix("-rate")
+        .or_else(|| prefix.strip_suffix("-approve"))
+        .unwrap_or(prefix);
     if BatchId::is_batch_form(prefix) {
         return BatchId::new(prefix).map_or(Owner::Shared, |batch| Owner::Of(Focus::Batch(batch)));
     }
@@ -445,4 +450,41 @@ pub(crate) fn was_started(item: &Item) -> bool {
 #[must_use]
 pub(crate) fn millis_of(now: &Timestamp) -> u64 {
     u64::try_from(now.epoch_millis()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Review desk F23: a Review card names its Item, so the Reviews batch's view sees it.
+    #[test]
+    fn a_review_card_belongs_to_the_reviews_batch() {
+        let mut item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        item["batch"] = json!("b1");
+        let card: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/question-review.json"
+        ))
+        .unwrap();
+        let state: HudState = serde_json::from_value(json!({
+            "items": {"acme-api-482": item},
+            "questions": {"review-acme-api-482-3f1c9a526f1e": card},
+            "workspace": {"batches": {"b1": {
+                "id": "b1", "name": "Reviews", "mark": "R", "source": {"type": "reviews"},
+                "iteration": null, "state": "open", "newItems": "ask", "repos": [],
+                "beganAt": 1_793_534_400_000_u64
+            }}}
+        }))
+        .unwrap();
+        let id = QuestionId::new("review-acme-api-482-3f1c9a526f1e").unwrap();
+
+        assert_eq!(
+            focus_of_question(&state, &id),
+            Some(Focus::Batch(BatchId::new("b1").unwrap()))
+        );
+    }
 }

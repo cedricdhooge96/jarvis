@@ -918,3 +918,63 @@ fn a_held_draft_writes_its_reason_word() {
         )
     );
 }
+
+mod take_over {
+    use super::super::take_over_text;
+    use crate::domain::pr_facts::examples::read_of_edited_case;
+    use crate::domain::pr_facts::{FailingCheck, PrRead, fetched_at};
+
+    fn facts(failing: &[&str]) -> crate::domain::pr_facts::PrFacts {
+        let read = fetched_at(read_of_edited_case("ready to merge", |_| {}), super::now());
+        let PrRead::Open(mut facts) = read else {
+            panic!("an open read");
+        };
+        facts.failing_checks = failing
+            .iter()
+            .map(|name| FailingCheck {
+                name: (*name).to_owned(),
+                conclusion: "FAILURE".to_owned(),
+                job: None,
+                link: None,
+                log: None,
+            })
+            .collect();
+        *facts
+    }
+
+    #[test]
+    fn a_take_overs_draft_names_the_pr_and_its_failing_checks() {
+        let text = take_over_text(482, "Bump serde", &facts(&["test (ubuntu)", "lint"]));
+
+        assert_eq!(text.title, "Bump serde");
+        assert_eq!(
+            text.what,
+            "Make the checks of PR #482 pass.\n\nFailing checks: test (ubuntu), lint."
+        );
+        assert_eq!(text.done_when, ["The checks of PR #482 pass."]);
+    }
+
+    #[test]
+    fn a_take_overs_draft_with_no_failing_check_names_none() {
+        let text = take_over_text(482, "Bump serde", &facts(&[]));
+
+        assert_eq!(text.what, "Make the checks of PR #482 pass.");
+    }
+}
+
+/// Fix round 1, finding 3: the `take-over-` prefix is a taken-over PR's draft card's own, so a
+/// request doc may not take it.
+#[test]
+fn a_request_named_as_a_take_overs_draft_is_refused() {
+    let refused = super::request_refusal(&id("take-over-acme-api-482"), &request_doc(false));
+
+    assert_eq!(refused.as_deref(), Some(super::TAKE_OVER_NAME));
+}
+
+#[test]
+fn a_request_of_an_ordinary_id_is_not_refused() {
+    assert_eq!(
+        super::request_refusal(&id(REQUEST), &request_doc(false)),
+        None
+    );
+}

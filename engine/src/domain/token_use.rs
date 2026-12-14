@@ -146,8 +146,8 @@ pub fn per_step(use_: &TokenUse) -> Vec<StepTokens> {
 }
 
 /// The step `item`'s session works on now: a Research Item's investigation, a Brainstorm
-/// Item's questions, else the built-in step its flow is on (`step_strip`), the implement step
-/// when it is on none.
+/// Item's questions, else the built-in step its flow is on (`step_strip`), when it is on none
+/// the implement step, and a review item's quick read.
 #[must_use]
 pub(crate) fn step_of(
     state: &HudState,
@@ -158,6 +158,7 @@ pub(crate) fn step_of(
         FlowKind::Research => BuiltInStep::Investigate,
         FlowKind::Brainstorm => BuiltInStep::Questions,
         FlowKind::Code => step_now(item).unwrap_or(BuiltInStep::Implement),
+        FlowKind::ReviewRequest => step_now(item).unwrap_or(BuiltInStep::QuickRead),
     }
 }
 

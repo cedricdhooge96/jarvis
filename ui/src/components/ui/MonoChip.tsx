@@ -1,6 +1,9 @@
 import type { ComponentProps } from "react";
+import { outcomeWord } from "../../model/batchReport";
 import type { SetupChip } from "../../model/setupCard";
+import type { ReportOutcome } from "../../protocol/generated/ReportOutcome";
 import { chipBox } from "./chipBox";
+import { recipe } from "./recipe";
 
 type SpanProps = Omit<ComponentProps<"span">, "className" | "style">;
 
@@ -106,11 +109,24 @@ function MonoChipTag(span: SpanProps) {
 
 export type MonoChipOutcomeProps = Omit<SpanProps, "children"> & {
   /** What the Item came to: its colour and its word. */
-  outcome: "merged" | "skipped" | "blocked" | "closed" | "noPr";
+  outcome: ReportOutcome;
 };
 
-/** The chip's word for each outcome: its own name, but `noPr`'s, which reads "no PR" (issue #90). */
-const OUTCOME_WORDS = { merged: "merged", skipped: "skipped", blocked: "blocked", closed: "closed", noPr: "no PR" } as const;
+/**
+ * The look of each outcome. A review round's follow board R.0 (colour says who acts): an approval and a take over end
+ * at MERGE?, green; a change request waits on the author, cyan; a comment is nobody's move, muted.
+ */
+const OUTCOME_LOOKS = {
+  merged: "outcome-merged",
+  skipped: "outcome-skipped",
+  blocked: "outcome-blocked",
+  closed: "outcome-closed",
+  noPr: "outcome-noPr",
+  approved: "outcome-merged",
+  changesAsked: "outcome-others",
+  commented: "outcome-skipped",
+  takenOver: "outcome-merged",
+} as const satisfies Record<ReportOutcome, string>;
 
 /**
  * What an Item of a batch came to, in its report's row (board 6.3's `.chip.ok` and `.chip.n`): MERGED green, SKIPPED
@@ -119,8 +135,17 @@ const OUTCOME_WORDS = { merged: "merged", skipped: "skipped", blocked: "blocked"
  */
 function MonoChipOutcome({ outcome, ...span }: MonoChipOutcomeProps) {
   return (
-    <span data-outcome={outcome} {...span} className={chipBox({ look: `outcome-${outcome}`, size: "inline" })}>
-      {OUTCOME_WORDS[outcome]}
+    <span data-outcome={outcome} {...span} className={chipBox({ look: OUTCOME_LOOKS[outcome], size: "inline" })}>
+      {outcomeWord(outcome)}
+    </span>
+  );
+}
+
+/** Board R.6's Blocks: a deep review's draft thread whose finding blocks, in the risk's orange. No touch target. */
+function MonoChipBlocks(span: Omit<SpanProps, "children">) {
+  return (
+    <span {...span} className={chipBox({ look: "blocks", size: "inline" })}>
+      Blocks
     </span>
   );
 }
@@ -146,4 +171,53 @@ function MonoChipOwn(span: SpanProps) {
   return <span data-part="yours" {...span} className={chipBox({ look: "own", size: "inline" })} />;
 }
 
-export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome });
+/** Who acts on a desk row's words (board R.0): you, Jarvis, another person or CI, done, nobody yet, a problem. */
+export type MonoChipWordLook = "review" | "merge" | "working" | "others" | "merged" | "idle" | "blocked";
+
+/**
+ * Board R.0's desk row words (the Review desk, Task 14): the colour says who acts, as on a cell; a row's word does not
+ * move. Its own recipe: the chip box's field ground would cover the tints of REVIEW? and MERGE?.
+ */
+const wordBox = recipe({
+  base: "inline-block max-w-full border px-1.5 py-0.5 font-mono text-xs tracking-wider whitespace-nowrap uppercase",
+  variants: {
+    look: {
+      review: "border-state-review bg-state-review-tint text-state-review",
+      merge: "border-state-merge bg-state-merge-tint text-state-merge",
+      working: "border-state-working bg-transparent text-state-working",
+      others: "border-state-others-ring bg-transparent text-state-working",
+      merged: "border-state-merge-edge bg-transparent text-state-merged",
+      idle: "border-edge bg-transparent text-fg-muted",
+      blocked: "border-state-blocked bg-transparent text-state-blocked",
+    } satisfies Record<MonoChipWordLook, string>,
+  },
+  defaults: { look: "idle" },
+});
+
+export type MonoChipWordProps = Omit<SpanProps, "children"> & {
+  /** Who acts (board R.0): its edge and words. */
+  look: MonoChipWordLook;
+  word: string;
+  /** The second word after " · "; on a word nobody acts on yet, in the accent (board R.0's TODO · READING: Jarvis reads). */
+  sub?: string | null;
+};
+
+/**
+ * A desk row's state words (board R.0's `.wd`): the cell's word and second word in a square box at its line's height,
+ * edge and words in the colour of who acts. It is no touch target and does not move: the row's card breathes, not it.
+ */
+function MonoChipWord({ look, word, sub = null, ...span }: MonoChipWordProps) {
+  return (
+    <span data-part="desk-word" data-look={look} {...span} className={wordBox({ look })}>
+      {word}
+      {sub === null ? null : (
+        <>
+          {" · "}
+          <span className={look === "idle" ? "text-accent" : undefined}>{sub}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome, Blocks: MonoChipBlocks, Word: MonoChipWord });

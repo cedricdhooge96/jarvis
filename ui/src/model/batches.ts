@@ -1,7 +1,7 @@
 /**
  * The batch chips over the hive and the batch mark on each cell (board 5.1, D4 P3-A A): `All`, one chip per batch,
  * `<name> · <ended>/<count>` (Ruling R15: the ended count is the engine's `batchViews[id].ended`, merged, skipped or left
- * blocked; a done batch green with `· done`, D9), and `loose · <count>`; on a phone each chip's short words (board 5.1's
+ * blocked; a done batch green with `· done`, D9; the Reviews batch's counts are its newest round's), and `loose · <count>`; on a phone each chip's short words (board 5.1's
  * phone: no counts). A chip filters the hive to its Items; an Item of a closed batch is out of the hive (P3 Task 6: the
  * report's Close the batch); the Item panel names the batch an Item is under (`batchNameFor`). Each batch's chip names its
  * batch (`batch`), so its cog opens that batch's menu (issue #35). Pure: no DOM, no I/O.
@@ -40,9 +40,23 @@ function chippedBatches(workspace: Pick<Workspace, "batches"> | null | undefined
     .toSorted((left, right) => left.beganAt - right.beganAt);
 }
 
-/** Whether an Item is in the hive: not one a closed batch keeps (its Items all ended; the engine keeps them until their logs are purged). */
-export function inHive(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch">) => boolean {
+/** Whether an Item counts under the chips: not one a closed batch keeps (its Items all ended; the engine keeps them until their logs are purged). */
+function inLiveBatch(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch">) => boolean {
   return (item) => item.batch === undefined || workspace?.batches[item.batch]?.state !== "closed";
+}
+
+/**
+ * Whether an Item has a hive cell: one a closed batch keeps has none, and neither has a review item that is not taken over
+ * (board R.0: its words show on its desk row; a taken-over one runs a Worker, so it has a cell under All).
+ */
+export function inHive(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch" | "requestedReview">) => boolean {
+  const live = inLiveBatch(workspace);
+  return (item) => live(item) && (item.requestedReview === undefined || item.requestedReview.takenOver !== undefined);
+}
+
+/** The open Reviews batch's id (the Review desk: one at a time); null when there is none or it closed. */
+export function reviewsBatch(workspace: Pick<Workspace, "batches"> | null | undefined): BatchId | null {
+  return chippedBatches(workspace).find((batch) => batch.source.type === "reviews")?.id ?? null;
 }
 
 /** The chip an Item is under: its batch's, or the loose chip when its batch has none. */
@@ -58,20 +72,22 @@ function chipOf(item: Pick<Item, "batch">, chipped: ReadonlySet<BatchId>): ChipV
 export function batchChips(
   workspace: Pick<Workspace, "batches"> | null | undefined,
   items: readonly Pick<Item, "batch">[],
-  batchViews: Partial<Record<BatchId, Pick<BatchView, "ended"> & Partial<Pick<BatchView, "items">>>> | undefined,
+  batchViews: Partial<Record<BatchId, Pick<BatchView, "ended"> & Partial<Pick<BatchView, "items" | "round">>>> | undefined,
 ): BatchChip[] {
   const batches = chippedBatches(workspace);
   if (batches.length === 0) {
     return [];
   }
   const chipped = new Set(batches.map((batch) => batch.id));
-  const hive = items.filter(inHive(workspace));
+  const hive = items.filter(inLiveBatch(workspace));
   const under = (value: ChipValue) => hive.filter((item) => chipOf(item, chipped) === value);
   const chips = batches.map((batch): BatchChip => {
     const own = under(batch.id);
     const view = batchViews?.[batch.id];
     // The engine's counts (Ruling R15, R41: the epic's own Item is the source, not counted); the HUD's own until a view comes.
-    const counts = `${batch.name} · ${view?.ended ?? 0}/${view?.items ?? own.length}`;
+    // The Reviews batch never ends, so its life's counts only grow: its chip counts its newest round (design §5.13).
+    const round = view?.round;
+    const counts = round ? `${batch.name} · ${round.endedCount}/${round.count}` : `${batch.name} · ${view?.ended ?? 0}/${view?.items ?? own.length}`;
     return batch.state === "done"
       ? { value: batch.id, label: `${counts} · done`, short: `${shortName(batch)} · done`, tone: "done", batch: batch.name }
       : { value: batch.id, label: counts, short: shortName(batch), tone: "live", batch: batch.name };

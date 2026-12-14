@@ -52,6 +52,7 @@ import {
   emptyLayer,
   emptyPatch,
   fixedDecides,
+  fixedRunWhen,
   isBuiltInFlow,
   isBuiltInKey,
   isRequired,
@@ -60,6 +61,8 @@ import {
   NEEDS,
   newestFlowsDoc,
   ownAllowed,
+  resolveFlow,
+  reviewWrite,
   scrubPrompts,
   takesIfFails,
 } from "../flowLayers";
@@ -67,9 +70,11 @@ import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import { mayChangeWhatRuns } from "../role";
 import { clockTime } from "../time";
 import type { SetupChip } from "../setupCard";
-import { STEPS as STEP_WORDS } from "../strip";
+import { stepName, STEPS as STEP_WORDS } from "../strip";
 import { tierWords } from "../tiers";
 import type { SectionId } from "./sections";
+// The step names live with the strip, which names a review item's steps the same way (board R.9).
+export { stepName } from "../strip";
 import type { Descriptor, Setting, SettingKey, SettingValue } from "./settings";
 import { canonicalJson, commandRefusal, setupValueOf } from "./setupRows";
 import type { SettingsView } from "./view";
@@ -235,11 +240,14 @@ export const FLOW_CHIP_WORDS: Readonly<Record<FlowSource, string>> = { default: 
 // ---------------------------------------------------------------------------------------------
 // The step list (board 3.6).
 
-/** One group of the step list: its caption and its steps. */
-export type StepGroup = { label: string; steps: readonly StepView[] };
+/** One group of the step list: its caption, when its steps run where the caption alone does not say, and its steps. */
+export type StepGroup = { label: string; note?: string; steps: readonly StepView[] };
 
-/** Each kind's groups (board 3.6: Intake, Plan, Build, Ship, Finish; Research and Brainstorm by board 5.7's steps, D23). */
-const GROUPS: Readonly<Record<FlowKind, readonly { label: string; steps: readonly BuiltInStep[] }[]>> = {
+/**
+ * Each kind's groups (board 3.6: Intake, Plan, Build, Ship, Finish; Research and Brainstorm by board 5.7's steps, D23;
+ * the Review request flow by board R.9, each group with when its steps run, as their Run when is fixed).
+ */
+const GROUPS: Readonly<Record<FlowKind, readonly { label: string; note?: string; steps: readonly BuiltInStep[] }[]>> = {
   code: [
     { label: "Intake", steps: ["issue", "rate", "start", "claim"] },
     { label: "Plan", steps: ["design", "plan"] },
@@ -257,19 +265,36 @@ const GROUPS: Readonly<Record<FlowKind, readonly { label: string; steps: readonl
     { label: "Brainstorm", steps: ["questions", "approaches", "shortDesign"] },
     { label: "Finish", steps: ["cleanUp"] },
   ],
+  reviewRequest: [
+    { label: "Read", note: "Always", steps: ["quickRead", "sendReview"] },
+    { label: "Take over", note: "Runs only on a take-over", steps: ["issue", "workspace", "implement", "checks", "publish"] },
+    { label: "Ship", note: "After your approval or a take-over", steps: ["follow", "merge"] },
+    { label: "Finish", steps: ["cleanUp"] },
+  ],
 };
 
 /** `flow`'s steps in its kind's groups, each group with the steps the flow has. */
 export function stepGroups(flow: FlowView): StepGroup[] {
-  return GROUPS[flow.kind].flatMap(({ label, steps }) => {
-    const here = steps.flatMap((key) => flow.steps.filter((step) => step.key === key));
-    return here.length === 0 ? [] : [{ label, steps: here }];
+  const named = builtInSteps(flow);
+  return GROUPS[flow.kind].flatMap(({ label, note, steps }) => {
+    const here = steps.flatMap((key) => named.filter((step) => step.key === key));
+    return here.length === 0 ? [] : [{ label, ...(note === undefined ? {} : { note }), steps: here }];
   });
 }
 
 /** Whether a flow of `kind` shows `+ YOUR STEP` rows: code flows only (D6). */
 export function takesOwnSteps(kind: FlowKind): boolean {
   return kind === "code";
+}
+
+/** Whether an issue may take a flow of `kind`, so Preview on an issue shows what would run: never the Review request flow's. */
+export function takesIssues(kind: FlowKind): boolean {
+  return kind !== "reviewRequest";
+}
+
+/** Whether + New flow copies a flow of `kind`: the Review request flow is the one of its kind (the engine refuses a copy). */
+export function takesCopies(kind: FlowKind): boolean {
+  return kind !== "reviewRequest";
 }
 
 /** The step after which each of D13's five points sits: after the plan, after implement, before the PR, after CI is green, after the merge. */
@@ -281,9 +306,28 @@ export const OWN_POINTS: readonly { point: OwnPoint; after: BuiltInStep; label: 
   { point: "afterMerge", after: "merge", label: "after the merge" },
 ];
 
-/** A flow's built-in steps: its `steps` without the own steps the engine puts after their points (D14). */
-export function builtInSteps(flow: Pick<FlowView, "steps">): (StepView & { key: BuiltInStep })[] {
-  return flow.steps.filter((step): step is StepView & { key: BuiltInStep } => isBuiltInKey(step.key));
+/**
+ * A flow's built-in steps: its `steps` without the own steps the engine puts after their points (D14), each named as
+ * its flow's kind names it (`stepName`).
+ */
+export function builtInSteps(flow: Pick<FlowView, "steps" | "kind">): (StepView & { key: BuiltInStep })[] {
+  return flow.steps.filter((step): step is StepView & { key: BuiltInStep } => isBuiltInKey(step.key)).map((step) => ({ ...step, name: stepName(flow.kind, step.key) }));
+}
+
+
+/** Board R.9's short words of when a Review request flow's step runs (its Run when is fixed); null in any other flow. */
+export function runWhenLabel(kind: FlowKind, step: BuiltInStep): string | null {
+  if (kind !== "reviewRequest") {
+    return null;
+  }
+  switch (fixedRunWhen(kind, step)?.kind) {
+    case "takenOver":
+      return "on a take-over";
+    case "approvedOrTakenOver":
+      return "after approval or take-over";
+    default:
+      return "always";
+  }
 }
 
 /** The words of "who decides" on its chip: `Auto` (neutral) or `You` (gold), board 3.6. */
@@ -294,9 +338,31 @@ export function decidesChip(decides: Decides): "Auto" | "You" {
 const CREATION_WORDS = { draftAndConfirm: "Draft and confirm", createAtOnce: "Create at once", noIssue: "No issue" } as const;
 const METHOD_WORDS = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" } as const;
 
-/** The step's one line (board 3.6's middle column): what it does with its values now. */
-export function stepSummary(key: BuiltInStep, settings: StepSettings): string {
+/**
+ * The Review request flow's lines (board R.9): its take-over steps run on the bot's branch and its follow only watches a
+ * PR not taken over, so the code flow's lines would say what this flow never does.
+ */
+const REVIEW_SUMMARY: Partial<Record<BuiltInStep, string>> = {
+  quickRead: "A short read: summary, risk, proposed answer. Kept per head commit.",
+  sendReview: "Sends your answer to GitHub, tied to the commit that was read.",
+  workspace: "A worktree on the bot's branch.",
+  implement: "Make the checks pass. Keep the change the PR makes.",
+  checks: "The repository's checks.",
+  publish: "Push to the bot's branch. No new PR.",
+  follow: "Watch only on a PR not taken over: no fix, no push.",
+  cleanUp: "Removes the worktree.",
+};
+
+/** The step's one line (board 3.6's middle column): what it does with its values now, in a flow of `kind`. */
+export function stepSummary(key: BuiltInStep, settings: StepSettings, kind: FlowKind = "code"): string {
   const { options } = settings;
+  const review = kind === "reviewRequest" ? REVIEW_SUMMARY[key] : undefined;
+  if (review !== undefined) {
+    return review;
+  }
+  if (kind === "reviewRequest" && options.kind === "merge") {
+    return `${METHOD_WORDS[options.method]}. A taken-over PR always asks MERGE?.`;
+  }
   switch (options.kind) {
     case "issue":
       return `${CREATION_WORDS[options.creation]}.`;
@@ -349,11 +415,14 @@ export const START_LINE = "You · each batch's start card; loose work by the Add
 /** Step 2's line (D2): one value for every flow of the repository. */
 export const SHARED_LINE = "Same in every flow.";
 
+/** Step V2's line (design §5.7): Automatic sends the lane's approvals, never a deep review's draft. */
+export const SEND_REVIEW_LINE = "A deep review's draft always waits for your press, also on Automatic.";
+
 /** Step 6's line: its values are the Setup's (D2). */
 export const WORKSPACE_LINE = "The install and the files to copy are the Setup's.";
 
 /** The steps an agent runs, which take a model. */
-const MODEL_STEPS: ReadonlySet<BuiltInStep> = new Set(["design", "plan", "implement", "review", "investigate", "report", "questions", "approaches", "shortDesign"]);
+const MODEL_STEPS: ReadonlySet<BuiltInStep> = new Set(["design", "plan", "implement", "review", "investigate", "report", "questions", "approaches", "shortDesign", "quickRead"]);
 
 /** The steps an agent reads, which take "Your instructions" (step 2's rater too). */
 const INSTRUCTION_STEPS: ReadonlySet<BuiltInStep> = new Set(["rate", ...MODEL_STEPS]);
@@ -391,11 +460,15 @@ export const FIXED_NOTE = "Fixed for this step";
 
 /**
  * The value the engine runs where `field` of `step` is fixed in a flow of `kind`: its fixed "who decides" (`fixedDecides`),
- * or Stop for If it fails on a step with no failure path (`takesIfFails`); undefined where the user sets it.
+ * a Review request flow's fixed Run when (`fixedRunWhen`), or Stop for If it fails on a step with no failure path
+ * (`takesIfFails`); undefined where the user sets it.
  */
-export function fixedValueOf(kind: FlowKind, step: BuiltInStep, field: StepField): Decides | IfFails | undefined {
+export function fixedValueOf(kind: FlowKind, step: BuiltInStep, field: StepField): Decides | IfFails | RunWhen | undefined {
   if (field === "decides") {
     return fixedDecides(kind, step) ?? undefined;
+  }
+  if (field === "runWhen") {
+    return fixedRunWhen(kind, step) ?? undefined;
   }
   return field === "ifFails" && !takesIfFails(kind, step) ? "stop" : undefined;
 }
@@ -467,6 +540,10 @@ export const STEP_HELP: Readonly<Record<BuiltInStep, string>> = {
   approaches: "The session lays out two or three approaches with their notes, and you pick one. Example: a page of its own, or a panel in the existing one.",
   shortDesign:
     "The session writes a short design on the DESIGN card: goal, approach, parts, not doing and open points. Make issues makes one issue per part; Start a Feature flow starts the work. Example: three issues, one per part.",
+  quickRead:
+    "A read-only call reads the PR at its head and proposes a summary, a risk and an answer. A bot's version bump that the facts admit is read by rule, with no call. Example: a patch bump of serde read as low risk.",
+  sendReview:
+    "Sends your review of the PR at the head Jarvis read: approve, request changes or comment. On Ask me the Review card waits for your answer. Example: approve a bump after its checks pass.",
   cleanUp:
     "Removes the Worker's worktree and branch once the work is done, never a branch with commits that were not pushed. On Ask me the clean-up card asks you first. Example: the worktree of #12 removed after its merge.",
 };
@@ -532,11 +609,15 @@ export function runWhenWords(run: RunWhen): string {
       return `Size at least ${run.size}`;
     case "part":
       return `Part ${run.part}`;
+    case "takenOver":
+      return "When you took the PR over";
+    case "approvedOrTakenOver":
+      return "When you approved the head or took the PR over";
   }
 }
 
 /** A field's value in words. */
-function valueWords(step: BuiltInStep, field: StepField, value: unknown, classes: ClassLabels | null): string {
+function valueWords(step: BuiltInStep, field: StepField, value: unknown, classes: ClassLabels | null, kind: FlowKind = "code"): string {
   switch (field) {
     case "on":
       return value === true ? "on" : "off";
@@ -552,7 +633,7 @@ function valueWords(step: BuiltInStep, field: StepField, value: unknown, classes
       return IF_FAILS_WORDS[value as IfFails];
     case "options": {
       const options = value as StepOptions;
-      return stepSummary(step, { on: true, decides: "automatic", model: null, instructions: null, prompt: null, runWhen: { kind: "always" }, ifFails: "stop", options });
+      return stepSummary(step, { on: true, decides: "automatic", model: null, instructions: null, prompt: null, runWhen: { kind: "always" }, ifFails: "stop", options }, kind);
     }
   }
 }
@@ -574,7 +655,7 @@ export function changedHere(flow: FlowView, scope: FlowScope): number {
  * "<step> needs <step>" (`flow::needs`). None for a step nothing on needs.
  */
 export function neededBy(flow: Pick<FlowView, "kind" | "steps">, step: BuiltInStep, on: (key: BuiltInStep) => boolean): string[] {
-  return builtInSteps(flow).flatMap(({ key }) => (on(key) && (NEEDS[key] ?? []).includes(step) ? [`${STEP_WORDS[key].name} needs ${STEP_WORDS[step].name}`] : []));
+  return builtInSteps(flow).flatMap(({ key }) => (on(key) && (NEEDS[key] ?? []).includes(step) ? [`${stepName(flow.kind, key)} needs ${stepName(flow.kind, step)}`] : []));
 }
 
 /** Whether "If it fails: Skip" is offered on `step`: never on a Required step, nor on one an on step needs (D11). */
@@ -629,13 +710,14 @@ export function flowDescriptorOf(key: SettingKey): Descriptor | null {
     return null;
   }
   const { scope, flow, step, field } = named;
-  const words = STEP_WORDS[step];
+  // With no view only a built-in flow's kind is known; the Review request flow is built in alone (no user copy).
+  const name = stepName(resolveFlow(flow, [])?.kind ?? "code", step);
   const where = flow === SHARED ? "every flow" : flow;
   return {
     section: sectionOf(scope),
     crumb: crumbOf(scope, where),
-    label: `Step ${words.number} ${words.name}: ${FIELD_LABELS[field]}`,
-    keywords: ["flow", "step", words.name, field],
+    label: `Step ${STEP_WORDS[step].number} ${name}: ${FIELD_LABELS[field]}`,
+    keywords: ["flow", "step", name, field],
     fallback: null,
     show: (value) => (value === null ? "back one layer" : String(value)),
   };
@@ -664,7 +746,7 @@ export function flowSettingsOf(view: SettingsView, scope: FlowScope): Setting[] 
         const source = step.sources[field];
         const fallbackValue = under?.[field] ?? null;
         const belowSource: FlowSource = step.below?.sources[field] ?? "default";
-        const words = (value: unknown) => valueWords(key, field, value, view.classes);
+        const words = (value: unknown) => valueWords(key, field, value, view.classes, flow.kind);
         const fixed = fixedValueOf(flow.kind, key, field);
         const crumbFlow = key === "rate" ? "every flow" : flow.name;
         return [
@@ -687,12 +769,36 @@ export function flowSettingsOf(view: SettingsView, scope: FlowScope): Setting[] 
             ...(flow.builtIn && fixed === undefined ? {} : { noReset: true }),
             ...(fixed === undefined ? {} : { fixed: FIXED_NOTE }),
             ...(view.role === "remote" && key === "rate" && field === "options" ? { lowerOnly: true } : {}),
+            ...(field === "decides" && reviewWrite(flow.kind, key) ? automaticOffer(view, scope, key, step.settings.decides) : {}),
           },
         ];
       });
     }),
   );
   return [...steps, ...promptSettingsOf(view, scope, seen), ...listSettingsOf(view, scope)];
+}
+
+/** Why a Review request flow's write stays Ask me in a scope: what the HUD shows and what Apply says, as one text. */
+export const AUTOMATIC_ELSEWHERE = "Stays Ask me here: Automatic is set only on the desktop, in a repository's own layer.";
+
+/** The words that say where Automatic of a Review request flow's write `step` is set, beside the others of its kind. */
+function automaticHere(step: BuiltInStep): string {
+  const others = (["sendReview", "publish", "follow", "merge"] as const).filter((each) => each !== step).map((each) => stepName("reviewRequest", each));
+  return `Automatic is set only here: on the desktop, in this repository's layer. A phone, a flow file and My defaults cannot set it. The same holds for ${others.slice(0, -1).join(", ")} and ${others.at(-1) ?? ""} in this flow.`;
+}
+
+/**
+ * Who decides of a Review request flow's write (the engine's `flow::REVIEW_WRITES`): every value with its line at the
+ * desktop in a repository's layer; Ask me alone in My defaults and on a paired device, which the engine refuses
+ * whatever the desktop's switch says. A paired device keeps an Automatic the desktop set: the engine takes a doc that
+ * leaves it as it is.
+ */
+function automaticOffer(view: Pick<SettingsView, "role">, scope: FlowScope, step: BuiltInStep, now: Decides): Pick<Setting, "offer" | "note"> {
+  if (scope !== MY_DEFAULTS && view.role === "desktop") {
+    return { note: automaticHere(step) };
+  }
+  const values = [canonicalJson("askMe"), ...(scope !== MY_DEFAULTS && now === "automatic" ? [canonicalJson("automatic")] : [])];
+  return { offer: { values, useDefault: true }, note: AUTOMATIC_ELSEWHERE };
 }
 
 /** The steps whose agent reads a full prompt (the editable text with the engine's frame, D15). */
@@ -1008,6 +1114,9 @@ export function flowRefusal(setting: Setting, value: SettingValue): string | nul
   }
   if (setting.offer !== undefined && setting.offer.values.length === 0) {
     return AT_THE_DESKTOP;
+  }
+  if (named.field === "decides" && setting.offer !== undefined && !setting.offer.values.includes(value)) {
+    return AUTOMATIC_ELSEWHERE;
   }
   const parsed = setupValueOf(value);
   switch (named.field) {
@@ -1355,11 +1464,11 @@ export function flowLayerRefusals(view: SettingsView, scope: FlowScope, staged: 
       }
       if (!on(key)) {
         for (const why of neededBy(flow, key, on)) {
-          reasons.push(`${flow.name}: ${why}: switch ${STEP_WORDS[key].name} on, or the step that needs it off`);
+          reasons.push(`${flow.name}: ${why}: switch ${stepName(flow.kind, key)} on, or the step that needs it off`);
         }
       }
       if (valueOf(key, "ifFails") === "skip" && !maySkip(flow, key, on)) {
-        reasons.push(`${flow.name}: ${STEP_WORDS[key].name} cannot be skipped when it fails: it is Required or an on step needs it`);
+        reasons.push(`${flow.name}: ${stepName(flow.kind, key)} cannot be skipped when it fails: it is Required or an on step needs it`);
       }
     }
   }

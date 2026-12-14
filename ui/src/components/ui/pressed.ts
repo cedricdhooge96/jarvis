@@ -17,6 +17,8 @@ export const PRESSED = {
   danger: "pressed:border-danger pressed:bg-danger pressed:text-fg-on-fill",
   /** An outlined control in the plan's violet (the Plan card's Change…): it fills violet. */
   plan: "pressed:border-state-plan pressed:bg-state-plan pressed:text-fg-on-fill",
+  /** An outlined control in the QA orange (board R.6's Run QA): it fills orange. */
+  qa: "pressed:border-state-qa pressed:bg-state-qa pressed:text-fg-on-fill",
   /** Pass, unmarked: it fills green. */
   success: "pressed:border-success pressed:bg-success pressed:text-fg-on-fill",
   /** Not testable, unmarked (issue #82): it fills with the muted tone. */

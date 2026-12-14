@@ -2064,7 +2064,7 @@ fn a_message_to_an_in_review_item_without_a_session_starts_a_branch_worker_under
     );
     assert!(
         patch.work.iter().any(|work| matches!(work, Work::Dispatch {
-            kind: StartKind::Branch { branch, text, doc, fork: None }, ..
+            kind: StartKind::Branch { branch, text, doc, fork: None, head: None, take_over: false }, ..
         } if branch == "fix/audit-15" && text == "Rebase it on main."
             && doc.as_ref() == Some(&message_id))),
         "{:?}",

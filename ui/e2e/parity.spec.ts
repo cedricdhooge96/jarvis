@@ -4,6 +4,8 @@ import type { Locator, Page } from "@playwright/test";
 import type { GatewayView } from "../src/protocol/generated/GatewayView";
 import type { HostView } from "../src/protocol/generated/HostView";
 import type { InboxEntry } from "../src/protocol/generated/InboxEntry";
+import type { LaneHold } from "../src/protocol/generated/LaneHold";
+import type { ReviewItemView } from "../src/protocol/generated/ReviewItemView";
 import type { StepStrip } from "../src/protocol/generated/StepStrip";
 import { LOCAL_HOST } from "../src/transport/localHost";
 import { REPORTS_SHOWN_KEY } from "../src/model/batchMenu";
@@ -122,7 +124,8 @@ function planOn(id: string, plan: { fields: string[]; wordLimit: number }): Reco
   return { [id]: { ...question, card: { ...question.card, ...plan } } };
 }
 const ITEMS = Object.keys(state.items);
-const CARDS = Object.entries(state.questions).flatMap(([id, question]) => (question ? [{ id, item: question.item }] : []));
+// A Review card shows only under the Reviews chip and has no cell to select: board R.5's own test photographs it.
+const CARDS = Object.entries(state.questions).flatMap(([id, question]) => (question && question.kind !== "review" ? [{ id, item: question.item }] : []));
 
 /** The plain Item the hive is photographed with selected: a TODO cell, so no ask cell wears the selected look. */
 const PLAIN_ITEM = "acme-demo-109";
@@ -178,6 +181,9 @@ for (const viewport of PARITY_VIEWPORTS) {
     });
 
     test("the hive and each Item's cell", async ({ page, hud }) => {
+      // It photographs every cell of the fixture, one by one: 16 to 20 s alone, against Playwright's 30 s, so a full run's
+      // load pushed it over the limit (Tasks 6b, 14 and 19b). Slow gives it three times the time, not a skipped cell.
+      test.slow();
       await openParity(page, hud, narrow);
       expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), "motion is reduced").toBe(true);
       const hive = page.getByTestId("hive");
@@ -1595,7 +1601,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       await section.getByRole("tab", { name: "Flows" }).click();
       const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
       await expect(flows).toBeVisible();
-      await expect(flows.locator("[data-flow-tab]")).toHaveText(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Docs only"]);
+      await expect(flows.locator("[data-flow-tab]")).toHaveText(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Review request", "Docs only"]);
       await expect(flows.getByRole("button", { name: "+ New flow" })).toBeVisible();
       // Task 13's six values, and Task 14's own step (7a) and step 9's Your instructions set here.
       await expect(flows.locator("[data-part=changed-here]")).toHaveText("Changed here: 8");
@@ -1646,6 +1652,78 @@ for (const viewport of PARITY_VIEWPORTS) {
         }
       }
     });
+
+    test("acme/site's Review request tab reads as board R.9", async ({ page, hud }) => {
+      await openParity(page, hud, false);
+      await openSettings(page, "repositories");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const section = dialog.locator("[data-part=repositories]");
+      await section.locator('[data-repo-tab="acme/site"]').click();
+      await section.getByRole("tab", { name: "Flows" }).click();
+      const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
+      await flows.locator('[data-flow-tab="review-request"]').click();
+      // Board R.9: V1 and V2 first, then the take-over steps, Ship and Finish, each group with when its steps run.
+      await expect(flows.locator("[data-part=group-label]")).toHaveText(["Read", "Take over", "Ship", "Finish"]);
+      await expect(flows.locator("[data-part=group-note]")).toHaveText(["Always", "Runs only on a take-over", "After your approval or a take-over"]);
+      await expect(flows.locator("[data-part=step-number]")).toHaveText(["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "15"]);
+      await expect(flows.locator("[data-part=step-name]")).toHaveText(["Quick read", "Send review", "Issue", "Workspace", "Implement", "Checks", "Publish", "Follow CI", "Merge", "Clean up"]);
+      // Board R.9 draws no Preview on an issue: no issue may take this flow.
+      await expect(flows.locator("[data-action=tool-preview]")).toHaveCount(0);
+      if (!narrow) {
+        await expect(flows.locator("[data-part=run-when]")).toHaveText(["always", "always", ...Array<string>(5).fill("on a take-over"), "after approval or take-over", "after approval or take-over", "always"]);
+      }
+      const card = (step: string) => flows.locator(`[data-step-card="${step}"]`);
+      // Board 0.1: V2, 11, 12 and 13 wait on you (gold `You`); V1 and the take-over work go on by themselves.
+      await expect(card("sendReview").locator("[data-part=decides]")).toHaveText("You");
+      await expect(card("sendReview").locator("[data-part=decides]")).toHaveCSS("color", GOLD);
+      await expect(card("quickRead").locator("[data-part=decides]")).toHaveText("Auto");
+      await expect(flows.locator("[data-part=your-step]")).toHaveCount(0);
+      await expect(flows.getByRole("button", { name: "+ New flow" })).toHaveCount(0);
+      if (narrow) {
+        // The phone: the folded cards first, then V2's sheet.
+        await calm(page);
+        await scrollOn(dialog, true);
+        for (let screenful = 1; screenful <= 3; screenful += 1) {
+          await checkAndSave(page, `Review request tab ${screenful}`, `${shots}settings-flows-review-${screenful}.png`, { view: true });
+          if (!(await scrollOn(dialog, false))) {
+            break;
+          }
+        }
+      }
+      await card("sendReview").locator("[data-action=open-step]").click();
+      const panel = narrow ? page.locator("dialog[data-part=step-sheet] [data-part=step-panel]") : flows.locator("[data-part=step-panel]");
+      await expect(panel).toHaveAttribute("data-step", "sendReview");
+      await expect(panel.getByRole("radiogroup", { name: "Who decides" }).getByRole("radio", { name: /Automatic/ })).toBeEnabled();
+      await expect(panel).toContainText("Automatic is set only here: on the desktop, in this repository's layer.");
+      await calm(page);
+      if (narrow) {
+        await checkAndSave(page, "V2's sheet", `${shots}settings-flows-review-sheet.png`, { view: true });
+      } else {
+        await scrollOn(dialog, true);
+        await checkAndSave(page, "Review request tab", `${shots}settings-flows-review.png`, { view: true });
+      }
+    });
+
+    if (narrow) {
+      test("a paired phone's Review request tab keeps Send review on Ask me (board R.9's phone)", async ({ page }) => {
+        await openHud(page, FIXTURE, "remote");
+        await openSettings(page, "repositories");
+        const dialog = page.locator("[data-part=settings-dialog]");
+        const section = dialog.locator("[data-part=repositories]");
+        await section.locator('[data-repo-tab="acme/site"]').click();
+        await section.getByRole("tab", { name: "Flows" }).click();
+        const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
+        await flows.locator('[data-flow-tab="review-request"]').click();
+        await flows.locator('[data-step-card="sendReview"] [data-action=open-step]').click();
+        const panel = page.locator("dialog[data-part=step-sheet] [data-part=step-panel]");
+        const decides = panel.getByRole("radiogroup", { name: "Who decides" });
+        await expect(decides.getByRole("radio", { name: /Automatic/ })).toBeDisabled();
+        await expect(decides.getByRole("radio", { name: /Ask me/ })).toHaveAttribute("aria-checked", "true");
+        await expect(panel.locator("[data-part=decides-note]")).toHaveText("Stays Ask me here: Automatic is set only on the desktop, in a repository's own layer.");
+        await calm(page);
+        await checkAndSave(page, "V2's sheet on a paired phone", `${shots}settings-flows-review-remote.png`, { view: true });
+      });
+    }
 
     test("Quick task's step 11 panel: Linked PR, resume or a new PR (Ruling R21)", async ({ page, hud }) => {
       await openParity(page, hud, false);
@@ -2499,6 +2577,29 @@ const EPIC_ISSUES = [
 const BOARDS = { "acme/6": { iteration: 12, items: 6, views: { "3": 4 } } };
 
 /** Each source card of board 4.3, a line for its field, and what Jarvis understood of it (the fake engine's preview). */
+/** The Review desk's Reviews batch `b7` (board R.1): the open PRs that request the user's review. */
+const REVIEWS_BATCH = {
+  ...state.workspace.batches["b2"]!,
+  id: "b7",
+  name: "Reviews",
+  mark: "R",
+  source: { type: "reviews" },
+  repos: ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"],
+  beganAt: Date.parse("2026-10-30T09:58:00.000Z"),
+};
+
+/** Board R.1's search: 27 open PRs in four repositories, its first five named, and two drafts. */
+const REVIEW_REQUESTS = [
+  { repo: "acme/api", number: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]" },
+  { repo: "acme/web-app", number: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]" },
+  { repo: "acme/api", number: 9, title: "Try the new parser", author: "teammate-a", draft: true },
+  { repo: "acme/engine-core", number: 324, title: "Add a timeout to the example runner", author: "teammate-a" },
+  { repo: "acme/docs-site", number: 88, title: "Fix two broken links in the setup guide", author: "teammate-b" },
+  { repo: "acme/api", number: 497, title: "Validate the import header", author: "teammate-a" },
+  { repo: "acme/web-app", number: 7, title: "Sketch the new page", author: "teammate-b", draft: true },
+  ...Array.from({ length: 22 }, (_, k) => ({ repo: ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"][k % 4]!, number: 600 + k, title: `Change ${600 + k}`, author: "teammate-a" })),
+];
+
 const SOURCES = [
   { kind: "iteration", card: "My iteration", field: "Board", line: "acme/6", understood: "iteration 12 · 6 Items", name: "my iteration" },
   { kind: "epic", card: "Epic, start to end", field: "Epic", line: "acme/demo#40", understood: "epic #40 · 9 sub-issues in acme/demo", name: "epic #40" },
@@ -2535,6 +2636,7 @@ for (const viewport of PARITY_VIEWPORTS) {
         "Label or milestoneOpen issues with a label or milestone",
         "Board viewA saved view, with a filter",
         "Hand-pickedA list of issues",
+        "PRs that request my reviewOpen PRs that ask you or your teams for a review",
       ]);
       // Two abreast on every width, the picked one on the accent edge.
       const [first, second] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()];
@@ -2568,6 +2670,43 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(dialog.getByRole("button", { name: "Create batch" })).toBeDisabled();
       await calm(page);
       await checkAndSave(page, "New batch, not a source", `${shots}new-batch-not-a-source.png`, { part: dialog });
+    });
+
+    // The Review desk, board R.1: the sixth card has no line; its preview counts the open requests, no draft.
+    test("the Reviews source card: no line, the count of the open requests, the name Reviews", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setReviewRequests", REVIEW_REQUESTS);
+      await page.getByTestId("new-batch").click();
+      const dialog = page.locator("[data-part=new-batch-dialog]");
+      await expect(dialog).toHaveJSProperty("open", true);
+      const card = dialog.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: /^PRs that request my review/ });
+      await card.click();
+      await expect(card).toHaveAttribute("aria-checked", "true");
+      await expect(card).toHaveCSS("border-top-color", CYAN);
+      await expect(dialog.getByRole("textbox")).toHaveCount(1);
+      const read = dialog.locator("[data-part=source-read]");
+      await expect(read).toHaveText("Read27 PRs request your review, in 4 repositories");
+      await expect(read.getByText("Read", { exact: true })).toHaveCSS("color", GREEN);
+      // Board R.1's phone lists 3 PRs, a desktop 5.
+      const listed = narrow ? 3 : 5;
+      await expect(dialog.locator("[data-part=review-request] > :first-child")).toHaveText(["api #482", "web-app #415", "engine-core #324", "docs-site #88", "api #497"].slice(0, listed));
+      await expect(dialog.locator("[data-part=reviews-more]")).toHaveText(`+ ${27 - listed} more. 2 draft PRs get no row until they are marked ready.`);
+      await expect(dialog.locator("[data-part=reviews-terms]")).toHaveText("GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.");
+      await expect(dialog.locator("[data-part=reviews-terms]").getByText("review-requested:@me")).toHaveCSS("font-family", /Mono/);
+      await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Reviews");
+      await expect(dialog.getByRole("button", { name: "Create batch" })).toBeEnabled();
+      await calm(page);
+      await checkAndSave(page, "New batch, the Reviews source", `${shots}new-batch-reviews.png`, { part: dialog });
+    });
+
+    test("the Reviews source card is gone while a Reviews batch is open", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { workspace: { batches: { b7: REVIEWS_BATCH } } });
+      await page.getByTestId("new-batch").click();
+      const dialog = page.locator("[data-part=new-batch-dialog]");
+      await expect(dialog).toHaveJSProperty("open", true);
+      await expect(dialog.getByRole("radiogroup", { name: "Source" }).getByRole("radio")).toHaveCount(5);
+      await expect(dialog.getByRole("radio", { name: /^PRs that request my review/ })).toHaveCount(0);
     });
   });
 }
@@ -2875,6 +3014,161 @@ for (const viewport of PARITY_VIEWPORTS) {
       await closed.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "an answered start card", `${shots}start-card-answered.png`, { part: closed });
+    });
+  });
+}
+
+/** A review item of the Reviews batch `b7` (the Review desk): the PR `n` of `repo` by `author`, never started. */
+const reviewItem = (repo: string, n: number, title: string, author: string) => ({
+  ...state.items["acme-demo-109"]!,
+  repo,
+  n,
+  title,
+  tldr: `${title}.`,
+  class: "in-review",
+  worker: null,
+  pr: null,
+  next: "",
+  history: {},
+  batch: "b7",
+  requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: START_ASKED, head: "a".repeat(40), base: "main", draft: false },
+});
+
+type ReviewRowFacts = readonly [repo: string, n: number, title: string, author: string, read: "new" | "byRule" | "kept"];
+
+/**
+ * Board R.2's 27 rows: the PR, its title and author and how Start reads it, as the engine's `review_start::row` writes
+ * them. Its six named PRs, then 21 more: 17 new reads, 4 by rule and 6 kept in all.
+ */
+const REVIEW_ROWS: readonly ReviewRowFacts[] = [
+  ["acme/api", 482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]", "new"],
+  ["acme/web-app", 415, "Bump vite from 7.1 to 7.2", "dependabot[bot]", "byRule"],
+  ["acme/engine-core", 233, "Bump serde to 1.0.217", "dependabot[bot]", "byRule"],
+  ["acme/docs-site", 88, "Fix two broken links in the setup guide", "teammate-b", "kept"],
+  ["acme/engine-core", 324, "Add a timeout to the example runner", "teammate-a", "new"],
+  ["acme/api", 497, "Validate the import header", "teammate-a", "kept"],
+  ...Array.from({ length: 21 }, (_, k): ReviewRowFacts => [
+    ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"][k % 4]!,
+    600 + k,
+    `Change ${600 + k}`,
+    "teammate-a",
+    k < 2 ? "byRule" : k < 6 ? "kept" : "new",
+  ]),
+];
+
+/** The Reviews start card `b7-1` over board R.2's PRs, with the engine's note (`review_start::note`), and `extra` facts. */
+const reviewsPatch = (extra: Record<string, unknown> = {}) => ({
+  workspace: { batches: { b7: REVIEWS_BATCH } },
+  items: Object.fromEntries(REVIEW_ROWS.map(([repo, n, title, author]) => [`${repo.replace("/", "-")}-${n}`, reviewItem(repo, n, title, author)])),
+  questions: {
+    "b7-1": {
+      kind: "start",
+      batch: "b7",
+      item: null,
+      rows: REVIEW_ROWS.map(([repo, n, title, , read]) => ({
+        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true, read, newRow: true }),
+        item: `${repo.replace("/", "-")}-${n}`,
+      })),
+      note: "27 new: 6 reads kept, 4 by rule, 17 quick reads",
+      // The batch's last Start, the morning before (board R.2's "since 08:12").
+      since: "2026-10-30T08:12:00.000Z",
+      askedAt: START_ASKED,
+      ...extra,
+    },
+  },
+});
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 6b: board R.2.
+  test.describe(`the Reviews start card of board R.2 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    /** The card that holds the rows: the column's on a phone, board R.2's wide card on a desktop (as board 4.4's). */
+    async function rowsCard(page: Page): Promise<Locator> {
+      const column = page.getByTestId("question-b7-1");
+      if (narrow) {
+        return column;
+      }
+      await column.getByRole("button", { name: "Open" }).click();
+      const wide = page.locator("[data-part=start-card-wide]");
+      await expect(wide).toBeVisible();
+      return wide.locator("article");
+    }
+
+    test("Read these 27 PRs?: the note above the rows, a row per PR with its read and no tier or machine, the reads counted", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", reviewsPatch());
+      const column = page.getByTestId("question-b7-1");
+      const grew = await showCard(page, "b7-1");
+      // Board R.2's head: the new rows, and the time of the batch's last Start.
+      await expect(column.locator("> div").first()).toHaveText("START? · Reviews · 27 NEWsince 08:12");
+      await expect(column).toHaveCSS("border-top-color", GOLD);
+      if (!narrow) {
+        await expect(column.getByRole("button")).toHaveText(["Open", "Not now"]);
+        await calm(page);
+        await checkAndSave(page, "the Reviews start card in the column", `${shots}start-card-reviews-column.png`, { part: column });
+      }
+      const card = await rowsCard(page);
+      await expect(card.getByRole("heading", { name: "Read these 27 PRs?" })).toBeVisible();
+      const rows = card.locator("li[data-item]");
+      const shown = narrow ? 4 : 6;
+      await expect(rows).toHaveCount(shown);
+      await expect(rows.locator("[data-part=number]")).toHaveText(["api #482", "web-app #415", "engine-core #233", "docs-site #88", "engine-core #324", "api #497"].slice(0, shown));
+      await expect(rows.locator("[data-part=read]")).toHaveText(["new read", "by rule", "by rule", "kept", "new read", "kept"].slice(0, shown));
+      await expect(rows.first().locator("[data-part=read]")).toHaveCSS("color", CYAN);
+      await expect(rows.nth(1).locator("[data-part=read]")).toHaveCSS("color", MUTED);
+      if (!narrow) {
+        await expect(rows.locator("[data-part=author]")).toHaveText(["dependabot", "dependabot", "dependabot", "teammate-b", "teammate-a", "teammate-a"]);
+        // Board R.2 holds each title on one line.
+        for (const row of await rows.all()) {
+          const [title, number] = await Promise.all([row.locator("[data-part=title]").boundingBox(), row.locator("[data-part=number]").boundingBox()]);
+          expect(title!.height, "one line per title").toBeLessThan(number!.height * 1.8);
+        }
+      }
+      await expect(card.locator("[data-part=flow], [data-part=model], [data-part=machine], [data-part=size]")).toHaveCount(0);
+      await expect(card.getByRole("combobox")).toHaveCount(0);
+      await expect(card.getByRole("switch")).toHaveCount(shown);
+      await expect(card.getByRole("button", { name: `+ ${27 - shown} more rows` })).toBeVisible();
+      const note = card.getByText("27 new: 6 reads kept, 4 by rule, 17 quick reads");
+      expect((await note.boundingBox())!.y).toBeLessThan((await rows.first().boundingBox())!.y);
+      await expect(card.getByText("27 reads · 6 kept · 4 by rule · 17 new", { exact: true })).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: /^(Start 27|Start selected|Not now)$/ })).toHaveText(["Start 27", "Start selected", "Not now"]);
+      for (const name of ["Start 27", "Start selected", "Not now"]) {
+        await expectOneLine(card.getByRole("button", { name, exact: true }));
+      }
+      await calm(page);
+      await checkAndSave(page, "the Reviews start card", `${shots}start-card-reviews.png`, { part: card });
+      await checkAndSave(page, "the Reviews start card over the HUD", `${shots}start-card-reviews-screen.png`);
+      await card.getByRole("button", { name: `+ ${27 - shown} more rows` }).click();
+      await expect(rows).toHaveCount(27);
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("Send review on Automatic: the banner names the lane it approves and the bot PRs that then merge", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      // Board R.2's variant: Send review Automatic in acme/api; the Merge step Automatic in web-app and engine-core.
+      await devHook(page, "apply", reviewsPatch({ automatic: { approvesIn: ["acme/api"], mergesIn: ["acme/web-app", "acme/engine-core"] } }));
+      const grew = await showCard(page, "b7-1");
+      const card = await rowsCard(page);
+      const banner = card.locator("[data-part=automatic]");
+      await expect(banner).toHaveText(
+        "Send review is Automatic in acme/api. Start reads 27 and approves the lane in acme/api. Then the bot PRs you approve in web-app and engine-core merge by their Merge step.",
+      );
+      expect((await banner.boundingBox())!.y).toBeLessThan((await card.locator("li[data-item]").first().boundingBox())!.y);
+      await calm(page);
+      await checkAndSave(page, "the Reviews start card on Automatic", `${shots}start-card-reviews-automatic.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
     });
   });
 }
@@ -5820,6 +6114,638 @@ for (const viewport of VIEWPORTS) {
       await epic.click();
       await expect(epic).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("[data-part=tldr]")).toContainText("Sandbox the visualization of the hive");
+    });
+  });
+}
+
+/** A Review card's head: the full oid the card is of, and its first twelve in the card's id. */
+const REVIEW_HEAD = "4f1c2a9b7e3d4f1c2a9b7e3d4f1c2a9b7e3d4f1c";
+
+/** Board R.5's three cards: the bump whose checks fail (Take over proposed), a teammate's PR (Approve), and a failed read. */
+const REVIEW_CARDS = [
+  {
+    repo: "acme/api",
+    n: 482,
+    title: "Bump spring-boot from 3.4 to 3.5",
+    author: "dependabot[bot]",
+    size: { files: 6, additions: 41, deletions: 12 },
+    checks: { pass: 10, fail: 2, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "A minor bump. Two tests fail because 3.5 removes a deprecated mapper option. The fix is small, but the bot cannot make it.", risk: "medium", proposed: "approve" },
+    answers: ["approve", "requestChanges", "comment", "takeOver"],
+    proposed: "takeOver",
+  },
+  {
+    repo: "acme/engine-core",
+    n: 324,
+    title: "Add a timeout to the example runner",
+    author: "teammate-a",
+    size: { files: 4, additions: 64, deletions: 8 },
+    checks: { pass: 6, fail: 0, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "Adds a timeout option. The default keeps today's behaviour.", risk: "low", proposed: "approve", draft: "Please stop the child process when the timeout ends, and add a test for the timeout path." },
+    answers: ["approve", "requestChanges", "comment"],
+    proposed: "approve",
+  },
+  {
+    repo: "acme/api",
+    n: 497,
+    title: "Validate the import header",
+    author: "teammate-a",
+    size: { files: 7, additions: 120, deletions: 30 },
+    checks: { pass: 8, fail: 0, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "", risk: "medium", error: "the model call timed out" },
+    answers: ["approve", "requestChanges", "comment"],
+    proposed: null,
+  },
+] as const;
+
+const reviewCardId = (repo: string, n: number) => `review-${repo.replace("/", "-")}-${n}-${REVIEW_HEAD.slice(0, 12)}`;
+
+/** The Reviews batch `b7` with board R.5's three review items, each with its open Review card. */
+const reviewCardsPatch = () => ({
+  workspace: { batches: { b7: REVIEWS_BATCH } },
+  items: Object.fromEntries(
+    REVIEW_CARDS.map(({ repo, n, title, author }) => [`${repo.replace("/", "-")}-${n}`, { ...reviewItem(repo, n, title, author), requestedReview: { ...reviewItem(repo, n, title, author).requestedReview, head: REVIEW_HEAD, headInFork: false } }]),
+  ),
+  questions: Object.fromEntries(
+    REVIEW_CARDS.map(({ repo, n, author, size, checks, read, answers, proposed }) => [
+      reviewCardId(repo, n),
+      { kind: "review", item: `${repo.replace("/", "-")}-${n}`, repo, head: REVIEW_HEAD, author, size, checks, read: { head: REVIEW_HEAD, at: START_ASKED, ...read }, answers, proposed, askedAt: START_ASKED },
+    ]),
+  ),
+});
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 12: board R.5.
+  test.describe(`the Review card of board R.5 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the Review card under the Reviews chip: the proposed answer gold, the text field, a failed read", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", reviewCardsPatch());
+      const [bump, teammate, failed] = REVIEW_CARDS.map(({ repo, n }) => page.getByTestId(`question-${reviewCardId(repo, n)}`));
+      // A Review card shows only under the Reviews chip.
+      await expect(bump!).toHaveCount(0);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      await showCard(page, reviewCardId("acme/api", 482));
+      // One card at a time: the focus queue holds the other two.
+      await expect(teammate!).toHaveCount(0);
+      await expect(bump!.locator("> div").first()).toHaveText(`REVIEW? 1 of 3 · PR #482api`);
+      await expect(bump!).toHaveCSS("border-top-color", GOLD);
+      await expect(bump!.getByRole("heading", { name: "Bump spring-boot from 3.4 to 3.5" })).toBeVisible();
+      // Board R.5's phone card leaves out the files count.
+      await expect(bump!.getByText(narrow ? "dependabot · +41 −12 ·" : "dependabot · +41 −12 · 6 files ·")).toBeVisible();
+      await expect(bump!.getByText("2 checks fail")).toHaveCSS("color", RED);
+      for (const words of ["Risk medium", "Proposed: take over"]) {
+        await expect(bump!.getByText(words, { exact: true })).toHaveCSS("color", GOLD);
+      }
+      const takeOver = bump!.getByRole("button", { name: "Take over" });
+      await expect(takeOver).toHaveCSS("background-color", GOLD);
+      if (narrow) {
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Take over"]);
+        await expect(bump!.getByRole("button", { name: "More answers" })).toBeVisible();
+        await expect(bump!.getByRole("link", { name: "Open the PR" })).toHaveCount(0);
+      } else {
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Approve", "Request changes", "Comment", "Take over"]);
+        await expect(bump!.getByRole("button", { name: "Approve" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(bump!.getByRole("link", { name: "Open the PR" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482");
+      }
+      await expect(bump!.getByRole("link", { name: "See the diff" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482/files");
+      // The skip line sits at the card's end on a desktop; the phone card has none (board R.5).
+      const skipLine = bump!.getByText("Skip ends the item. It writes nothing to GitHub.");
+      if (narrow) {
+        await expect(skipLine).toHaveCount(0);
+      } else {
+        await expect(skipLine).toHaveCSS("text-align", "right");
+      }
+      await calm(page);
+      await checkAndSave(page, "the Review card", `${shots}review-card.png`, { part: bump! });
+      await checkAndSave(page, "the Review card over the HUD", `${shots}review-card-screen.png`);
+      if (narrow) {
+        await bump!.getByRole("button", { name: "More answers" }).click();
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Take over", "Approve", "Request changes", "Comment"]);
+        await calm(page);
+        await checkAndSave(page, "the Review card, More answers open", `${shots}review-card-more-answers.png`, { part: bump! });
+      }
+
+      // Skip for now: the next card, and nothing sent.
+      await bump!.getByRole("button", { name: "Skip for now" }).click();
+      await showCard(page, reviewCardId("acme/engine-core", 324));
+      await teammate!.getByRole("button", { name: narrow ? "More answers" : "Request changes" }).click();
+      if (narrow) {
+        await teammate!.getByRole("button", { name: "Request changes" }).click();
+      }
+      await expect(teammate!.getByRole("textbox", { name: "Request changes · the read's draft, edit it" })).toHaveValue("Please stop the child process when the timeout ends, and add a test for the timeout path.");
+      await expect(teammate!.getByRole("button", { name: "Send request changes" })).toBeVisible();
+      await calm(page);
+      await checkAndSave(page, "the Review card, Request changes pressed", `${shots}review-card-request-changes.png`, { part: teammate! });
+
+      await teammate!.getByRole("button", { name: "Skip for now" }).click();
+      await showCard(page, reviewCardId("acme/api", 497));
+      await expect(failed!.getByText("The read failed: the model call timed out.")).toHaveCSS("color", GOLD);
+      for (const words of ["Risk unknown", "No proposal"]) {
+        await expect(failed!.getByText(words, { exact: true })).toHaveCSS("color", MUTED);
+      }
+      await expect(failed!.getByRole("button", { name: "Take over" })).toHaveCount(0);
+      if (!narrow) {
+        for (const name of ["Approve", "Request changes", "Comment"]) {
+          await expect(failed!.getByRole("button", { name })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        }
+      }
+      await calm(page);
+      await checkAndSave(page, "the Review card of a failed read", `${shots}review-card-failed-read.png`, { part: failed! });
+    });
+  });
+}
+
+/** One review item of the desk's boards: its PR, title, author, age in minutes, change facts and read. */
+type DeskFacts = {
+  repo: string;
+  n: number;
+  title: string;
+  author: string;
+  age: number;
+  changes?: Record<string, unknown>;
+  read?: Record<string, unknown>;
+  extra?: Record<string, unknown>;
+};
+
+const deskId = (repo: string, n: number) => `${repo.replace("/", "-")}-${n}`;
+
+/** A bump's change facts, read whole and every commit the bot's. */
+const bumpFacts = (bumpFiles: string, extra: Record<string, unknown> = {}) => ({ head: REVIEW_HEAD, kind: "bump", additions: 6, deletions: 6, files: 2, filesComplete: true, botCommitsOnly: true, major: false, security: false, bumpFiles, devDependencies: false, ...extra });
+const byRule = { head: REVIEW_HEAD, summary: "A patch bump.", risk: "low", proposed: "approve", byRule: true, at: START_ASKED };
+const readOf = (summary: string, proposed = "approve", risk = "low") => ({ head: REVIEW_HEAD, summary, risk, proposed, at: START_ASKED });
+
+/** The desk's review items as Items of the Reviews batch `b7`, each at `REVIEW_HEAD`, the oldest first by age. */
+function deskItems(rows: readonly DeskFacts[]): Record<string, unknown> {
+  return Object.fromEntries(
+    rows.map(({ repo, n, title, author, age, changes, read, extra }) => {
+      const base = reviewItem(repo, n, title, author);
+      return [
+        deskId(repo, n),
+        {
+          ...base,
+          ...extra,
+          requestedReview: {
+            ...base.requestedReview,
+            head: REVIEW_HEAD,
+            createdAt: new Date(Date.parse(START_ASKED) - age * 60_000).toISOString(),
+            ...(changes && { changes }),
+            ...(read && { read }),
+            ...((extra?.["requestedReview"] as object | undefined) ?? {}),
+          },
+        },
+      ];
+    }),
+  );
+}
+
+/** A Review card of `row`, proposing `proposed`. */
+const deskCard = ({ repo, n, author }: DeskFacts, proposed: string, summary: string) => [
+  reviewCardId(repo, n),
+  {
+    kind: "review",
+    item: deskId(repo, n),
+    repo,
+    head: REVIEW_HEAD,
+    author,
+    size: { files: 6, additions: 41, deletions: 12 },
+    checks: { pass: 10, fail: proposed === "takeOver" ? 2 : 0, pending: 0, skipping: 0, cancel: 0 },
+    read: readOf(summary, proposed === "takeOver" ? "approve" : proposed, "medium"),
+    answers: author.endsWith("[bot]") ? ["approve", "requestChanges", "comment", "takeOver"] : ["approve", "requestChanges", "comment"],
+    proposed,
+    askedAt: START_ASKED,
+  },
+];
+
+/** Board R.3's seven lane rows, oldest first. */
+const LANE_ROWS: DeskFacts[] = [
+  { repo: "acme/web-app", n: 415, title: "Bump vite from 7.1 to 7.2", author: "dependabot[bot]", age: 600, changes: bumpFacts("lock"), read: byRule },
+  { repo: "acme/engine-core", n: 233, title: "Bump serde from 1.0.215 to 1.0.217", author: "dependabot[bot]", age: 590, changes: bumpFacts("manifestAndLock"), read: byRule },
+  { repo: "acme/web-app", n: 502, title: "Bump eslint-plugin-react to 7.37.2", author: "dependabot[bot]", age: 580, changes: bumpFacts("lock"), read: byRule },
+  { repo: "acme/api", n: 490, title: "Bump junit from 5.11 to 5.12", author: "dependabot[bot]", age: 570, changes: bumpFacts("lock", { devDependencies: true }), read: byRule },
+  { repo: "acme/docs-site", n: 88, title: "Fix two broken links in the setup guide", author: "teammate-b", age: 560, changes: { head: REVIEW_HEAD, kind: "docs", additions: 2, deletions: 2, files: 1, filesComplete: true, botCommitsOnly: false }, read: readOf("Fixes two dead links.") },
+  { repo: "acme/docs-site", n: 90, title: "Add the 2.4 notes to the changelog", author: "teammate-c", age: 550, changes: { head: REVIEW_HEAD, kind: "docs", additions: 18, deletions: 0, files: 1, filesComplete: true, botCommitsOnly: false }, read: readOf("Release notes, no code.") },
+  { repo: "acme/engine-core", n: 318, title: "Rename a test helper", author: "teammate-a", age: 540, changes: { head: REVIEW_HEAD, kind: "tests", additions: 9, deletions: 9, files: 3, filesComplete: true, botCommitsOnly: false }, read: readOf("A rename.") },
+];
+
+/** Board R.3's first held rows, oldest first, with their holds and proposals; then 16 more of a teammate. */
+const HELD_ROWS: (DeskFacts & { hold?: LaneHold; proposed?: string; summary?: string })[] = [
+  { repo: "acme/web-app", n: 91, title: "Bump actions/checkout from 4 to 5", author: "dependabot[bot]", age: 500, changes: bumpFacts("manifest", { major: true }), hold: "majorBump", proposed: "approve", summary: "A major bump of the checkout action." },
+  { repo: "acme/api", n: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]", age: 490, changes: bumpFacts("manifestAndLock"), hold: "checksNotGreen", proposed: "takeOver", summary: "A minor bump. Two tests fail because 3.5 removes a deprecated mapper option. The fix is small, but the bot cannot make it." },
+  { repo: "acme/engine-core", n: 324, title: "Add a timeout to the example runner", author: "teammate-a", age: 480, hold: "notABumpOrDocsOrTests", proposed: "approve", summary: "Adds a timeout option." },
+  { repo: "acme/web-app", n: 507, title: "Bump react-router from 7 to 8", author: "dependabot[bot]", age: 470 },
+  ...Array.from({ length: 16 }, (_, k) => ({ repo: "acme/api", n: 700 + k, title: `Change ${700 + k}`, author: "teammate-a", age: 400 - k, hold: "notABumpOrDocsOrTests" as const, proposed: "approve", summary: "A small change." })),
+];
+
+/** Board R.3: 7 rows in the lane, 20 one at a time, #507 still read. */
+function deskBoardR3() {
+  const held = HELD_ROWS.filter((row) => row.hold !== undefined);
+  return {
+    patch: {
+      workspace: { batches: { b7: REVIEWS_BATCH } },
+      items: deskItems([...LANE_ROWS, ...HELD_ROWS.map((row) => (row.proposed ? { ...row, read: readOf(row.summary!, row.proposed === "takeOver" ? "approve" : row.proposed, "medium") } : row))]),
+      questions: Object.fromEntries(held.map((row) => deskCard(row, row.proposed!, row.summary!))),
+    },
+    views: <Record<string, Partial<ReviewItemView>>>{
+      ...Object.fromEntries(LANE_ROWS.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: true, approvesByItself: false, sending: false } }])),
+      ...Object.fromEntries(held.map(({ repo, n, hold }) => [deskId(repo, n), { lane: { inLane: false, hold, approvesByItself: false, sending: false } }])),
+      [deskId("acme/web-app", 507)]: { reading: true, lane: { inLane: false, approvesByItself: false, sending: false } },
+    },
+  };
+}
+
+/** Board R.4: no lane row; a deep review and #507's card one at a time; ten rows after the answers. */
+function deskBoardR4() {
+  const verdict = (event: string) => ({ verdict: { event, commit: REVIEW_HEAD } });
+  const approved = { ...verdict("approve"), approvedHead: REVIEW_HEAD };
+  const answered: DeskFacts[] = [
+    { repo: "acme/api", n: 482, title: "Bump spring-boot from 3.4 to 3.5", author: "dependabot[bot]", age: 490, extra: { worker: { state: "working", port: 3482, host: LOCAL_HOST.name }, pr: { number: 482, review: null, gates: ["ok", "red", "wait", "na"] }, requestedReview: { takenOver: { at: START_ASKED, head: REVIEW_HEAD } } } },
+    { repo: "acme/engine-core", n: 324, title: "Add a timeout to the example runner", author: "teammate-a", age: 480, extra: { requestedReview: verdict("requestChanges") } },
+    { repo: "acme/web-app", n: 91, title: "Bump actions/checkout from 4 to 5", author: "dependabot[bot]", age: 500, extra: { pr: { number: 91, review: "APPROVED", gates: ["ok", "run", "ok", "na"], wait: { owner: "ci", who: null, text: "Checks are running" } }, requestedReview: approved } },
+    { repo: "acme/docs-site", n: 88, title: "Fix two broken links in the setup guide", author: "teammate-b", age: 560, extra: { pr: { number: 88, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+    ...LANE_ROWS.filter(({ n }) => [415, 233, 502].includes(n)).map((row) => ({ ...row, extra: { class: "done", pr: { number: row.n, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } })),
+    { ...LANE_ROWS[3]!, extra: { pr: { number: 490, review: "APPROVED", gates: ["ok", "run", "ok", "na"], wait: { owner: "ci", who: null, text: "Checks are running" } }, requestedReview: approved } },
+    { ...LANE_ROWS[5]!, extra: { pr: { number: 90, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+    { ...LANE_ROWS[6]!, extra: { pr: { number: 318, review: "APPROVED", gates: ["ok", "ok", "ok", "na"] }, requestedReview: approved } },
+  ];
+  const deep: DeskFacts = { repo: "acme/api", n: 497, title: "Validate the import header", author: "teammate-a", age: 700, read: readOf("Checks the header."), extra: { requestedReview: { deep: { head: REVIEW_HEAD, state: "running", worktree: "/home/dev/code/api/.claude/worktrees/gh-497-deep" } } } };
+  const router: DeskFacts = { repo: "acme/web-app", n: 507, title: "Bump react-router from 7 to 8", author: "dependabot[bot]", age: 470, changes: bumpFacts("manifestAndLock", { major: true }) };
+  const rest = Array.from({ length: 15 }, (_, k): DeskFacts => ({ repo: "acme/api", n: 700 + k, title: `Change ${700 + k}`, author: "teammate-a", age: 400 - k }));
+  const merges = [88, 90, 318].map((n) => {
+    const row = answered.find((each) => each.n === n)!;
+    return [`merge-${deskId(row.repo, n)}-${REVIEW_HEAD.slice(0, 12)}`, { ...state.questions["merge-acme-demo-206-a1b2c3d4e5f6"]!, item: deskId(row.repo, n), question: `Merge #${n}?` }];
+  });
+  return {
+    patch: {
+      workspace: { batches: { b7: REVIEWS_BATCH } },
+      items: deskItems([...answered, deep, router, ...rest]),
+      questions: Object.fromEntries([
+        deskCard(router, "requestChanges", "A major bump. Two routes are renamed in 8, and the PR does not change their callers."),
+        ...rest.map((row) => deskCard(row, "approve", "A small change.")),
+        ...merges,
+      ]),
+    },
+    views: <Record<string, Partial<ReviewItemView>>>{
+      ...Object.fromEntries([deep, router, ...rest].map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, approvesByItself: false, sending: false } }])),
+      // The engine's `answered`: the user answered each of these rows' rounds.
+      ...Object.fromEntries(answered.map(({ repo, n }) => [deskId(repo, n), { answered: true, lane: { inLane: false, approvesByItself: false, sending: false } }])),
+      [deskId("acme/web-app", 507)]: { lane: { inLane: false, hold: "majorBump", approvesByItself: false, sending: false } },
+      [deskId("acme/engine-core", 324)]: { answered: true, waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } },
+      ...Object.fromEntries(rest.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, hold: "notABumpOrDocsOrTests", approvesByItself: false, sending: false } }])),
+    },
+  };
+}
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 14: boards R.3 and R.4.
+  test.describe(`the desk of boards R.3 and R.4 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the desk under the Reviews chip: the lane, one at a time, a row's card", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR3();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await expect(desk).toBeVisible();
+      await expect(page.getByTestId("hive")).toHaveCount(0);
+      await expect(page.getByText("Reading 26 of 27").filter({ visible: true })).toHaveCSS("color", CYAN);
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText("Fast lane · 7");
+      const approve = desk.getByRole("button", { name: "Approve 7" });
+      await expect(approve).toBeEnabled();
+      const vite = desk.locator("[data-item=acme-web-app-415]");
+      if (narrow) {
+        await expect(vite.getByText("web-app #415 · dependabot · Bump, lock file only")).toBeVisible();
+        await expect(desk.getByRole("button", { name: "+ 4 more in the lane" })).toBeVisible();
+      } else {
+        await expect(vite.getByText("dependabot · Bump, lock file only · checks green · read by rule")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-api-490]").getByText("dependabot · Bump, dev dependencies, lock file only · checks green · read by rule")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-docs-site-88]").getByText("teammate-b · Docs only, +2 −2 · checks green · read: fixes two dead links")).toBeVisible();
+        await expect(desk.locator("[data-item=acme-engine-core-318]").getByText("teammate-a · Tests only, 3 files, +9 −9 · checks green · read: a rename")).toBeVisible();
+        await expect(desk.getByRole("button", { name: "+ 16 more, oldest first" })).toBeVisible();
+      }
+      await expect(vite.getByRole("button", { name: "Not in the lane" })).toBeVisible();
+      await expect(desk.locator("[data-item=acme-web-app-91]").getByText("Major-version bump", { exact: false }).filter({ visible: true })).toHaveCSS("color", GOLD);
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveText("REVIEW?");
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveCSS("border-top-color", GOLD);
+      if (!narrow) {
+        await expect(desk.locator("[data-item=acme-web-app-507] [data-part=desk-word]")).toHaveText("TODO · READING");
+        await expect(page.getByRole("button", { name: /^Open cards on:/ }).first()).toBeVisible();
+      }
+      // A row's press brings its card up in Needs you, and marks the row.
+      await desk.getByRole("button", { name: "Show the card of api #482" }).click();
+      const card = page.getByTestId(`question-${reviewCardId("acme/api", 482)}`);
+      await expect(card).toBeVisible();
+      await expect(desk.locator("[data-item=acme-api-482]")).toHaveCSS("background-color", GOLD_TINT);
+      if (!narrow) {
+        await expect(page.getByText(/^Needs you \(\d+\)$/).filter({ visible: true })).toHaveCSS("color", GOLD);
+      }
+      await calm(page);
+      await checkAndSave(page, "the desk", `${shots}desk.png`, { part: desk });
+      await checkAndSave(page, "the desk over the HUD", `${shots}desk-screen.png`);
+    });
+
+    test("the desk after answers: after your answer, folded and open", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR4();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await expect(desk.locator("[data-item=acme-api-497] [data-part=desk-word]")).toHaveText("WORKING · DEEP REVIEW");
+      await expect(desk.locator("[data-item=acme-web-app-507] [data-part=desk-word]")).toHaveText("REVIEW?");
+      const fold = desk.getByRole("button", { name: /After your answer · 10/ });
+      await expect(fold).toHaveAttribute("aria-expanded", "false");
+      await calm(page);
+      await checkAndSave(page, "the desk after answers, folded", `${shots}desk-after-folded.png`, { part: desk });
+      await fold.click();
+      await expect(desk.locator("[data-item=acme-api-482] [data-part=desk-word]")).toHaveText("WORKING · FIXING");
+      await expect(desk.locator("[data-item=acme-api-482]").getByRole("button", { name: "Skip" })).toHaveCount(0);
+      await expect(desk.locator("[data-item=acme-web-app-91] [data-part=desk-word]")).toHaveText("WAITING FOR · CI");
+      if (!narrow) {
+        await expect(desk.locator("[data-item=acme-engine-core-324] [data-part=desk-word]")).toHaveText("WAITING FOR · @teammate-a");
+        await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveText("MERGE?");
+        await expect(desk.locator("[data-item=acme-docs-site-88] [data-part=desk-word]")).toHaveCSS("color", GREEN);
+        // Board R.4: with the answered part open, one at a time shows two rows, so the answered rows and the keys line fit.
+        await expect(desk.locator("[data-part=desk-row]")).toHaveCount(2 + 7);
+        const more = desk.getByRole("button", { name: "+ 3 more: web-app #415 Merged, engine-core #233 Merged, web-app #502 Merged" });
+        await expect(more).toBeVisible();
+        // R.4 is drawn at 1440×900; a 1280×800 window scrolls the desk.
+        if (viewport.name === "wide") {
+          await expect(more).toBeInViewport({ ratio: 1 });
+          await expect(desk.getByText(/^Arrows move/)).toBeInViewport({ ratio: 1 });
+        }
+      }
+      await calm(page);
+      await checkAndSave(page, "the desk after answers, open", `${shots}desk-after-open.png`, { part: desk });
+      await checkAndSave(page, "the desk after answers over the HUD", `${shots}desk-after-screen.png`);
+    });
+
+    // The Review desk Task 16: board R.7, APPROVE n's confirm card, and the lane's line after a Confirm.
+    test("approve n's confirm card of board R.7", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const board = deskBoardR3();
+      await devHook(page, "apply", board.patch);
+      await devHook(page, "setReviewViews", board.views);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      const approve = desk.getByRole("button", { name: "Approve 7" });
+      await approve.click();
+      const card = page.getByTestId("question-b7-approve-1");
+      await expect(card).toBeVisible();
+      await expect(approve).toHaveAttribute("aria-pressed", "true");
+      // The fake engine reads no flow's Merge step: the board's merge sentence is the engine's line (`lane_approval::line`).
+      await devHook(page, "apply", {
+        questions: {
+          "b7-approve-1": {
+            lane: {
+              line: "7 approvals with no text go to GitHub, in 4 repositories, each for the commit Jarvis read. Then the 3 bot PRs in acme/engine-core and acme/web-app merge by their Merge step.",
+            },
+          },
+        },
+      });
+      await expect(card.getByText("Then the 3 bot PRs", { exact: false })).toBeVisible();
+      for (const { repo, n, title } of LANE_ROWS) {
+        await expect(card.getByText(`${repo} #${n} ${title}`, { exact: true })).toBeVisible();
+      }
+      const back = card.getByRole("button", { name: "Back · Esc" });
+      await expect(back).toBeFocused();
+      // R.7 draws Back with its focus ring, also after a mouse press of APPROVE n.
+      expect(await back.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText(narrow ? "Fast lane · 7" : "The set waits on the confirm card.");
+      await expect(card.getByRole("button", { name: narrow ? "Confirm 7" : "Confirm 7 · Enter" })).toBeVisible();
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      // The card's shot keeps the focus on Back, so its ring shows as R.7 draws it (`calm` would blur it).
+      await page.mouse.move(0, 0);
+      await expect(back).toBeFocused();
+      await expect(back).not.toHaveCSS("outline-style", "none");
+      await checkAndSave(page, "the confirm card", `${shots}lane-confirm.png`, { part: card });
+      await calm(page);
+      await checkAndSave(page, "the confirm card over the HUD", `${shots}lane-confirm-screen.png`);
+      // Escape presses Back: the card is answered and closes, and nothing is approved. The shots moved the focus.
+      await back.press("Escape");
+      await expect(card).toHaveCount(0);
+      await expect(approve).toHaveAttribute("aria-pressed", "false");
+      // After a Confirm: five approved rows leave the lane, two failed ones stay with their reason (`LaneView.failed`),
+      // and the lane's line says the card's result in gold (desktop only). R.7 draws red checks and a moved head, which
+      // the engine moves out of the lane; these two are failures the engine keeps there: a refusal and a lost answer.
+      const failed = new Map([
+        [490, "could not send the review: Something went wrong while executing your query. Please try again later."],
+        [90, "GitHub holds no review of the lost send: it was not sent"],
+      ]);
+      const approved = { verdict: { event: "approve", commit: REVIEW_HEAD }, approvedHead: REVIEW_HEAD };
+      await devHook(page, "apply", {
+        questions: { "b7-approve-1": { lane: { result: "5 approved, 2 failed" } } },
+        items: Object.fromEntries(LANE_ROWS.filter(({ n }) => !failed.has(n)).map(({ repo, n }) => [deskId(repo, n), { requestedReview: approved }])),
+      });
+      await devHook(page, "setReviewViews", {
+        ...board.views,
+        ...Object.fromEntries(
+          LANE_ROWS.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: failed.has(n), approvesByItself: false, sending: false, ...(failed.has(n) ? { failed: failed.get(n) } : {}) } }]),
+        ),
+      });
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText("Fast lane · 2");
+      const refused = desk.locator("[data-item=acme-api-490]").getByText("Could not send the review:", { exact: false }).filter({ visible: true });
+      await expect(refused).toHaveCSS("color", GOLD);
+      if (!narrow) {
+        await expect(desk.getByText("5 approved, 2 failed.")).toHaveCSS("color", GOLD);
+      }
+      await calm(page);
+      await checkAndSave(page, "the lane after a confirm", `${shots}lane-after-confirm.png`, { part: desk });
+    });
+  });
+}
+
+/** Board R.6's draft of engine-core #324 at `REVIEW_HEAD`: three threads, the first one blocking. */
+const DEEP_DRAFT = {
+  summary: "The timeout works, but the runner does not stop its child process, and the new option has no test.",
+  threads: [
+    { path: "runner/exec.rs", line: 88, side: "right", body: "On timeout the child keeps running. Stop it before you return.", blocks: true },
+    { path: "runner/config.rs", line: 21, side: "right", body: "Name the unit in the option: timeout_secs." },
+    { path: "tests/runner.rs", line: 1, side: "right", body: "No test covers the timeout path." },
+  ],
+  proposed: "requestChanges",
+  findings: 3,
+  reviewers: 2,
+  checks: "passed",
+};
+
+/** A commit a push moved #324's PR to, past the draft's. */
+const MOVED_HEAD = "e4f5a6b7c8d9e4f5a6b7c8d9e4f5a6b7c8d9e4f5";
+
+/** The Reviews batch with #324 alone and its open Review card, its deep review `deep` at `REVIEW_HEAD` and its PR at `head`. */
+function deepPatch(deep: Record<string, unknown>, head = REVIEW_HEAD) {
+  const row = REVIEW_CARDS[1];
+  const id = deskId(row.repo, row.n);
+  const base = reviewItem(row.repo, row.n, row.title, row.author);
+  return {
+    workspace: { batches: { b7: REVIEWS_BATCH } },
+    items: { [id]: { ...base, requestedReview: { ...base.requestedReview, head, headInFork: false, deep: { head: REVIEW_HEAD, worktree: "gh-324-deep", ...deep } } } },
+    questions: {
+      [reviewCardId(row.repo, row.n)]: { kind: "review", item: id, repo: row.repo, head: REVIEW_HEAD, author: row.author, size: row.size, checks: row.checks, read: { head: REVIEW_HEAD, at: START_ASKED, ...row.read }, answers: row.answers, proposed: row.proposed, askedAt: START_ASKED },
+    },
+  };
+}
+
+/** Board R.8's taken-over api #482: its Worker fixes the checks on the bot's branch. */
+function takenOverPatch() {
+  const row = REVIEW_CARDS[0];
+  const base = reviewItem(row.repo, row.n, row.title, row.author);
+  return {
+    workspace: { batches: { b7: REVIEWS_BATCH } },
+    items: {
+      [deskId(row.repo, row.n)]: {
+        ...base,
+        flow: "review-request",
+        type: "Review request",
+        worker: { state: "working", port: 3482, host: LOCAL_HOST.name },
+        pr: { number: 482, review: null, gates: ["ok", "red", "wait", "na"] },
+        history: { "1793349600000": "Took over PR #482, Bump spring-boot from 3.4 to 3.5: it now runs Workspace on the bot's branch." },
+        requestedReview: { ...base.requestedReview, head: REVIEW_HEAD, takenOver: { at: START_ASKED, head: REVIEW_HEAD } },
+      },
+    },
+  };
+}
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 19b: boards R.6 (the deep review's draft) and R.8 (the take-over), and the round's chip.
+  test.describe(`the deep review and the take-over of boards R.6 and R.8 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the deep review's draft on the Review card: ready, stale, and a head in a fork", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const id = deskId("acme/engine-core", 324);
+      const cardId = reviewCardId("acme/engine-core", 324);
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: DEEP_DRAFT }));
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: false } });
+      await devHook(page, "setRounds", { b7: { startedAt: START_ASKED, ended: false, count: 27, endedCount: 0 } });
+      const chip = page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ });
+      if (!narrow) {
+        // Boards R.3 and R.6: the chip counts the round, not the batch's life.
+        await expect(chip).toHaveAttribute("aria-label", "Reviews · 0/27");
+      }
+      await chip.click();
+      await showCard(page, cardId);
+      const card = page.getByTestId(`question-${cardId}`);
+      await expect(card.getByText("Deep review of 4f1c2a9: 2 reviewers and the checks ran. 3 findings. The draft waits here.")).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveValue(DEEP_DRAFT.summary);
+      await expect(card.getByText("Inline comments · 3")).toBeVisible();
+      await expect(card.getByText("Blocks", { exact: true })).toHaveCSS("color", ORANGE);
+      await expect(card.getByText("runner/exec.rs:88")).toHaveCSS("color", CYAN);
+      await expect(card.getByText("Proposed: request changes (a finding blocks)")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: "Request changes" })).toHaveCSS("background-color", GOLD);
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCSS("border-top-color", ORANGE);
+      if (narrow) {
+        // Board R.6's phone: two threads, then the rest folded.
+        await expect(card.getByRole("button", { name: "+ 1 more comment" })).toBeVisible();
+        await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes"]);
+      } else {
+        await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes", "Comment", "Approve"]);
+        // Board R.6: the three answers in one row, each label on one line.
+        const boxes = await card.locator("[data-action=answer]").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect()).map(({ top, height }) => ({ top, height })));
+        expect(new Set(boxes.map(({ top }) => top)).size).toBe(1);
+        expect(boxes.every(({ height }) => height === 44)).toBe(true);
+      }
+      await calm(page);
+      await checkAndSave(page, "the deep review's draft", `${shots}deep-review-draft.png`, { part: card });
+      await checkAndSave(page, "the deep review's draft over the HUD", `${shots}deep-review-draft-screen.png`);
+
+      // The draft goes stale: a push moved the head past the commit it reviewed.
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: DEEP_DRAFT }, MOVED_HEAD));
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: true, headInFork: false } });
+      await expect(card.getByText("Stale: this draft is for 4f1c2a9, an older commit. The head is now e4f5a6b.")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("status").locator("svg")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: "Deep review again" })).toHaveCSS("background-color", GOLD);
+      await expect(card.getByText("Proposed: deep review again")).toBeVisible();
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
+      if (!narrow) {
+        await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+      }
+      await calm(page);
+      await checkAndSave(page, "the stale draft", `${shots}deep-review-stale.png`, { part: card });
+
+      // A head in a fork: only the reviewers read the code, so no Run QA.
+      // The engine's summary of a head that ran no code carries no fork note: the card draws it from `notRun` and the fork state.
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: { ...DEEP_DRAFT, summary: "1 finding.", threads: [DEEP_DRAFT.threads[1]], proposed: "comment", findings: 1, reviewers: 1, checks: "notRun" } }));
+      await devHook(page, "apply", { items: { [id]: { requestedReview: { headInFork: true } } } });
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: true } });
+      await expect(card.getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.")).toHaveCSS("color", GOLD);
+      // Board R.6's fork card in its short form: no checks part, no run line; the summary, editable, under the fork line.
+      await expect(card.getByText("teammate-a · head in a fork · +64 −8 · 4 files", { exact: true })).toBeVisible();
+      await expect(card.getByText(/^Deep review of/)).toHaveCount(0);
+      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveValue("1 finding.");
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Comment" })).toHaveCSS("background-color", GOLD);
+      await calm(page);
+      await checkAndSave(page, "the draft of a head in a fork", `${shots}deep-review-fork.png`, { part: card });
+    });
+
+    test("a taken-over PR: its cell under All, its panel, and its desk row", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", takenOverPatch());
+      await devHook(page, "setRounds", { b7: { startedAt: START_ASKED, ended: false, count: 27, endedCount: 3 } });
+      // Board R.8's strip: the Review request flow's steps in board R.9's names, at Implement.
+      const steps = ["quickRead", "sendReview", "issue", "workspace", "implement", "checks", "publish", "follow", "merge", "cleanUp"] as const;
+      const numbers = ["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "14"];
+      const marks = ["done", "done", "skipped", "done", "current", "next", "next", "next", "next", "next"] as const;
+      await devHook(page, "setStrips", {
+        "acme-api-482": {
+          marks: steps.map((key, at) => ({ key, number: numbers[at]!, mark: marks[at]! })),
+          current: { step: "implement", agent: "gh-482", model: "sonnet", machine: "This machine", since: START_ASKED },
+        },
+      });
+      const cell = page.getByTestId("hex-acme-api-482");
+      await expect(cell).toBeVisible();
+      await cell.click();
+      const panel = page.locator("[data-part=tldr]");
+      const warning = panel.locator("[data-part=recreate-warning]");
+      await expect(warning).toHaveText("@dependabot recreate would overwrite the fix. Jarvis never sends it on a taken-over PR.");
+      await expect(warning).toHaveCSS("border-top-color", GOLD);
+      await expect(warning.locator("svg")).toBeVisible();
+      await expect(panel.getByRole("link", { name: /^Issue/ })).toHaveCount(0);
+      await expect(panel.getByText("Step 7 · Implement", { exact: true })).toBeVisible();
+      await expect(panel.getByLabel("step 12 Follow CI next")).toBeVisible();
+      await expect(panel.getByText("The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.")).toBeVisible();
+      await expect(panel.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "the taken-over PR's panel", `${shots}take-over-panel.png`, { part: panel });
+      await checkAndSave(page, "the taken-over PR under All", `${shots}take-over-screen.png`);
+
+      const chip = page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ });
+      if (!narrow) {
+        await expect(chip).toHaveAttribute("aria-label", "Reviews · 3/27");
+      }
+      await chip.click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await desk.getByRole("button", { name: /After your answer · 1/ }).click();
+      const row = desk.locator("[data-item=acme-api-482]");
+      await expect(row.locator("[data-part=desk-word]")).toHaveText("WORKING · FIXING");
+      await expect(row.getByRole("button", { name: "Skip" })).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "the taken-over PR's desk row", `${shots}take-over-desk-row.png`, { part: desk });
     });
   });
 }

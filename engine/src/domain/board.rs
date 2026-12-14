@@ -19,6 +19,10 @@
 //! link, and its own open work, `Unfinished::open_blockers`); an Item blocked by another
 //! person's issue names its blocker for the split card ([`blocked_by_another`], `split`).
 //!
+//! The Review desk: a review search's PR ([`BoardItem::review`]) is `in-review` before any
+//! issue row, has no key, and makes the review item on its PR ([`item_of`]); a draft PR gets no
+//! row until it is marked ready; a newer hit refreshes only what the PR is ([`carry_review`]).
+//!
 //! The Status words Done, In Progress, In Review and On Hold come from the repository's
 //! Setup, its Board row ([`StatusWords`], spec §3, "Board Status names"). `fixtures/port-cases/` holds the cases; a
 //! case the old Node port could not say is tagged `rustOnly`.
@@ -42,8 +46,9 @@ use super::carry::FROM_THE_HUD;
 use super::dispatch::WAITS_FOR_A_CLONE;
 use super::epic::{Unfinished, open_tasks};
 use super::host::HostName;
-use super::ids::{ItemId, RepoName, Timestamp};
+use super::ids::{FlowId, ItemId, RepoName, Timestamp};
 use super::item::{Class, Gates, History, Item, ItemNumber, Link, Pr};
+use super::review_items::{RequestedReview, ReviewHit};
 use super::workspace::{Iteration, Workspace};
 
 /// A brief is at most this many UTF-16 units, its ellipsis included.
@@ -435,10 +440,19 @@ pub(crate) struct BoardItem {
     /// Its project fields.
     #[serde(flatten)]
     pub fields: BoardFields,
+    /// The review search's PR it is; none for every other scope's Item. Never read from a
+    /// case file: only the search makes one.
+    #[serde(skip)]
+    pub review: Option<ReviewHit>,
 }
 
 impl BoardItem {
+    /// Its issue; none for a draft, a board's PR or a review search's PR, whose number is no
+    /// issue's.
     fn key(&self) -> Option<IssueKey> {
+        if self.review.is_some() {
+            return None;
+        }
         Some(IssueKey {
             repo: self.repo.clone()?,
             number: self.n?,
@@ -587,6 +601,11 @@ fn classified(
     let because = |class: Class, why: &str| (class, Some(why.to_owned()), None);
     let blocked = |why: String, ends: String| (Class::Blocked, Some(why), Some(ends));
     let item = &entry.item;
+    // A review search's PR is in review by what it is: it has no issue to read, and the issue
+    // rows below would read it as a board's PR, blocked.
+    if item.review.is_some() {
+        return (Class::InReview, None, None);
+    }
     let Some(repo) = &item.repo else {
         return blocked(
             NOT_AN_ISSUE.to_owned(),
@@ -891,6 +910,9 @@ pub struct Row {
     pub labels: Vec<String>,
     /// What its issue's sub-issues and task list leave open (issue #42); none when nothing is.
     pub unfinished: Option<Unfinished>,
+    /// The review search's PR it is (the Review desk); none for every other row. Its `key` is
+    /// then none: the number is a PR's.
+    pub review: Option<ReviewHit>,
 }
 
 /// The classified rows of the scope in dispatch order: in-review, resume, todo, then the
@@ -904,6 +926,9 @@ pub(crate) fn rows_of(entries: &[BoardEntry], ctx: &BoardContext<'_>) -> Vec<Row
         .collect();
     let mut rows: Vec<Row> = entries
         .iter()
+        // The maintainer's point 5: a draft PR asks no review yet; it gets its row once it
+        // is marked ready, which moves its probe line.
+        .filter(|entry| !entry.item.review.as_ref().is_some_and(|hit| hit.draft))
         .map(|entry| {
             let status = entry
                 .item
@@ -1012,6 +1037,7 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
                 u32::try_from(open_blockers).unwrap_or(u32::MAX),
             )
         }),
+        review: item.review.clone(),
     }
 }
 
@@ -1325,9 +1351,23 @@ pub(super) fn item_of(row: &Row) -> Item {
         parent: row.parent.as_ref().and_then(ParentIssue::item),
         worker: None,
         pr: None,
+        requested_review: None,
         next,
         history: History::default(),
     };
+    // Before the key check: a review row has no key, and is no draft item of the board.
+    if let Some(hit) = &row.review {
+        let mut item = unrated(
+            ItemNumber::Int(hit.n),
+            hit.repo.as_str().to_owned(),
+            row.class,
+            None,
+        );
+        item.flow = Some(FlowId::review_request());
+        item.pr = Some(pr_at(hit.n, hit));
+        item.requested_review = Some(RequestedReview::of_hit(hit));
+        return item;
+    }
     let Some(key) = &row.key else {
         return unrated(
             ItemNumber::Text(row.id.as_str().to_owned()),
@@ -1385,6 +1425,59 @@ pub(super) fn item_of(row: &Row) -> Item {
         item.next = Some(facts.next);
     }
     item
+}
+
+/// The PR a review item is on, at the hit's head.
+fn pr_at(number: u32, hit: &ReviewHit) -> Pr {
+    Pr {
+        number,
+        review: None,
+        gates: Gates::Legacy([None; 4]),
+        wait: None,
+        // A fork state the search did not give reads as a fork's: such a head runs no code.
+        fork: hit.head_in_fork.unwrap_or(true),
+        head: Some(hit.head.clone()),
+        head_ref: None,
+        head_repo: None,
+        design_head: None,
+        design_rows: None,
+        design_against: None,
+        design_copy: None,
+        rounds: Vec::new(),
+        open_round: None,
+        ci_wait_since: None,
+        heads_seen: Vec::new(),
+        merge_sent: false,
+        merged_by_hand_at: None,
+    }
+}
+
+/// The carry of a review item (`fresh`, the read's row) over the one the state holds (`was`):
+/// `was` stays whole, its read, its verdict, its history and its PR's facts, and only what a
+/// newer hit says the PR is now is taken: its head, base, draft state, title and fork state.
+/// A return to the search after the user's verdict is a new request
+/// ([`super::probe::listed_again`]). False, and nothing changed, unless both are review items.
+pub(crate) fn carry_review(fresh: &mut Item, was: &Item) -> bool {
+    if was.requested_review.is_none() {
+        return false;
+    }
+    let Some(newer) = fresh.requested_review.take() else {
+        return false;
+    };
+    let batch = fresh.batch.take();
+    let title = std::mem::take(&mut fresh.title);
+    *fresh = was.clone();
+    fresh.batch = batch;
+    fresh.title = title;
+    if let Some(pr) = fresh.pr.as_mut() {
+        pr.head = Some(newer.head.clone());
+        pr.fork = newer.head_in_fork.unwrap_or(true);
+    }
+    if let Some(review) = fresh.requested_review.as_mut() {
+        review.refresh(&newer);
+        super::probe::listed_again(review);
+    }
+    true
 }
 
 /// The words of a project filter that takes every assignee's Items (issue #12).
@@ -2097,6 +2190,7 @@ mod tests {
                         .map(|n| u32::try_from(n).unwrap()),
                     title: content["title"].as_str().unwrap().to_owned(),
                     fields,
+                    review: None,
                 });
             }
         }
@@ -2442,5 +2536,188 @@ mod tests {
     #[test]
     fn an_issue_on_no_board_has_no_card_to_move() {
         assert_eq!(moved(Vec::new(), None), Err(NoCardToMove::NoCard));
+    }
+
+    /// The Review desk's carrier: a review search hit through the Class table and `item_of`.
+    mod reviews {
+        use super::super::{
+            BoardContext, BoardEntry, BoardFields, BoardItem, StatusWords, carry_review, item_of,
+            rows_of,
+        };
+        use crate::domain::item::{Class, ItemNumber};
+        use crate::domain::quick_read::QuickRead;
+        use crate::domain::review_items::{ReviewHit, SentVerdict};
+        use crate::domain::review_write::ReviewEvent;
+        use crate::domain::{FlowId, Item, ItemId, RepoName, Timestamp};
+        use std::collections::BTreeSet;
+
+        const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
+        const NEWER: &str = "9e8d7c6b5a49382716059f8e7d6c5b4a39281706";
+
+        fn hit(head: &str) -> ReviewHit {
+            ReviewHit {
+                repo: RepoName::new("acme/api").unwrap(),
+                n: 482,
+                title: "Bump serde from 1.0.210 to 1.0.215".to_owned(),
+                created_at: Timestamp::new("2026-12-06T08:12:00.000Z").unwrap(),
+                head: head.to_owned(),
+                base: "main".to_owned(),
+                draft: false,
+                head_in_fork: Some(false),
+                author: "dependabot[bot]".to_owned(),
+                author_is_bot: true,
+            }
+        }
+
+        fn entry(hit: &ReviewHit) -> BoardEntry {
+            BoardEntry {
+                item: BoardItem {
+                    repo: Some(hit.repo.clone()),
+                    n: Some(hit.n),
+                    title: hit.title.clone(),
+                    fields: BoardFields::default(),
+                    review: Some(hit.clone()),
+                },
+                issue: None,
+            }
+        }
+
+        fn rows(entries: &[BoardEntry]) -> Vec<super::super::Row> {
+            let status = |_: &RepoName| StatusWords::default();
+            let elsewhere = BTreeSet::new();
+            rows_of(
+                entries,
+                &BoardContext {
+                    me: "acme-demo",
+                    clones: &[],
+                    elsewhere: &elsewhere,
+                    status: &status,
+                },
+            )
+        }
+
+        fn item(hit: &ReviewHit) -> Item {
+            item_of(&rows(&[entry(hit)])[0])
+        }
+
+        /// A hit is the review item of its PR: in review, on its PR at the hit's head, with
+        /// the request read from the hit. It is no issue (no key) and no draft item of the
+        /// board, though the Class table reads no issue for it.
+        #[test]
+        fn a_hit_becomes_an_in_review_item_on_its_pr() {
+            let rows = rows(&[entry(&hit(HEAD))]);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row.id, ItemId::new("acme-api-482").unwrap());
+            assert_eq!(row.class, Class::InReview);
+            assert_eq!(row.key, None);
+            let item = item_of(row);
+            assert_eq!(item.class, Class::InReview);
+            assert_eq!(item.n, ItemNumber::Int(482));
+            assert_eq!(item.repo, "acme/api");
+            let pr = item.pr.as_ref().unwrap();
+            assert_eq!(pr.number, 482);
+            assert_eq!(pr.head.as_deref(), Some(HEAD));
+            assert!(!pr.fork);
+            let review = item.requested_review.as_ref().unwrap();
+            assert_eq!(review.author, "dependabot[bot]");
+            assert!(review.author_is_bot);
+            assert_eq!(review.head, HEAD);
+            assert_eq!(review.base, "main");
+            assert_eq!(item.issue_key(), None);
+            assert_eq!(
+                item.flow,
+                Some(FlowId::new(crate::domain::flow::REVIEW_REQUEST_FLOW).unwrap())
+            );
+            assert_eq!(item.next, None, "no blocked draft item's why");
+        }
+
+        /// F17: the heads a review item stores are the full oid, never the 12 characters a
+        /// facts line shows.
+        #[test]
+        fn every_stored_head_is_a_full_oid() {
+            let item = item(&hit(HEAD));
+            assert_eq!(item.pr.unwrap().head.unwrap().len(), 40);
+            assert_eq!(item.requested_review.unwrap().head.len(), 40);
+        }
+
+        /// The maintainer's point 5: a draft PR gets no row; it gets one once marked ready.
+        #[test]
+        fn a_draft_pr_gets_no_row() {
+            let mut draft = hit(HEAD);
+            draft.draft = true;
+            assert_eq!(rows(&[entry(&draft)]), Vec::new());
+        }
+
+        /// A head in a fork whose state the read did not give runs no code: its PR reads as a
+        /// fork's, which no fix round pushes to.
+        #[test]
+        fn an_unread_fork_state_reads_as_a_fork() {
+            let mut unread = hit(HEAD);
+            unread.head_in_fork = None;
+            let item = item(&unread);
+            assert!(item.pr.unwrap().fork);
+            assert_eq!(item.requested_review.unwrap().head_in_fork, None);
+        }
+
+        /// A newer hit refreshes what the PR is (its head, base, draft, title, fork) and keeps
+        /// everything the item learnt: its read, its verdict, its history, its PR's gates.
+        #[test]
+        fn a_newer_hit_keeps_the_items_read() {
+            let at = Timestamp::new("2026-12-07T09:30:00.000Z").unwrap();
+            let mut was = item(&hit(HEAD));
+            {
+                let review = was.requested_review.as_mut().unwrap();
+                let read: QuickRead = serde_json::from_value(serde_json::json!({
+                    "head": HEAD, "summary": "A patch bump.", "risk": "low",
+                    "proposed": "approve", "byRule": true, "at": "2026-12-07T09:30:00.000Z"}))
+                .unwrap();
+                review.read = Some(read);
+                review.verdict = Some(SentVerdict {
+                    event: ReviewEvent::Comment,
+                    commit: HEAD.to_owned(),
+                    at: Some(at.clone()),
+                    on_github: false,
+                });
+                review.request = 1;
+            }
+            was.add_line(&at, "listed by the review search".to_owned());
+            was.pr.as_mut().unwrap().review = Some("REVIEW_REQUIRED".to_owned());
+            let mut newer = hit(NEWER);
+            newer.title = "Bump serde from 1.0.210 to 1.0.216".to_owned();
+            newer.base = "release".to_owned();
+            newer.head_in_fork = Some(true);
+            let mut fresh = item(&newer);
+
+            assert!(carry_review(&mut fresh, &was));
+
+            let review = fresh.requested_review.as_ref().unwrap();
+            let kept = was.requested_review.as_ref().unwrap();
+            assert_eq!(review.read, kept.read);
+            assert_eq!(review.verdict, kept.verdict);
+            assert_eq!(review.request, 1);
+            assert_eq!(review.head, NEWER);
+            assert_eq!(review.base, "release");
+            assert_eq!(review.head_in_fork, Some(true));
+            assert_eq!(fresh.title, "Bump serde from 1.0.210 to 1.0.216");
+            assert_eq!(fresh.history, was.history);
+            let pr = fresh.pr.as_ref().unwrap();
+            assert_eq!(pr.head.as_deref(), Some(NEWER));
+            assert!(pr.fork);
+            assert_eq!(pr.review.as_deref(), Some("REVIEW_REQUIRED"));
+        }
+
+        /// The carry of a review item applies to review items only.
+        #[test]
+        fn an_issue_item_is_no_review_carry() {
+            let mut fresh = item(&hit(HEAD));
+            let mut was = fresh.clone();
+            was.requested_review = None;
+            assert!(!carry_review(&mut fresh, &was));
+            assert!(
+                fresh.requested_review.is_some(),
+                "a refused carry leaves the fresh row as it was"
+            );
+        }
     }
 }

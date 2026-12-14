@@ -22,7 +22,8 @@
 //!   the clean up and purge; a dev server's check, a Setup read, the usage probe and wake, the
 //!   trust writes; the issue draft's call and its issue's create (`draft`, D12); a merge and the
 //!   other GitHub writes of no board; the agents poll and the QA tunnels; each machine's room
-//!   read, `room`, which holds new work while a floor is crossed).
+//!   read, `room`, which holds new work while a floor is crossed; a review item's change facts
+//!   read, quick read and PR head ref's delete, `quick_read`; its deep review, `deep_review`).
 //!
 //! Beside the tasks, a [`Runner`] reads what the user waits for in the HUD ([`Lookup`], D13:
 //! Pick issues and a source's preview), which the actor answers as a reply, with no commit. An
@@ -44,6 +45,7 @@
 
 pub mod checks;
 pub mod clone;
+pub mod deep_review;
 mod design_check;
 mod draft;
 mod executor;
@@ -57,6 +59,7 @@ mod qa;
 mod qa_ready;
 mod qa_run;
 mod queue;
+pub mod quick_read;
 pub mod rate;
 pub mod repos;
 pub mod review;
@@ -100,7 +103,7 @@ use crate::host::{HostTokens, RatingHost};
 use crate::domain::{BoardRead, WorkOutcome, WorkResult};
 pub use crate::stdio::BatchResults;
 pub(crate) use design_check::DesignCheckOrder;
-pub use executor::ExecutorStart;
+pub use executor::{ExecutorStart, MachineFacts};
 pub(crate) use plan_review::PlanReviewOrder;
 pub(crate) use qa::QaOrder;
 pub(crate) use qa_ready::QaReadyOrder;
@@ -110,6 +113,7 @@ pub(crate) use workers::{
     CleanUpOrder, PurgeOrder, QaServeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder,
     Started, StopOrder,
 };
+pub use writes::submit_review;
 
 use queue::{Next, Rater, RatingQueue, Waiter, Waiting};
 
@@ -202,6 +206,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::ReadDepends { .. }
         | Work::ReadBlocker { .. }
         | Work::HoldCard { .. }
@@ -217,6 +222,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ServeQa { .. }
         | Work::StopQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
@@ -250,6 +256,12 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
         | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. }
+        // The Review desk's reads and its ref's delete: the executor's.
+        | Work::ReadChanges { .. }
+        | Work::QuickRead { .. }
+        | Work::DeepReview { .. }
+        | Work::DropPrRef { .. }
         | Work::WakeAt { .. } => false,
     }
 }
@@ -443,10 +455,15 @@ pub enum WorkCommand {
     /// The start of an Item's QA server ([`Work::ServeQa`], bounded resources Task 11), sent as
     /// a start is.
     ServeQa(Box<QaServeOrder>),
-    /// The stop of an Item's QA server ([`Work::StopQa`]), sent as a start is.
-    StopQa(ItemId),
+    /// The stop of an Item's QA server or its deep review's ([`Work::StopQa`]), sent as a start
+    /// is.
+    StopQa(workers::QaServerKey),
     /// An automated QA run of a `qa` card ([`Work::RunQa`], issue #67), sent as a start is.
     QaRun(Box<QaRunOrder>),
+    /// The automated QA run of a deep review at the head (a full oid) beside it
+    /// ([`Work::RunDeepQa`], Task 17d): the card's run with no card, whose outcome the executor
+    /// carries back as [`WorkOutcome::DeepQaRan`].
+    DeepQaRun(Box<QaRunOrder>, String),
     /// A QA card's readiness check ([`Work::CheckQaReady`], issue #84), sent as a start is.
     QaReady(Box<QaReadyOrder>),
     /// A design check of a followed PR ([`Work::DesignCheck`]), sent as a start is.
@@ -473,6 +490,12 @@ pub enum WorkCommand {
     /// The plan reviewer's call on an Item's work plan ([`Work::ReviewPlan`]), sent as a start
     /// is.
     PlanReview(Box<PlanReviewOrder>),
+    /// A review item's quick read ([`Work::QuickRead`]), with what the store holds of it.
+    QuickRead(Box<quick_read::QuickReadOrder>),
+    /// A review item's change facts read ([`Work::ReadChanges`]), with its repository and PR.
+    ReadChanges(Box<quick_read::ChangesOrder>),
+    /// A review item's deep review ([`Work::DeepReview`]), with what the store holds of it.
+    DeepReview(Box<deep_review::DeepReviewOrder>),
     /// The ratings' setup now, sent after a commit that changed step 2 of a repository's flows or took a
     /// `repoSettings` doc: the next rating of a repository reads it (a rating under way keeps
     /// the one it began with).
@@ -925,6 +948,7 @@ async fn run_loop(
                     | WorkCommand::Relay(_)
                     | WorkCommand::Qa(_)
                     | WorkCommand::QaRun(_)
+                    | WorkCommand::DeepQaRun(..)
                     | WorkCommand::QaReady(_)
                     | WorkCommand::Checks(_)
                     | WorkCommand::Review(_)
@@ -1041,11 +1065,13 @@ async fn run_loop(
 }
 
 /// A QA author's call in flight: what its outcome names, so a panicked one still lands.
+#[derive(Clone)]
 pub(super) struct Authoring {
     item: ItemId,
     url: String,
     sha: String,
     round: u32,
+    target: crate::domain::qa_port::QaFor,
 }
 
 impl Authoring {
@@ -1055,12 +1081,17 @@ impl Authoring {
             url: order.url.clone(),
             sha: order.sha.clone(),
             round: order.round,
+            target: order.target.clone(),
         }
     }
 
-    /// Whether `other` is the same call: the same Item, commit and round.
+    /// Whether `other` is the same call: the same Item, commit, round and QA (its own, or its
+    /// deep review's).
     pub(super) fn same(&self, other: &Self) -> bool {
-        self.item == other.item && self.sha == other.sha && self.round == other.round
+        self.item == other.item
+            && self.sha == other.sha
+            && self.round == other.round
+            && self.target.kind() == other.target.kind()
     }
 }
 

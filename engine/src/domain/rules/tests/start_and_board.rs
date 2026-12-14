@@ -705,7 +705,7 @@ fn an_escalation_during_the_wait_blocks_with_the_held_line() {
         &mut next,
         (crate::domain::routing::Trigger::Blocked, "tests are red"),
         &now(),
-        false,
+        (false, &state),
     );
 
     assert!(

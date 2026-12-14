@@ -9,7 +9,7 @@ import type { MotionStore } from "../store/motion";
 import type { PageEnvironment } from "../store/pump";
 import type { HudStore } from "../store/store";
 import { App } from "./App";
-import { FIXTURE_NAMES } from "../transport/fixture";
+import { FIXTURE_NAMES, loadFixture } from "../transport/fixture";
 import {
   fakeShell,
   manualClock,
@@ -236,4 +236,129 @@ test("no_start_view_exists", async () => {
     expect(screen.getByTestId(id), id).toBeTruthy();
   }
   expect(FIXTURE_NAMES).not.toContain("start");
+});
+
+// The Review desk (boards R.3, R.4): the Reviews chip draws the desk in the hive's and the reactor's columns.
+describe("the desk", () => {
+  async function onDesk() {
+    const app = mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^Reviews/ }));
+    return { app, desk: await screen.findByRole("region", { name: "Review desk" }) };
+  }
+
+  test("the Reviews chip draws the desk, not the hive and the reactor", async () => {
+    const { desk } = await onDesk();
+    expect(screen.queryByTestId("hive")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Reactor" })).toBeNull();
+    expect(within(desk).getByText("One at a time · 3")).toBeTruthy();
+    expect(desk.querySelectorAll("[data-part=desk-row]").length).toBeGreaterThan(0);
+  });
+
+  test("a row press brings its card up in Needs you", async () => {
+    const { desk } = await onDesk();
+    fireEvent.click(within(desk).getByRole("button", { name: "Show the card of api #497" }));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-review-acme-api-497-4f1c2a9b7e3d")).toBeTruthy());
+    expect(desk.querySelector("[data-item=acme-api-497]")!.hasAttribute("data-focused")).toBe(true);
+  });
+
+  test("skip on a row writes the skip command", async () => {
+    const { app, desk } = await onDesk();
+    fireEvent.click(within(desk.querySelector<HTMLElement>("[data-item=acme-api-497]")!).getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "command" && entry.type === "skip" && entry.item === "acme-api-497")).toBe(true));
+  });
+
+  // Board R.7: APPROVE n writes `approveLane`; the engine asks its confirm card, which shows under the Reviews chip.
+  test("approve n sends approveLane and its confirm card comes up", async () => {
+    const { app, desk } = await onDesk();
+    act(() => app.transport.setReviewViews({ "acme-api-482": { lane: { inLane: true, approvesByItself: false, sending: false } } }));
+    fireEvent.click(await within(desk).findByRole("button", { name: "Approve 1" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "batchSettings" && entry.batch === "b7" && entry.approveLane === true)).toBe(true));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    const card = await within(column).findByTestId("question-b7-approve-1");
+    expect(within(card).getByText("acme/api #482 Bump spring-boot from 3.4 to 3.5")).toBeTruthy();
+    // This page's press asked it: the focus opens on Back.
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Back · Esc" })));
+    // A second press while the card is open brings it up and sends nothing. The fake engine keeps only the newest taken
+    // `batchSettings` doc of a batch, as the engine's slice does, so the doc's id says whether a second one went.
+    const approveDocs = () => app.transport.inbox().filter((entry) => entry.kind === "batchSettings" && entry.approveLane === true).map((entry) => entry.id);
+    const first = approveDocs();
+    fireEvent.click(within(desk).getByRole("button", { name: "Approve 1" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(approveDocs()).toEqual(first);
+    fireEvent.keyDown(within(card).getByRole("button", { name: "Back · Esc" }), { key: "Escape" });
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "answer" && entry.question === "b7-approve-1" && entry.answer === "Back")).toBe(true));
+    await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());
+  });
+
+  // Final review F9: a taken-over item keeps a hive cell, so its cards were hidden on the desk while Needs you counted them.
+  test("a taken-over item's open card shows on the desk and its row brings it up", async () => {
+    const fixture = loadFixture("reviews");
+    const taken = fixture.hud.items["acme-api-482"]!;
+    taken.requestedReview = { ...taken.requestedReview!, takenOver: { at: fixture.now, head: taken.requestedReview!.head } };
+    taken.worker = { state: "working", port: 3482 };
+    delete fixture.hud.questions["review-acme-api-482-4f1c2a9b7e3d"];
+    fixture.hud.questions["acme-api-482-1"] = { kind: "choice", item: "acme-api-482", question: "Which mapper option?", recommended: null, evidence: "", options: ["Keep", "Drop"], draft: null, askedAt: fixture.now };
+    mountApp({ fixture });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^Reviews/ }));
+    const desk = await screen.findByRole("region", { name: "Review desk" });
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-acme-api-482-1")).toBeTruthy());
+    fireEvent.click(within(desk).getByRole("button", { name: /^After your answer/ }));
+    // The row has a press of its own: its Worker's card.
+    fireEvent.click(within(desk).getByRole("button", { name: "Show the card of api #482" }));
+    expect(within(column).getByTestId("question-acme-api-482-1")).toBeTruthy();
+  });
+
+  // Final review F10: a Review card shows only under the Reviews chip, so its notification's click switches to it.
+  test("a Review card's notification click under All switches to the Reviews chip and opens the card", async () => {
+    const app = mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^All/ }));
+
+    act(() => app.shellFake.click("review-acme-api-497-4f1c2a9b7e3d"));
+
+    expect(await screen.findByRole("region", { name: "Review desk" })).toBeTruthy();
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-review-acme-api-497-4f1c2a9b7e3d")).toBeTruthy());
+  });
+
+  // Final fix review, Minor 3: the engine took the press's doc and refused it with a note (no card). A card another
+  // device asks later is not this page's: it leaves the focus where it is.
+  test("an approve n press the engine refuses with a note claims no later card's focus", async () => {
+    const { app, desk } = await onDesk();
+    act(() => app.transport.setReviewViews({ "acme-api-482": { lane: { inLane: true, approvesByItself: false, sending: false } } }));
+    fireEvent.click(await within(desk).findByRole("button", { name: "Approve 1" }));
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    const first = await within(column).findByTestId("question-b7-approve-1");
+    const asked = loadFixture("reviews").now;
+    const askedAt = new Date(asked).toISOString();
+    // The card was dismissed: closed for the HUD, but the engine counts it open, so the next press is refused.
+    act(() => app.transport.take([{ id: "1793534400900-dismiss-l", kind: "dismiss", question: "b7-approve-1", questionAskedAt: askedAt, at: askedAt, doneAt: askedAt, note: null }]));
+    await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());
+    expect(first).toBeTruthy();
+    fireEvent.click(within(desk).getByRole("button", { name: "Approve 1" }));
+    await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "batchSettings" && entry.approveLane === true && entry.note !== null)).toBe(true));
+    within(desk).getByRole("button", { name: "Approve 1" }).focus();
+
+    const pr = loadFixture("reviews").hud.items["acme-api-482"]!;
+    const row = { item: "acme-api-482", repo: pr.repo, n: 482, title: pr.title, head: pr.requestedReview!.head };
+    const card = { kind: "choice", item: null, question: "Approve 1 PR in the fast lane?", recommended: null, evidence: "", options: ["Back", "Confirm 1"], draft: null, lane: { rows: [row], line: "1 approval." }, askedAt };
+    act(() => app.transport.apply({ questions: { "b7-approve-2": card } }));
+
+    const later = await within(column).findByTestId("question-b7-approve-2");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).not.toBe(within(later).getByRole("button", { name: "Back · Esc" }));
+  });
+
+  test("under another chip, Open cards on names the Review cards it holds back", async () => {
+    mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^All/ }));
+    const link = await screen.findByRole("button", { name: "Open cards on: Reviews · 3" });
+    fireEvent.click(link);
+    expect(await screen.findByRole("region", { name: "Review desk" })).toBeTruthy();
+  });
 });

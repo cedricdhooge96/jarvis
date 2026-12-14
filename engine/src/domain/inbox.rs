@@ -16,6 +16,8 @@ use super::ids::{AssetId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timesta
 use super::plan_card::PlanVerdictOfUser;
 use super::repo_settings::RepoOverrides;
 use super::repo_setup::{AllowEntry, PermissionMode, RepoSetup, SetupRefusal};
+use super::review_card::{ReviewAnswer, ReviewAnswerWord};
+use super::review_write::ReviewThread;
 use super::routing::{FloorRefusal, LadderStep, Tier};
 use super::workspace::{NewItems, Source};
 
@@ -147,6 +149,16 @@ pub enum CommandType {
     /// Merge the Item's approved PR with its checks passed, at the head Jarvis last read (issue
     /// #128, `pr_actions::take_merge`): the merge rule of the MERGE? card's "Merge now".
     MergePr,
+    /// Take a review item out of the fast lane (the Review desk, Task 13,
+    /// `fast_lane::take_out`): "Not in the lane", from any device. No undo in version 1.
+    OutOfLane,
+    /// Run a deep review of a review item (the Review desk, Task 17a, `deep_review::take`):
+    /// the Review card's Deep review, from any device. Its draft waits on the card.
+    DeepReview,
+    /// Run QA on a deep review's worktree (the Review desk, Task 17d, `deep_review::qa::take`):
+    /// the QA server, the QA author and the automated QA run at the draft's head, from any
+    /// device. The verdicts land in the draft's QA; no QA card is asked.
+    DeepReviewQa,
 }
 
 /// What a `request` doc carries.
@@ -503,6 +515,30 @@ pub enum InboxDoc {
         /// Jarvis's note.
         note: Option<String>,
     },
+    /// The user's answer to a Review card (the Review desk, Task 11; `domain::review_card`):
+    /// approve, request changes or comment with its text and line comments, or take over.
+    #[serde(rename = "reviewAnswer")]
+    #[ts(rename = "reviewAnswer")]
+    ReviewAnswer {
+        /// The card answered.
+        question: QuestionId,
+        /// The card's `askedAt`, so a card asked again never inherits an old answer.
+        question_asked_at: Timestamp,
+        /// What the user answered.
+        #[ts(as = "ReviewAnswerWord")]
+        answer: ReviewAnswer,
+        /// The review's text: a change request and a comment need one, an approval may have
+        /// one.
+        body: Option<String>,
+        /// The review's line comments.
+        threads: Vec<ReviewThread>,
+        /// When the HUD wrote it.
+        at: Timestamp,
+        /// When Jarvis took it.
+        done_at: Option<Timestamp>,
+        /// Jarvis's note.
+        note: Option<String>,
+    },
     /// An order for an Item, or to pause or resume the workspace.
     Command {
         /// What to do.
@@ -788,6 +824,11 @@ pub enum InboxDoc {
         /// GitHub write. Absent: false.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         remove: bool,
+        /// APPROVE n on the Reviews batch (the Review desk, Task 15, `lane_approval`): ask the
+        /// confirm card over the fast lane's rows that wait for it; it goes alone. Absent:
+        /// false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approve_lane: bool,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -854,6 +895,7 @@ impl InboxDoc {
             | Self::Dismiss { at, .. }
             | Self::Approval { at, .. }
             | Self::PlanAnswer { at, .. }
+            | Self::ReviewAnswer { at, .. }
             | Self::Command { at, .. }
             | Self::Request { at, .. }
             | Self::Settings { at, .. }
@@ -877,6 +919,7 @@ impl InboxDoc {
             | Self::Dismiss { done_at, .. }
             | Self::Approval { done_at, .. }
             | Self::PlanAnswer { done_at, .. }
+            | Self::ReviewAnswer { done_at, .. }
             | Self::Command { done_at, .. }
             | Self::Request { done_at, .. }
             | Self::Settings { done_at, .. }
@@ -951,7 +994,8 @@ impl InboxDoc {
             Self::Answer { question, .. }
             | Self::Dismiss { question, .. }
             | Self::Approval { question, .. }
-            | Self::PlanAnswer { question, .. } => Some(question),
+            | Self::PlanAnswer { question, .. }
+            | Self::ReviewAnswer { question, .. } => Some(question),
             Self::Request { question, .. } => question.as_ref(),
             _ => None,
         }
@@ -985,6 +1029,7 @@ impl InboxDoc {
             | Self::MyDefaults { done_at, .. }
             | Self::Approval { done_at, .. }
             | Self::PlanAnswer { done_at, .. }
+            | Self::ReviewAnswer { done_at, .. }
             | Self::Message { done_at, .. } => done_at.is_none(),
             Self::Command { done_at, .. } => commands_go && done_at.is_none(),
             Self::Request {
@@ -1054,6 +1099,7 @@ impl InboxDoc {
             | Self::Dismiss { done_at, note, .. }
             | Self::Approval { done_at, note, .. }
             | Self::PlanAnswer { done_at, note, .. }
+            | Self::ReviewAnswer { done_at, note, .. }
             | Self::Command { done_at, note, .. }
             | Self::Request { done_at, note, .. }
             | Self::Settings { done_at, note, .. }
@@ -1138,7 +1184,10 @@ impl InboxDoc {
                     | CommandType::CheckQaServer
                     | CommandType::RestartQaServer
                     | CommandType::ReadPr
-                    | CommandType::MergePr,
+                    | CommandType::MergePr
+                    | CommandType::OutOfLane
+                    | CommandType::DeepReview
+                    | CommandType::DeepReviewQa,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),

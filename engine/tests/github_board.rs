@@ -814,3 +814,168 @@ async fn a_project_item_without_a_status_is_probed_by_its_issues_state() {
     assert_eq!(line(16).status.as_deref(), Some("Todo"), "a Status wins");
     assert!(line(17).updated_at.is_some());
 }
+
+// --- the review search (the Review desk) ------------------------------------------------------
+
+/// A fake serving the Review desk's PRs: `acme/api` 480 (dependabot's), 482 and 483 (another
+/// reviewer's), `acme/web-app` 75 (a fork's), 76 (closed) and 77 (a draft).
+fn reviews_fake() -> FakeGithub {
+    let fake = FakeGithub::start().unwrap();
+    fake.serve_dir(&testkit::github::reviews_fixtures_dir())
+        .unwrap();
+    fake
+}
+
+fn hits(read: &ScopeRead) -> Vec<(String, u32, String, bool, bool, Option<bool>)> {
+    read.items
+        .iter()
+        .map(|item| {
+            let hit = item.review.as_ref().unwrap();
+            (
+                hit.repo.as_str().to_owned(),
+                hit.n,
+                hit.author.clone(),
+                hit.author_is_bot,
+                hit.draft,
+                hit.head_in_fork,
+            )
+        })
+        .collect()
+}
+
+/// Every open PR that asks the viewer, in any repository, newest first: a bot keeps that it
+/// is one, a fork's head says so, a draft is kept; a PR that asks someone else, or is closed,
+/// is not listed. The search text goes as a variable.
+#[tokio::test]
+async fn review_requests_reads_prs_across_repositories() {
+    let fake = reviews_fake();
+
+    let read = read_scope(&client(&fake), &Source::Reviews {})
+        .await
+        .unwrap();
+
+    let api = "acme/api".to_owned();
+    let web = "acme/web-app".to_owned();
+    assert_eq!(
+        hits(&read),
+        [
+            (
+                api.clone(),
+                480,
+                "dependabot[bot]".to_owned(),
+                true,
+                false,
+                Some(false)
+            ),
+            (api, 482, "teammate-a".to_owned(), false, false, Some(false)),
+            (
+                web.clone(),
+                75,
+                "teammate-b".to_owned(),
+                false,
+                false,
+                Some(true)
+            ),
+            (web, 77, "teammate-a".to_owned(), false, true, Some(false)),
+        ]
+    );
+    let first = &read.items[0];
+    assert_eq!(first.title, "Bump lodash from 4.17.20 to 4.17.21");
+    assert_eq!(first.review.as_ref().unwrap().head.len(), 40);
+    let sent = graphql_requests(&fake, "ReviewRequests");
+    assert_eq!(sent.len(), 1);
+    let variables = &sent[0].body.as_ref().unwrap()["variables"];
+    assert_eq!(
+        variables["query"],
+        "is:pr is:open review-requested:@me archived:false"
+    );
+    assert_eq!(variables["first"], 100);
+    assert!(
+        !sent[0].body.as_ref().unwrap()["query"]
+            .as_str()
+            .unwrap()
+            .contains("review-requested"),
+        "the search text is a variable"
+    );
+}
+
+/// A node of the search that is no PR (an issue) is no review hit.
+#[tokio::test]
+async fn an_issue_node_of_the_search_is_dropped() {
+    let fake = reviews_fake();
+    let page = serde_json::json!({"data": {"search": {
+        "issueCount": 2, "pageInfo": {"hasNextPage": false, "endCursor": null},
+        "nodes": [
+            {"__typename": "Issue"},
+            {"__typename": "PullRequest", "number": 482, "title": "Add retry to the export job",
+             "createdAt": "2026-12-07T08:43:16Z", "repository": {"nameWithOwner": "acme/api"},
+             "headRefOid": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "baseRefName": "main",
+             "isDraft": false, "isCrossRepository": false,
+             "author": {"__typename": "User", "login": "teammate-a"}}]}}});
+    fake.next_status_on("ReviewRequests", 200, page.to_string());
+
+    let read = read_scope(&client(&fake), &Source::Reviews {})
+        .await
+        .unwrap();
+
+    let numbers: Vec<u32> = read.items.iter().filter_map(|item| item.n).collect();
+    assert_eq!(numbers, [482]);
+}
+
+/// A search that did not read every page is a wait: an incomplete listing would read as PRs
+/// that left it. Here the first page says there is more, and the budget runs out before it.
+#[tokio::test]
+async fn an_incomplete_search_is_a_wait() {
+    let fake = reviews_fake();
+    let page = serde_json::json!({"data": {"search": {
+        "issueCount": 101, "pageInfo": {"hasNextPage": true, "endCursor": "c100"},
+        "nodes": [{"__typename": "PullRequest", "number": 482,
+             "title": "Add retry to the export job", "createdAt": "2026-12-07T08:43:16Z",
+             "repository": {"nameWithOwner": "acme/api"},
+             "headRefOid": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "baseRefName": "main",
+             "isDraft": false, "isCrossRepository": false,
+             "author": {"__typename": "User", "login": "teammate-a"}}]}}});
+    fake.next_status_on("ReviewRequests", 200, page.to_string());
+    fake.set_remaining(FakeResource::Graphql, 0);
+
+    let read = read_scope(&client(&fake), &Source::Reviews {}).await;
+
+    assert!(matches!(read, Err(ReadError::Wait(_))), "{read:?}");
+}
+
+/// The viewer's own review drops the request (GitHub's rule), so the PR leaves the search.
+#[tokio::test]
+async fn a_review_by_the_viewer_drops_the_pr_from_the_search() {
+    let fake = reviews_fake();
+    fake.add_review("acme/api", 482, "acme-demo", "COMMENTED")
+        .unwrap();
+
+    let read = read_scope(&client(&fake), &Source::Reviews {})
+        .await
+        .unwrap();
+
+    let numbers: Vec<u32> = read.items.iter().filter_map(|item| item.n).collect();
+    assert_eq!(numbers, [480, 75, 77]);
+}
+
+/// The probe of a Reviews batch is the search: one line per PR, keyed by its review item, the
+/// head and the draft state.
+#[tokio::test]
+async fn the_probe_of_a_reviews_batch_is_one_line_per_hit() {
+    let fake = reviews_fake();
+
+    let probe = probe_scope(&client(&fake), &Source::Reviews {}, &[])
+        .await
+        .unwrap();
+
+    let line = &probe.0[&ProbeKey::Review {
+        item: jarvis_engine::domain::ItemId::new("acme-web-app-77").unwrap(),
+        number: 77,
+    }];
+    assert_eq!(
+        line.status.as_deref(),
+        Some("7777777777777777777777777777777777777777 draft")
+    );
+    assert_eq!(line.updated_at, None);
+    assert_eq!(probe.0.len(), 4);
+}

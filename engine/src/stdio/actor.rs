@@ -127,7 +127,7 @@ use crate::domain::remote_edit::{self, RemoteChange, WhatRuns};
 use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_values};
 use crate::domain::repo_setup::{newest_setup_docs, setup_of, ties_without};
 use crate::domain::request::lost_add_work_reads;
-use crate::domain::review::{self, ReviewResult};
+use crate::domain::review::{self, ReviewResult, ReviewSubject};
 use crate::domain::review_decisions;
 use crate::domain::rules::{
     self, Begin, BoardCommit, NotResumed, Patch, Taking, Wake, Work, WorkContext, WorkOutcome,
@@ -156,17 +156,21 @@ use crate::github::pick::{PickFilter, Previewed};
 use crate::host::{HostEvent, Hosts};
 use crate::protocol::{
     CloneState, ErrorCode, Event, GatewayPairResult, HostTestResult, IssueList, IssueRow, Live,
-    ProtocolError, Reply, Request, ServeView, SnapshotFrame, SourcePreview, to_wire,
+    ProtocolError, Reply, Request, ReviewRequestRow, ServeView, SnapshotFrame, SourcePreview,
+    to_wire,
 };
 use crate::serve::ServeError;
 use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
-    BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc, RaterBook, RaterSetup,
-    RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
+    BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, MachineFacts,
+    PlanReviewOrder, PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc,
+    RaterBook, RaterSetup, RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder,
+    WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
+    deep_review::DeepReviewOrder,
     publish::{FetchOrder, PushOrder},
+    quick_read::{ChangesOrder, QuickReadOrder},
     reads_the_source,
     review::ReviewOrder,
     review::{FreshOrder, OwnReviewOrder},
@@ -244,10 +248,22 @@ struct LiveExecutor {
     room_holds: watch::Sender<BTreeSet<HostName>>,
     /// The Items whose QA server the state wants (bounded resources Task 11,
     /// `qa_port::qa_servers_wanted`).
-    qa_servers: watch::Sender<BTreeSet<ItemId>>,
+    qa_servers: watch::Sender<BTreeSet<(ItemId, qa_port::QaKind)>>,
     /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`, final
     /// review I8): told before each start is sent, and after each commit.
     starts: watch::Sender<BTreeSet<ItemId>>,
+    /// The review items and heads whose quick read the state still wants
+    /// (`quick_read::reads_wanted`): told as the starts are.
+    quick_reads: watch::Sender<BTreeSet<(ItemId, String)>>,
+    /// The review items and heads whose change facts the state still wants read
+    /// (`quick_read::changes_wanted`): told as the starts are.
+    change_reads: watch::Sender<BTreeSet<(ItemId, String)>>,
+    /// The machines and clones the rules read (`Actor::machines`, `Actor::clones`): told at
+    /// each snapshot, so a deep review waits for a machine of its Tie as the rules see it.
+    machines: watch::Sender<MachineFacts>,
+    /// The review items and heads whose deep review the state still wants
+    /// (`deep_review::wanted`): told as the quick reads are.
+    deep_reviews: watch::Sender<BTreeSet<(ItemId, String)>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -355,6 +371,17 @@ impl Batches {
         let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
         let (wanting, starts) =
             watch::channel(crate::domain::dispatch::starts_wanted(store.state()));
+        let (wanting_reads, quick_reads) = watch::channel(crate::domain::quick_read::reads_wanted(
+            store.state(),
+            store.inbox(),
+            &store.now(),
+        ));
+        let (wanting_changes, change_reads) =
+            watch::channel(crate::domain::quick_read::changes_wanted(store.state()));
+        // The actor tells the machines at its next snapshot: a deep review waits for them.
+        let (telling_machines, machines) = watch::channel(MachineFacts::default());
+        let (wanting_deep, deep_reviews) =
+            watch::channel(crate::domain::deep_review::wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -367,6 +394,10 @@ impl Batches {
                 room_holds,
                 qa_servers,
                 starts,
+                quick_reads,
+                change_reads,
+                machines,
+                deep_reviews,
             },
             results.clone(),
             received,
@@ -386,12 +417,17 @@ impl Batches {
             room_holds: holding_room,
             qa_servers: serving_qa,
             starts: wanting,
+            quick_reads: wanting_reads,
+            change_reads: wanting_changes,
+            machines: telling_machines,
+            deep_reviews: wanting_deep,
         });
     }
 
-    /// The Items of `state` whose QA server the engine keeps (`qa_port::qa_servers_wanted`);
+    /// The QA servers of `state` the engine keeps, each Item's and each deep review's
+    /// (`qa_port::qa_servers_wanted`);
     /// none under the write guard, where none starts.
-    fn qa_servers(&self, state: &HudState) -> BTreeSet<ItemId> {
+    fn qa_servers(&self, state: &HudState) -> BTreeSet<(ItemId, qa_port::QaKind)> {
         if self.write_guard {
             BTreeSet::new()
         } else {
@@ -467,6 +503,7 @@ impl Batches {
                 &executor.starts,
                 crate::domain::dispatch::starts_wanted(state),
             );
+            tell_wanted_reads(executor, store);
         }
     }
 
@@ -606,6 +643,7 @@ impl Batches {
                     &executor.starts,
                     crate::domain::dispatch::starts_wanted(store.state()),
                 );
+                tell_wanted_reads(executor, store);
             }
             self.executor.as_ref().map(|executor| &executor.commands)
         } else {
@@ -1090,17 +1128,12 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
                 decision,
             }))
         }),
-        Work::Qa { item, url, sha } => {
-            qa_order(store, &item, url, sha).map(|order| WorkCommand::Qa(Box::new(order)))
-        }
-        serve @ Work::ServeQa { .. } => {
-            qa_serve_order(store, serve).map(|order| WorkCommand::ServeQa(Box::new(order)))
-        }
-        Work::StopQa { item } => Some(WorkCommand::StopQa(item)),
-        Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
-            .map(|order| WorkCommand::QaRun(Box::new(order))),
-        Work::CheckQaReady { item, question, at } => qa_ready_order(store, &item, question, at)
-            .map(|order| WorkCommand::QaReady(Box::new(order))),
+        qa @ (Work::Qa { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
+        | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
+        | Work::CheckQaReady { .. }) => qa_command(store, qa),
         Work::RunChecks { item, sha, .. } => {
             checks_order(store, &item, sha).map(|order| WorkCommand::Checks(Box::new(order)))
         }
@@ -1136,6 +1169,9 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
             }
             order.map(|order| WorkCommand::PlanReview(Box::new(order)))
         }
+        desk @ (Work::QuickRead { .. } | Work::ReadChanges { .. } | Work::DeepReview { .. }) => {
+            review_desk_order(store, desk)
+        }
         other => {
             tracing::warn!(?other, "no Worker's work: not handed to the Worker side");
             None
@@ -1145,6 +1181,147 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         tracing::warn!("a Worker's work names no Item or Worker the store holds: dropped");
     }
     order
+}
+
+/// The command of the Review desk's work `work` (a quick read, a change facts read, a deep
+/// review) with what `store` holds of its review item; none for other work or an item gone.
+fn review_desk_order(store: &Store, work: Work) -> Option<WorkCommand> {
+    match work {
+        Work::QuickRead { item, head, host } => quick_read_order(store, &item, head, host)
+            .map(|order| WorkCommand::QuickRead(Box::new(order))),
+        Work::ReadChanges { item, head } => {
+            changes_order(store, &item, head).map(|order| WorkCommand::ReadChanges(Box::new(order)))
+        }
+        deep @ Work::DeepReview { .. } => {
+            deep_review_order(store, deep).map(|order| WorkCommand::DeepReview(Box::new(order)))
+        }
+        _ => None,
+    }
+}
+
+/// Tells `executor` the Review desk's reads and deep reviews `store` still wants: one sent
+/// before its commit told them would be dropped as unwanted.
+fn tell_wanted_reads(executor: &LiveExecutor, store: &Store) {
+    tell_if_changed(
+        &executor.quick_reads,
+        crate::domain::quick_read::reads_wanted(store.state(), store.inbox(), &store.now()),
+    );
+    tell_if_changed(
+        &executor.change_reads,
+        crate::domain::quick_read::changes_wanted(store.state()),
+    );
+    tell_if_changed(
+        &executor.deep_reviews,
+        crate::domain::deep_review::wanted(store.state()),
+    );
+}
+
+/// The [`QuickReadOrder`] of review item `item`'s quick read of `head` on `host`: its PR, its
+/// base, step V1's settings (its flow's, else the shipped prompt) and its call within the
+/// repository's bounds.
+fn quick_read_order(
+    store: &Store,
+    item: &ItemId,
+    head: String,
+    host: HostName,
+) -> Option<QuickReadOrder> {
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(item)?;
+    let review = it.requested_review.as_ref()?;
+    let step = flow::of_item(state, inbox, it)
+        .settings(BuiltInStep::QuickRead)
+        .cloned()
+        .unwrap_or_else(|| prompt::shipped(PromptStep::QuickRead));
+    Some(QuickReadOrder::new(
+        item.clone(),
+        it.repo_name()?,
+        it.n.int()?,
+        head,
+        review.base.clone(),
+        host,
+        step,
+        &bounds_of(inbox, &it.repo),
+    ))
+}
+
+/// The [`DeepReviewOrder`] of a [`Work::DeepReview`]: its PR, base and title, the repository's
+/// Tie (the executor picks the machine of it that holds the clone), the Feature flow's step 9
+/// (the Review request flow has none), the repository's bounds and Setup; the reviewers and
+/// `runs_code` as the domain decided them. None for other work or an item gone.
+fn deep_review_order(store: &Store, work: Work) -> Option<DeepReviewOrder> {
+    let Work::DeepReview {
+        item,
+        head,
+        worker,
+        reviewers,
+        runs_code,
+    } = work
+    else {
+        return None;
+    };
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(&item)?;
+    let review = it.requested_review.as_ref()?;
+    let repo = it.repo_name()?;
+    let setup = setup_of(state, inbox, repo.as_str());
+    let step = flow::flow_of(state, inbox, &it.repo, &FlowId::feature())
+        .settings(BuiltInStep::Review)
+        .cloned()
+        .unwrap_or_else(|| prompt::shipped(PromptStep::Review));
+    Some(DeepReviewOrder {
+        n: it.n.int()?,
+        base: review.base.clone(),
+        title: it.title.clone(),
+        tie: setup.machines.value.clone(),
+        bounds: bounds_of(inbox, &it.repo),
+        setup,
+        step,
+        item,
+        repo,
+        head,
+        worker,
+        reviewers,
+        runs_code,
+    })
+}
+
+/// The [`ChangesOrder`] of review item `item`'s change facts read at `head`.
+fn changes_order(store: &Store, item: &ItemId, head: String) -> Option<ChangesOrder> {
+    let it = store.state().items.get(item)?;
+    it.requested_review.as_ref()?;
+    Some(ChangesOrder {
+        item: item.clone(),
+        repo: it.repo_name()?,
+        n: it.n.int()?,
+        head,
+    })
+}
+
+/// The [`WorkCommand`] of a QA `work` (an Item's or a deep review's): its author, its server's
+/// start or stop, its automated run, its readiness check; none for any other work, or when the
+/// store no longer holds what it needs.
+fn qa_command(store: &Store, work: Work) -> Option<WorkCommand> {
+    match work {
+        Work::Qa {
+            item,
+            url,
+            sha,
+            target,
+        } => {
+            qa_order(store, &item, (url, sha), target).map(|order| WorkCommand::Qa(Box::new(order)))
+        }
+        serve @ Work::ServeQa { .. } => {
+            qa_serve_order(store, serve).map(|order| WorkCommand::ServeQa(Box::new(order)))
+        }
+        Work::StopQa { item, target } => Some(WorkCommand::StopQa((item, target.kind()))),
+        Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
+            .map(|order| WorkCommand::QaRun(Box::new(order))),
+        Work::RunDeepQa { item, head, at } => deep_qa_run_order(store, &item, &head, at)
+            .map(|order| WorkCommand::DeepQaRun(Box::new(order), head)),
+        Work::CheckQaReady { item, question, at } => qa_ready_order(store, &item, question, at)
+            .map(|order| WorkCommand::QaReady(Box::new(order))),
+        _ => None,
+    }
 }
 
 /// The [`QaServeOrder`] of a [`Work::ServeQa`] (bounded resources, Task 11): the dev server
@@ -1158,6 +1335,7 @@ fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
         port,
         sha,
         env,
+        target,
     } = work
     else {
         return None;
@@ -1166,7 +1344,11 @@ fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
     let it = state.items.get(&item)?;
     let repo = it.repo_name()?;
     let setup = setup_of(state, inbox, repo.as_str());
-    let parts = crate::domain::dispatch::qa_parts(state, inbox, it, &sha);
+    // A deep review serves the whole repository's server: its Parts come from no Checks' diff.
+    let parts = match target {
+        qa_port::QaFor::Item => crate::domain::dispatch::qa_parts(state, inbox, it, &sha),
+        qa_port::QaFor::Deep { .. } => Vec::new(),
+    };
     // A Setup that no longer runs a dev server for the change: an empty command, which the
     // executor answers with `QaServed` `Err` (no Item waits for an order that never goes).
     let at = crate::domain::qa_port::qa_server_of(&setup, &parts);
@@ -1185,6 +1367,7 @@ fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
         worktree,
         port,
         sha,
+        target,
     })
 }
 
@@ -1201,6 +1384,8 @@ fn checks_order(store: &Store, item: &ItemId, sha: String) -> Option<ChecksOrder
         setup: setup_of(state, inbox, repo.as_str()),
         repo,
         sha,
+        base: None,
+        until: None,
     })
 }
 
@@ -1339,13 +1524,25 @@ fn review_order(
         waivers: it.disputes.waivers.clone(),
         decisions: review_decisions::of_item(state, inbox, item),
         repo,
+        base: None,
+        subject: ReviewSubject::Issue,
+        until: None,
     })
 }
 
 /// The [`QaOrder`] of Item `item`'s `QA: <url> @ <sha>` line: its repository, its Worker's
 /// name, the issue to read again (a request-born Item's text instead), and the round and
-/// earlier round as the store holds them (`qa::round_of`, `qa::earlier_of`).
-fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<QaOrder> {
+/// earlier round as the store holds them (`qa::round_of`, `qa::earlier_of`). For a deep
+/// review's QA (`target`, Task 17d) see [`deep_qa_order`].
+fn qa_order(
+    store: &Store,
+    item: &ItemId,
+    (url, sha): (String, String),
+    target: qa_port::QaFor,
+) -> Option<QaOrder> {
+    if let qa_port::QaFor::Deep { .. } = target {
+        return deep_qa_order(store, item, (url, sha), target);
+    }
     let state = store.state();
     let it = state.items.get(item)?;
     let repo = it.repo_name()?;
@@ -1388,6 +1585,51 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Qa)),
         bounds: bounds_of(store.inbox(), &it.repo),
+        target,
+    })
+}
+
+/// The [`QaOrder`] of review item `item`'s deep review's QA (Task 17d): the author in
+/// `gh-<n>-deep` on the machine the deep review ran on, a first round with no earlier one, the PR's number and
+/// title as its facts (a PR has no issue to read), and the Feature flow's step 10, as the deep
+/// review reads its step 9 (the Review request flow has no QA step).
+fn deep_qa_order(
+    store: &Store,
+    item: &ItemId,
+    (url, sha): (String, String),
+    target: qa_port::QaFor,
+) -> Option<QaOrder> {
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(item)?;
+    let machine = deep_machine(it)?;
+    let setup = crate::domain::repo_setup::setup_of(state, inbox, it.repo.as_str());
+    let server_env = qa_port::port_of_qa(&setup, &url, None)
+        .map(|port| qa_port::filled(&setup.server_env.value, port))
+        .unwrap_or_default();
+    Some(QaOrder {
+        server_env,
+        // The engine's QA server is the dev server: no production preview is served.
+        preview: crate::domain::qa_preview::author_sentence(None),
+        item: item.clone(),
+        host: Some(machine),
+        batch: it.batch.clone(),
+        name: crate::domain::deep_review::worktree(it)?,
+        n: it.n.to_string(),
+        repo: it.repo_name()?,
+        issue: None,
+        request: Some(format!("Pull request #{}: {}", it.n, it.title)),
+        url,
+        sha,
+        round: 1,
+        earlier: None,
+        note: None,
+        report: None,
+        step: flow::flow_of(state, inbox, &it.repo, &crate::domain::FlowId::feature())
+            .settings(BuiltInStep::Qa)
+            .cloned()
+            .unwrap_or_else(|| prompt::shipped(PromptStep::Qa)),
+        bounds: bounds_of(inbox, &it.repo),
+        target,
     })
 }
 
@@ -1469,6 +1711,49 @@ fn qa_run_order(
         bounds: bounds_of(store.inbox(), &it.repo),
         host: it.machine().cloned(),
     })
+}
+
+/// The [`QaRunOrder`] of the automated QA run of review item `item`'s deep review at `head`,
+/// asked at `at` (Task 17d): the QA's address, the author's tests that a run may drive and its
+/// login, in `gh-<n>-deep` on the machine the deep review ran on. Its Question is the run's key only
+/// (`QuestionId::of_deep_qa`): no card is asked. None when the deep review's QA no longer runs
+/// at `head`, or when its machine is not recorded: no other machine holds its worktree.
+fn deep_qa_run_order(
+    store: &Store,
+    item: &ItemId,
+    head: &str,
+    at: Timestamp,
+) -> Option<QaRunOrder> {
+    let it = store.state().items.get(item)?;
+    let deep = it
+        .requested_review
+        .as_ref()?
+        .deep
+        .as_ref()
+        .filter(|deep| deep.head == head)?;
+    let qa = deep.qa.as_ref()?;
+    let machine = deep_machine(it)?;
+    Some(QaRunOrder {
+        item: item.clone(),
+        question: QuestionId::of_deep_qa(item),
+        at,
+        repo: it.repo_name()?,
+        name: crate::domain::deep_review::worktree(it)?,
+        n: it.n.to_string(),
+        url: qa.url.clone()?,
+        sha: head.to_owned(),
+        login: qa.login.clone().unwrap_or_default(),
+        tests: crate::domain::qa_run::tests_to_run(&qa.tests),
+        bounds: bounds_of(store.inbox(), &it.repo),
+        host: Some(machine),
+    })
+}
+
+/// The machine review item `it`'s deep review ran on, where its worktree is: its QA's author
+/// and run go there, never to the item's first machine with a clone, which may hold no
+/// `gh-<n>-deep`. None when not recorded; `deep_review::qa::take` then started no QA.
+fn deep_machine(it: &crate::domain::Item) -> Option<HostName> {
+    it.requested_review.as_ref()?.deep.as_ref()?.machine.clone()
 }
 
 /// The [`PlanReviewOrder`] of Item `item`'s work plan of round `round` (spec §4, Task 8): its
@@ -2080,6 +2365,35 @@ impl Actor {
                 .or_else(|| {
                     crate::domain::repo_setup::new_empty_tie(&doc, self.store.inbox())
                         .map(|refusal| refusal.to_string())
+                })
+                // Review desk Task 3b: one Reviews batch at a time, fixed at `newItems: ask`.
+                .or_else(|| {
+                    crate::domain::reviews_batch_refusal(
+                        self.store.state(),
+                        self.store.inbox(),
+                        &id,
+                        &doc,
+                    )
+                })
+                // Review desk Task 11: a Review card's answer the engine cannot take.
+                .or_else(|| {
+                    crate::domain::review_card::answer_refusal(
+                        self.store.state(),
+                        self.store.inbox(),
+                        &id,
+                        &doc,
+                    )
+                })
+                // Review desk Task 18c: a request may not take a taken-over PR's draft card's name.
+                .or_else(|| crate::domain::issue_draft::request_refusal(&id, &doc))
+                // Review desk Task 17d: no QA runs on a head that may run no code.
+                .or_else(|| {
+                    crate::domain::deep_review::qa_refusal(
+                        self.store.state(),
+                        self.store.inbox(),
+                        &id,
+                        &doc,
+                    )
                 }) {
                     return self.reply(Some(req), Err(error_of(ErrorCode::Invalid, &reason)));
                 }
@@ -3890,6 +4204,21 @@ impl Actor {
             );
             self.batches.tell_work(lost.work, &self.store);
         }
+        // A deep review the restart cut off fails, in every batch, closed ones too, which no
+        // Board commit resumes; an ended item's worktree is cleaned up.
+        let deep = self.in_context(|ctx| {
+            crate::domain::deep_review::lost(self.store.state(), self.store.inbox(), ctx)
+        });
+        if deep != Patch::default() {
+            let work = deep.work.clone();
+            tracing::info!(
+                clean_ups = work.len(),
+                "deep reviews the restart cut off fail"
+            );
+            if self.commit(deep) && !work.is_empty() {
+                self.batches.tell_work(work, &self.store);
+            }
+        }
         // An issue draft whose call or create the restart lost (D12): its call is sent again,
         // its create never (the draft is asked again).
         let drafts =
@@ -4199,19 +4528,34 @@ impl Actor {
     /// card (issue #67): a result the rules dropped (a hand answer came first) stores none. A
     /// failed write is logged; the card then shows the screenshot as unavailable.
     fn store_shots(&mut self, outcome: &WorkOutcome, patch: &Patch) {
-        let (
+        let Some(state) = patch.state.as_ref() else {
+            return;
+        };
+        // Task 17d: a deep review's run names its screenshots on the draft's QA, not on a card.
+        let (ran, tests) = match outcome {
             WorkOutcome::QaRan {
                 question,
                 outcome: Ok(ran),
                 ..
+            } => match state.questions.get(question) {
+                Some(Question::Qa { tests, .. }) => (ran, tests),
+                _ => return,
             },
-            Some(state),
-        ) = (outcome, patch.state.as_ref())
-        else {
-            return;
-        };
-        let Some(Question::Qa { tests, .. }) = state.questions.get(question) else {
-            return;
+            WorkOutcome::DeepQaRan {
+                item,
+                outcome: Ok(ran),
+                ..
+            } => match state
+                .items
+                .get(item)
+                .and_then(|it| it.requested_review.as_ref())
+                .and_then(|review| review.deep.as_ref())
+                .and_then(|deep| deep.qa.as_ref())
+            {
+                Some(qa) => (ran, &qa.tests),
+                None => return,
+            },
+            _ => return,
         };
         for (asset, bytes) in ran.iter().filter_map(|test| test.shot.as_ref()) {
             let named = tests.iter().any(|test| {
@@ -4868,6 +5212,12 @@ impl Actor {
 
     /// Hands the current snapshot to the writer, replacing any it has not written yet.
     fn publish(&mut self) -> Arc<SnapshotFrame> {
+        if let Some(executor) = &self.batches.executor {
+            tell_if_changed(
+                &executor.machines,
+                MachineFacts::new(self.machines(), self.clones()),
+            );
+        }
         let frame = Arc::new(to_wire(self.store.snapshot(), &self.live));
         self.snapshots.send_replace(Some(Arc::clone(&frame)));
         self.greeted = true;
@@ -4948,6 +5298,18 @@ fn looked_outcome(looked: Looked) -> Outcome {
             count: Some(preview.count),
             repo: preview.repo.map(|repo| repo.to_string()),
             error: None,
+            repos: preview.repos,
+            drafts: preview.drafts,
+            rows: preview
+                .rows
+                .into_iter()
+                .map(|row| ReviewRequestRow {
+                    repo: row.repo.to_string(),
+                    number: row.number,
+                    title: row.title,
+                    author: row.author,
+                })
+                .collect(),
         }),
         Looked::Preview(Previewed::NotASource(words) | Previewed::NoAccess(words)) => {
             serde_json::to_value(SourcePreview {
@@ -4955,6 +5317,9 @@ fn looked_outcome(looked: Looked) -> Outcome {
                 count: None,
                 repo: None,
                 error: Some(words),
+                repos: None,
+                drafts: None,
+                rows: Vec::new(),
             })
         }
         // The actor answers a preview's issue itself (`Actor::previewed`): it reads the store;
@@ -5129,6 +5494,8 @@ mod tests {
                 stored: None,
                 orphan: false,
                 kind: StartKind::Branch {
+                    head: None,
+                    take_over: false,
                     branch: "fix/7".to_owned(),
                     text: "Rebase it.".to_owned(),
                     doc: Some(doc),
@@ -5159,6 +5526,121 @@ mod tests {
         let (kept, handed) = worker_side(vec![check.clone()], true);
 
         assert_eq!((kept, handed), (Vec::new(), vec![check]));
+    }
+
+    /// Review desk Task 9: the change facts read and the quick read write nothing others see, so
+    /// both are handed under the guard, each as its order with what the store holds of the
+    /// review item: its PR, its base, step V1's read-only call.
+    #[test]
+    fn under_the_guard_the_review_desks_reads_are_handed_as_orders() {
+        use super::{WorkCommand, worker_order};
+        use crate::domain::HostName;
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let id = ItemId::new("acme-api-482").unwrap();
+        let head = item["requestedReview"]["head"].as_str().unwrap().to_owned();
+        let host = HostName::new("box").unwrap();
+        let read = Work::QuickRead {
+            item: id.clone(),
+            head: head.clone(),
+            host: host.clone(),
+        };
+        let changes = Work::ReadChanges {
+            item: id.clone(),
+            head: head.clone(),
+        };
+
+        let (kept, handed) = worker_side(vec![read.clone(), changes.clone()], true);
+        assert_eq!(
+            (kept, handed),
+            (Vec::new(), vec![read.clone(), changes.clone()])
+        );
+
+        let Some(WorkCommand::QuickRead(order)) = worker_order(&store, read, true) else {
+            panic!("no quick read order");
+        };
+        assert_eq!(
+            (
+                order.repo.as_str(),
+                order.n,
+                order.head.as_str(),
+                order.base.as_str()
+            ),
+            ("acme/api", 482, head.as_str(), "main")
+        );
+        assert_eq!(order.host, host);
+        assert_eq!(
+            order.call.tools,
+            crate::domain::cli_agent::ToolPolicy::read_only()
+        );
+        assert!(order.call.schema.is_some());
+        let Some(WorkCommand::ReadChanges(order)) = worker_order(&store, changes, true) else {
+            panic!("no change facts order");
+        };
+        assert_eq!((order.repo.as_str(), order.n), ("acme/api", 482));
+    }
+
+    /// Task 17b: a press's deep review reaches the executor as its order, never logged and
+    /// dropped: the PR, its base and title, the reviewers and `runs_code` as the domain decided,
+    /// and the repository's Tie, which the executor picks the machine of.
+    #[test]
+    fn a_deep_review_is_handed_as_its_order() {
+        use super::{WorkCommand, worker_order};
+        use crate::domain::repo_setup::MachineTie;
+        use crate::domain::review::ReviewerSpec;
+        use crate::domain::worker::WorkerName;
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let head = item["requestedReview"]["head"].as_str().unwrap().to_owned();
+        let reviewers = vec![ReviewerSpec::Claude {
+            class: None,
+            effort: None,
+        }];
+        let deep = Work::DeepReview {
+            item: ItemId::new("acme-api-482").unwrap(),
+            head: head.clone(),
+            worker: WorkerName::new("gh-482-deep").unwrap(),
+            reviewers: reviewers.clone(),
+            runs_code: false,
+        };
+
+        let (kept, handed) = worker_side(vec![deep.clone()], false);
+        assert_eq!((kept, handed), (Vec::new(), vec![deep.clone()]));
+
+        let Some(WorkCommand::DeepReview(order)) = worker_order(&store, deep, false) else {
+            panic!("no deep review order");
+        };
+        assert_eq!(
+            (
+                order.repo.as_str(),
+                order.n,
+                order.head.as_str(),
+                order.base.as_str(),
+                order.worker.as_str()
+            ),
+            ("acme/api", 482, head.as_str(), "main", "gh-482-deep")
+        );
+        assert_eq!(order.reviewers, reviewers);
+        assert!(!order.runs_code);
+        assert_eq!(order.tie, MachineTie::All);
     }
 
     /// P3 Task 7 (the carry from Task 4a): an Item started on the second machine has every later
@@ -5225,6 +5707,7 @@ mod tests {
                 known: None,
             },
             Work::Qa {
+                target: crate::domain::qa_port::QaFor::Item,
                 item: id.clone(),
                 url: "n/a".to_owned(),
                 sha: sha.clone(),
@@ -5367,6 +5850,7 @@ mod tests {
             &BTreeSet::new(),
             &inbox,
             CarryMode::NewBatch,
+            &crate::domain::Timestamp::new("2026-11-01T12:00:00.000Z").unwrap(),
         );
         let dir = tempfile::TempDir::new().unwrap();
         let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
@@ -5479,7 +5963,13 @@ mod tests {
         assert_eq!(order.issue, None);
         let words = "Export the visible rows\n\nUsers want a CSV.";
         assert_eq!(order.request.as_deref(), Some(words));
-        let qa = super::qa_order(&store, &id, "n/a".to_owned(), "3f9a2c1".to_owned()).unwrap();
+        let qa = super::qa_order(
+            &store,
+            &id,
+            ("n/a".to_owned(), "3f9a2c1".to_owned()),
+            crate::domain::qa_port::QaFor::Item,
+        )
+        .unwrap();
         assert_eq!(qa.request.as_deref(), Some(words));
         assert_eq!(order.n, ItemNumber::Text("req-3".to_owned()));
         assert_eq!(order.plan, "1. Add the button.");
@@ -5487,6 +5977,49 @@ mod tests {
         assert_eq!(order.planner, Some(cell("c3/high")));
         // Another round: none.
         assert_eq!(super::plan_review_order(&store, &id, 1), None);
+    }
+
+    /// Review desk Task 17d: a deep review's QA author and run go to the machine the deep review
+    /// ran on, where `gh-<n>-deep` is, not to the item's first machine with a clone; with none
+    /// recorded neither order goes anywhere.
+    #[test]
+    fn a_deep_qas_orders_go_to_the_deep_reviews_machine() {
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let mut item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let head = item["requestedReview"]["head"].clone();
+        item["requestedReview"]["deep"] = serde_json::json!({"head": head, "state": "ready",
+            "worktree": "gh-482-deep", "machine": "wsl-box",
+            "qa": {"verdicts": [], "state": "running", "url": "http://localhost:3000/",
+                "tests": []}});
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let id = ItemId::new("acme-api-482").unwrap();
+        let head = head.as_str().unwrap().to_owned();
+        let target = crate::domain::qa_port::QaFor::Deep { head: head.clone() };
+        let at = crate::domain::Timestamp::new("2026-12-07T10:05:00.000Z").unwrap();
+        let wsl = Some(crate::domain::HostName::new("wsl-box").unwrap());
+
+        let author = super::qa_order(&store, &id, ("u".to_owned(), head.clone()), target.clone());
+        let run = super::deep_qa_run_order(&store, &id, &head, at.clone());
+
+        assert_eq!(author.map(|order| order.host), Some(wsl.clone()));
+        assert_eq!(run.map(|order| order.host), Some(wsl));
+
+        store
+            .apply_patch(
+                &serde_json::json!({"items": {"acme-api-482": {"requestedReview":
+                {"deep": {"machine": null}}}}}),
+            )
+            .unwrap();
+        assert!(super::qa_order(&store, &id, ("u".to_owned(), head.clone()), target).is_none());
+        assert!(super::deep_qa_run_order(&store, &id, &head, at).is_none());
     }
 
     /// Issue #87: the user's note on Approve reaches the reviewer with the approved plan, and
@@ -5525,7 +6058,13 @@ mod tests {
         let id = ItemId::new("acme-demo-7").unwrap();
 
         let review = super::review_order(&store, &id, "3f9a2c1".to_owned(), None).unwrap();
-        let qa = super::qa_order(&store, &id, "n/a".to_owned(), "3f9a2c1".to_owned()).unwrap();
+        let qa = super::qa_order(
+            &store,
+            &id,
+            ("n/a".to_owned(), "3f9a2c1".to_owned()),
+            crate::domain::qa_port::QaFor::Item,
+        )
+        .unwrap();
 
         assert_eq!(
             review.plan.as_deref(),
@@ -5573,8 +6112,8 @@ mod tests {
             super::qa_order(
                 &store,
                 &ItemId::new(n).unwrap(),
-                "n/a".to_owned(),
-                "3f9a2c1".to_owned(),
+                ("n/a".to_owned(), "3f9a2c1".to_owned()),
+                crate::domain::qa_port::QaFor::Item,
             )
             .unwrap()
         };

@@ -3,4 +3,4 @@
 /**
  * One built-in step of a code flow (spec §6.2), in the flow's order.
  */
-export type BuiltInStep = "issue" | "rate" | "start" | "claim" | "design" | "plan" | "workspace" | "implement" | "checks" | "review" | "qa" | "publish" | "follow" | "merge" | "afterMerge" | "investigate" | "report" | "questions" | "approaches" | "shortDesign" | "cleanUp";
+export type BuiltInStep = "issue" | "rate" | "start" | "claim" | "design" | "plan" | "workspace" | "implement" | "checks" | "review" | "qa" | "publish" | "follow" | "merge" | "afterMerge" | "investigate" | "report" | "questions" | "approaches" | "shortDesign" | "quickRead" | "sendReview" | "cleanUp";

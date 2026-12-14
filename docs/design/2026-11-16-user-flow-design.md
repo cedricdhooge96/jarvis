@@ -300,6 +300,10 @@ agents at once per person. So the default stays at two agents per machine, the N
 is ordered by how long an agent has been held and then by age, and no bulk approval exists:
 a card is read before it is answered.
 
+> **Replaced in part (2026-12-07).** The Review desk replaces the rule "no bulk approval exists"
+> for its fast lane only. Every other card is still read before it is answered. See
+> `2026-12-07-review-desk-design.md` §6.
+
 **Escalation** stays an engine policy, not a step: a failed try starts again one model up,
 within the repository's highest model, at most twice; past that the "Stronger model?" card.
 

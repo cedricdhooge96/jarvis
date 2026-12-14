@@ -71,3 +71,13 @@ test("an add slot is the dashed row as a button: it names its point and opens th
   expect(added).toEqual(["after implement"]);
   expect(getComputedStyle(slot).borderStyle).toBe("dashed");
 });
+
+test("a group's note says when its steps run, after its caption", () => {
+  render(
+    <StepCard.Group label="Take over" note="Runs only on a take-over">
+      <StepCard.Slot>+ Your step</StepCard.Slot>
+    </StepCard.Group>,
+  );
+  const group = screen.getByRole("group", { name: "Take over" });
+  expect(group.querySelector("[data-part=group-note]")?.textContent).toBe("Runs only on a take-over");
+});

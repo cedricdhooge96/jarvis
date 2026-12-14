@@ -11,6 +11,7 @@
 //! | `repo` with a label or a milestone | the REST list the read sends, at the same URLs, so the etag memory answers `304` |
 //! | `repo` with a search | `SearchIssues`, its hits in the scope's repository only |
 //! | `list` | `ProbeIssues` of the listed issues |
+//! | `reviews` | the review search itself (`ReviewRequests`): a line per PR, its head and draft state |
 //!
 //! Then, in every scope, `ProbeIssues` for the blockers of each held Item: On Hold, or blocked
 //! or chained on an open blocker (issue #30), whether or not its Setup moves cards.
@@ -24,7 +25,9 @@ use super::board::{
     graphql_as, listed_issues, project_filter, project_of, read_aliased_keys, reference_of,
 };
 use super::pr::pull_lines;
+use super::reviews::review_requests;
 use super::{GithubClient, required};
+use crate::domain::review_items::ReviewHit;
 use crate::domain::{
     BoardProbe, CallKind, IssueKey, IssueState, PrKey, RepoName, Repository, Resource, Source,
     Timestamp, probe_resource,
@@ -61,6 +64,10 @@ pub struct Probed {
     /// Each repository whose PR lines did not read, with why: none of its PR lines is in
     /// `probe`; every other repository's are.
     pub unread: BTreeMap<RepoName, ReadError>,
+    /// The review search's PRs, whole: the poll's reaction takes them as the scope, so a
+    /// second search cannot list other PRs than the lines this probe holds. Empty for every
+    /// other source.
+    pub reviews: Vec<ReviewHit>,
 }
 
 /// [`probe_scope`], then one `ProbePulls` per repository of the followed PRs `pulls` (Plan
@@ -77,6 +84,7 @@ pub async fn probe_with_pulls(
 ) -> Result<Probed, ReadError> {
     let mut spent = Spent::new(CallKind::Probe);
     let mut probe = BoardProbe::default();
+    let mut reviews = Vec::new();
     match scope {
         Source::Iteration { .. } | Source::View { .. } => {
             let (project, query, view) = scope.project().unwrap_or_default();
@@ -85,6 +93,12 @@ pub async fn probe_with_pulls(
         Source::Epic { .. } | Source::Label { .. } => {
             for listed in listed_issues(client, scope, &mut spent).await? {
                 probe.item(listed.key, listed.state.map(state_word), listed.updated_at);
+            }
+        }
+        Source::Reviews {} => {
+            reviews = review_requests(client, &mut spent).await?;
+            for hit in &reviews {
+                probe.review(hit);
             }
         }
         Source::List { refs } => {
@@ -128,7 +142,11 @@ pub async fn probe_with_pulls(
         spent.cost = spent.cost.saturating_add(pulled.cost);
     }
     client.note_probe_cost(resource, spent.cost);
-    Ok(Probed { probe, unread })
+    Ok(Probed {
+        probe,
+        unread,
+        reviews,
+    })
 }
 
 /// The lines of the followed PRs `pulls` alone (3B-U6): what the poll reads while a resumed Run's
@@ -138,7 +156,11 @@ pub(crate) async fn probe_pulls_only(client: &GithubClient, pulls: &[PrKey]) -> 
     let mut probe = BoardProbe::default();
     let mut spent = Spent::new(CallKind::Probe);
     let unread = pull_lines_of(client, pulls, &mut probe, &mut spent).await;
-    Probed { probe, unread }
+    Probed {
+        probe,
+        unread,
+        reviews: Vec::new(),
+    }
 }
 
 /// The line of each followed PR of `pulls` into `probe`, one `ProbePulls` per repository: a

@@ -155,6 +155,7 @@ impl QuestionLine {
             round: None,
             dispute: None,
             link: None,
+            lane: None,
             asked_at: asked_at.clone(),
         }
     }

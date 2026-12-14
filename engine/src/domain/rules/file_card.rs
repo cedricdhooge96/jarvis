@@ -281,6 +281,7 @@ fn asked_again(
         &mut content,
         &flow::layers_of_repo(state, inbox, repo),
     ));
+    left_out.extend(flow_file::leave_out_review_writes(&mut content));
     let accepted = record.accepted.as_ref();
     let same = asks(
         repo,
@@ -317,7 +318,8 @@ fn checked(
 ) -> Result<(FileContent, Vec<String>), flow_file::FileError> {
     let mut content = flow_file::parse(text)?;
     let now = flow::layers_of_repo(state, inbox, repo);
-    let left_out = flow_file::leave_out_other_kinds(&mut content, &now);
+    let mut left_out = flow_file::leave_out_other_kinds(&mut content, &now);
+    left_out.extend(flow_file::leave_out_review_writes(&mut content));
     let below = flow::layers_below(state, inbox, None);
     let reasons = flow::refusals(&content.layer(), &below);
     if reasons.is_empty() {

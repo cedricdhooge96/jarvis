@@ -1,0 +1,8 @@
+# Sends a review at the commit the rules read (`commitOID`): a review is tied to the code the user
+# read, and GitHub stores a stale one at that older commit. Every value is a variable. A mutation
+# has no `rateLimit` (it is a field of `Query`).
+mutation AddPullRequestReview($pullRequestId: ID!, $commitOID: GitObjectID!, $event: PullRequestReviewEvent!, $body: String, $threads: [DraftPullRequestReviewThread]) {
+  addPullRequestReview(input: { pullRequestId: $pullRequestId, commitOID: $commitOID, event: $event, body: $body, threads: $threads }) {
+    pullRequestReview { state submittedAt commit { oid } }
+  }
+}

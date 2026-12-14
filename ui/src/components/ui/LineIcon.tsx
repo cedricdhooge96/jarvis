@@ -105,3 +105,12 @@ export function LockIcon() {
     </LineIcon>
   );
 }
+
+/** The warning triangle, 16px: a gold banner's lead (boards R.6's stale draft and R.8's take-over warning). */
+export function WarningIcon() {
+  return (
+    <LineIcon size={16}>
+      <path d="M12 3l9.75 18h-19.5z M12 9.75v5.25 M12 17.4v1.2" />
+    </LineIcon>
+  );
+}

@@ -46,10 +46,14 @@ export function itemFlow(flows: Flows, item: Pick<Item, "repo" | "flow">): FlowV
   return builtIn === null ? null : viewOfFlow(builtIn);
 }
 
-/** `repo`'s flows (`owner/name` in any case) as a chip's choices, in the snapshot's order; the built-in five without them. */
+/**
+ * `repo`'s flows (`owner/name` in any case) as a chip's choices, in the snapshot's order; the built-in ones without them.
+ * The Review request flow is a review item's alone, and the engine refuses it for any other Item: no chip offers it.
+ */
 export function flowChoices(flows: Flows, repo: string | null): FlowChoice[] {
   const found = repoFlows(flows, repo);
-  return found === undefined || found.length === 0 ? [...BUILT_IN_CHOICES] : found.map((flow) => ({ value: flow.id, label: flow.name, kind: flow.kind }));
+  const all = found === undefined || found.length === 0 ? [...BUILT_IN_CHOICES] : found.map((flow) => ({ value: flow.id, label: flow.name, kind: flow.kind }));
+  return all.filter((choice) => choice.kind !== "reviewRequest");
 }
 
 /** What an Item on a user flow the repository no longer has calls its flow (Task 16 M-5). */

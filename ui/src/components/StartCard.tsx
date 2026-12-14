@@ -28,6 +28,8 @@ import { Card } from "./ui/Card";
 import { Dialog } from "./ui/Dialog";
 import { ChipSelect } from "./ui/ChipSelect";
 import { Label } from "./ui/Label";
+import { Banner } from "./ui/Banner";
+import { Ink } from "./ui/Ink";
 import { MonoChip } from "./ui/MonoChip";
 import { StateChip } from "./ui/StateChip";
 import { Switch } from "./ui/Switch";
@@ -40,21 +42,38 @@ function shownOf(row: StartRowView, pick: RowPick | undefined): { tier: Tier | n
 /**
  * How the rows lie: `table`, board 4.4's one line per row under its seven captions, the card held wide over the main
  * area; `stacked`, two lines per row under the captions Item and Out, where the card has the Questions column's width
- * (a phone, an old gate, a loose Item's one row).
+ * (a phone, an old gate, a loose Item's one row). The Reviews start card's (board R.2) have no chips: `reads`, one line
+ * per PR under five captions, which fit the column on a desktop; `reads-stacked`, the PR and its title beside its read
+ * and Out on a phone, which has no room for the author.
  */
-type Layout = "table" | "stacked";
+type Layout = "table" | "stacked" | "reads" | "reads-stacked";
 
-const CAPTIONS = { table: ["Item", "Title", "Flow", "Model", "Machine", "Size · risk", "Out"], stacked: ["Item", "Out"] } as const;
+const CAPTIONS = {
+  table: ["Item", "Title", "Flow", "Model", "Machine", "Size · risk", "Out"],
+  stacked: ["Item", "Out"],
+  reads: ["PR", "Title", "Author", "Read", "Out"],
+  "reads-stacked": ["PR and title", "Read", "Out"],
+} as const;
 
-/** The rows under their captions; a table's rows take its seven columns (`subgrid`), so the chips and switches line up. */
+const GRIDS: Partial<Record<Layout, string>> = {
+  table: "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto_auto]",
+  reads: "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]",
+  "reads-stacked": "grid-cols-[minmax(0,1fr)_auto_auto]",
+};
+
+/** A row of a grid layout: in the list's columns (`subgrid`), so the chips and switches line up. */
+const GRID_ROW = "col-span-full grid grid-cols-subgrid items-center gap-y-0.5 border-t border-state-start-edge py-1.5";
+
+/** How many of a Reviews card's rows show before "+ N more rows" (board R.2): a screen's worth on each width. */
+const READS_SHOWN = { wide: 6, phone: 4 } as const;
+
+/** The rows under their captions; a grid layout's rows take its columns (`subgrid`), so the chips and switches line up. */
 function Rows({ layout, captions, children }: { layout: Layout; captions: boolean; children: ReactNode }) {
+  const grid = GRIDS[layout];
   return (
-    <ul
-      aria-label="Start rows"
-      className={layout === "table" ? "m-0 grid list-none grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto_auto] gap-x-3 p-0" : "m-0 flex list-none flex-col p-0"}
-    >
+    <ul aria-label="Start rows" className={grid === undefined ? "m-0 flex list-none flex-col p-0" : `m-0 grid list-none ${grid} gap-x-3 p-0`}>
       {captions ? (
-        <li aria-hidden="true" className={layout === "table" ? "col-span-full grid grid-cols-subgrid pb-1" : "flex justify-between pb-1"}>
+        <li aria-hidden="true" className={grid === undefined ? "flex justify-between pb-1" : "col-span-full grid grid-cols-subgrid pb-1"}>
           {CAPTIONS[layout].map((caption) => (
             <Label key={caption}>{caption}</Label>
           ))}
@@ -92,6 +111,9 @@ type RowProps = {
  * or on two lines.
  */
 function Row({ layout, row, pick, leftOut, live, out, named, legacy, onCloneAgain, onPick }: RowProps) {
+  if (row.review) {
+    return <ReadRow layout={layout} row={row} leftOut={leftOut} out={out} />;
+  }
   const shown = shownOf(row, pick);
   const counted = row.inBatch === null;
   const note = !counted ? `in batch ${row.inBatch}: listed, not counted` : row.questionFirst ? "has a question for you first" : null;
@@ -185,7 +207,7 @@ function Row({ layout, row, pick, leftOut, live, out, named, legacy, onCloneAgai
   if (layout === "table") {
     // Each part in its column; the note under the row, from the title's column.
     return (
-      <li {...marks} className="col-span-full grid grid-cols-subgrid items-center gap-y-0.5 border-t border-state-start-edge py-1.5">
+      <li {...marks} className={GRID_ROW}>
         {number}
         {title}
         {flow}
@@ -217,6 +239,51 @@ function Row({ layout, row, pick, leftOut, live, out, named, legacy, onCloneAgai
   );
 }
 
+/**
+ * A review item's row (board R.2): its PR, title and author, and its Out cell. Start reads the PR and starts no Worker,
+ * so the row has no flow, model or machine to show or change.
+ */
+function ReadRow({ layout, row, leftOut, out }: Pick<RowProps, "layout" | "row" | "leftOut" | "out">) {
+  const marks = { "data-item": row.item, "data-left-out": leftOut, "data-counted": row.inBatch === null };
+  const number = (
+    <span className="font-mono text-sm" data-part="number">
+      {row.number}
+    </span>
+  );
+  // Board R.2: a new read is the one that costs a model call, so only it wears the accent.
+  const read = (
+    <span className="text-xs">
+      <Ink tone={row.read === "new" ? "progress" : "idle"} face="mono" data-part="read">
+        {row.readWords}
+      </Ink>
+    </span>
+  );
+  if (layout === "reads") {
+    return (
+      <li {...marks} className={GRID_ROW}>
+        {number}
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-part="title">
+          {row.title}
+        </span>
+        <span className="text-xs text-fg-muted" data-part="author">
+          {row.author}
+        </span>
+        {read}
+        <span className="flex justify-end">{out}</span>
+      </li>
+    );
+  }
+  return (
+    <li {...marks} className={`${GRID_ROW} min-h-11`}>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {number} · <span data-part="title">{row.title}</span>
+      </span>
+      {read}
+      <span className="flex justify-end">{out}</span>
+    </li>
+  );
+}
+
 export type StartCardProps = QuestionCardProps & { card: StartCardView; facts: StartFacts };
 
 /**
@@ -235,6 +302,9 @@ export type StartCardProps = QuestionCardProps & { card: StartCardView; facts: S
  * On a phone it stays in the column, two lines per row; so do a loose Item's card and a batch's old gate (the migrated
  * `run-<k>`), which shows its plan, answers with its own options (Start selected and Not now carry the app specs'
  * `data-action="answer"` and `data-option` hooks) and whose chips cannot change.
+ *
+ * The Reviews start card (board R.2, "Read these N PRs?") shows the engine's note of the reads above its rows, a row per
+ * PR with its author and no chip, and counts reads in its footer; it stays in the column on every width.
  */
 export function StartCard({ question, card, facts, isEntering, answering, writable, send, now, onAnswered, onNotice, onCloneAgain = null }: StartCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
@@ -244,6 +314,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
   const [leftOut, setLeftOut] = useState<ReadonlySet<ItemId>>(() => new Set());
   const [picks, setPicks] = useState<RowPicks>(() => new Map());
   const isWide = useWide();
+  const [isAllShown, setAllShown] = useState(false);
   const [isHeldWide, setHeldWide] = useState(false);
   const openRef = useRef<HTMLButtonElement>(null);
   const wideTitleId = useId();
@@ -272,7 +343,8 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
   const holdsWide = isWide && isBatch && !card.legacy;
   const head = (
     <>
-      <Card.Head label={card.head} time={card.place || `asked ${clockTime(question.askedAt)}`} />
+      {/* Board R.2 names the time of the last Start, or none before the first: never the time it was asked. */}
+      <Card.Head label={card.head} time={card.reads ? (card.place ?? "") : card.place || `asked ${clockTime(question.askedAt)}`} />
       <Card.Title>{card.title}</Card.Title>
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
     </>
@@ -286,11 +358,22 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
       </Card.Note>
     );
   const relay = question.relayNote ? <Card.Note>{question.relayNote}</Card.Note> : null;
+  const note = card.note ? <Card.Evidence>{card.note}</Card.Evidence> : null;
+  // Board R.2 cuts a long Reviews card to a screen's worth; a hidden row is still kept (or left out) and counted.
+  const shownRows = card.reads && !isAllShown ? card.rows.slice(0, READS_SHOWN[isWide ? "wide" : "phone"]) : card.rows;
+  const hidden = card.rows.length - shownRows.length;
   const body = (layout: Layout) => (
     <>
       {card.plan ? <Card.Draft>{card.plan}</Card.Draft> : null}
+      {/* Board R.2: the counts of reads kept, by rule and new come before the rows they count. */}
+      {card.reads ? note : null}
+      {card.automatic === null ? null : (
+        <Banner tone="progress" data-part="automatic">
+          {card.automatic}
+        </Banner>
+      )}
       <Rows layout={layout} captions={isBatch}>
-        {card.rows.map((row) => {
+        {shownRows.map((row) => {
           const isOut = shownOut.has(row.item);
           const out = !isBatch || row.inBatch !== null ? null : isOpen ? (
             <Switch.Bare
@@ -320,8 +403,16 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
           );
         })}
       </Rows>
+      {hidden > 0 ? (
+        <Card.Note>
+          <Button variant="link" data-action="show-all-rows" onClick={() => setAllShown(true)}>
+            {`+ ${hidden} more ${hidden === 1 ? "row" : "rows"}`}
+          </Button>{" "}
+          A row has no tier and no machine: a read is not a Worker start.
+        </Card.Note>
+      ) : null}
       {assignees}
-      {card.note ? <Card.Evidence>{card.note}</Card.Evidence> : null}
+      {card.reads ? null : note}
       {footer ? <Card.Note tone="attention">{footer}</Card.Note> : null}
       {isOpen ? (
         <Card.Actions>
@@ -353,7 +444,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
     return (
       <Card kind="start" entering={isEntering} waits={isOpen} data-testid={`question-${question.id}`}>
         {head}
-        {body("stacked")}
+        {body(card.reads ? "reads-stacked" : "stacked")}
       </Card>
     );
   }
@@ -381,7 +472,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
         {isHeldWide ? (
           <Card kind="start" entering={false} waits={isOpen} titleId={wideTitleId}>
             {head}
-            {body("table")}
+            {body(card.reads ? "reads" : "table")}
           </Card>
         ) : null}
       </Dialog>

@@ -16,12 +16,14 @@ import type { Timestamp } from "../protocol/generated/Timestamp";
 import type { PlanVerdictOfUser } from "../protocol/generated/PlanVerdictOfUser";
 import type { Source } from "../protocol/generated/Source";
 import type { PlanQuestion } from "./planCard";
+import type { ReviewAnswer } from "../protocol/generated/ReviewAnswer";
+import type { ReviewThread } from "../protocol/generated/ReviewThread";
 import type { QuestionKind } from "./question";
 import type { QuestionDoc } from "./types";
 import { requestKind, namedRepo } from "./request";
 
 /** Question kinds the user answers outside the free answer: `permission` with Allow or Deny, `plan` on its Plan card. */
-const NO_TEXT_KINDS = new Set<QuestionKind>(["permission", "plan"]);
+const NO_TEXT_KINDS = new Set<QuestionKind>(["permission", "plan", "review"]);
 
 type Stamped = "at" | "doneAt" | "note";
 
@@ -146,6 +148,26 @@ export function inboxPlanAnswer(
   );
 }
 
+/**
+ * The inbox doc of the user's answer to a Review card (board R.5). A change request and a comment say something, as the
+ * engine requires; an approval may carry text; a take over carries none. `threads`: the review's line comments, a send
+ * that was not sent kept them.
+ */
+export function inboxReviewAnswer(
+  doc: Pick<QuestionDoc, "id" | "kind" | "askedAt">,
+  { answer, body = "", threads = [] }: { answer: ReviewAnswer; body?: string; threads?: readonly ReviewThread[] },
+  now: number = Date.now(),
+): Of<"reviewAnswer"> {
+  if (doc.kind !== "review") {
+    throw new TypeError(`only a review question takes a review answer: "${doc.id}"`);
+  }
+  const said = answer === "takeOver" ? "" : body.trim();
+  if ((answer === "requestChanges" || answer === "comment") && said === "") {
+    throw new TypeError("a change request or a comment says something");
+  }
+  return inboxDoc<Of<"reviewAnswer">>({ kind: "reviewAnswer", question: doc.id, questionAskedAt: doc.askedAt, answer, body: said === "" ? null : said, threads: [...threads] }, now);
+}
+
 /** The inbox doc of a command for one item, or for the workspace when `item` is null. */
 export function inboxCommand(type: CommandType, item: ItemId | null, now: number = Date.now()): Of<"command"> {
   return inboxDoc<Of<"command">>({ kind: "command", type, item }, now);
@@ -218,15 +240,22 @@ export function inboxNewBatch({ source, name, now = Date.now() }: { source: Sour
 /**
  * The inbox doc of one change in a batch's own menu (Ruling R19), which acts at once: its rule for new Items, its close (Ruling R16: its Items that have not ended go on as loose work; with `dropQuestions`,
  * issue #14, those not started stay in the closed batch and their open Questions go), or a closed batch's `remove`
- * (issue #14). What it leaves out stays as it is; `dropQuestions` and `remove` are written only when set.
+ * (issue #14), or the Reviews batch's APPROVE n (`approveLane`, board R.7: the engine asks its confirm card; it goes
+ * alone). What it leaves out stays as it is; `dropQuestions`, `remove` and `approveLane` are written only when set.
  */
 export function inboxBatchSettings(
   batch: BatchId,
-  { newItems = null, close = false, dropQuestions = false, remove = false }: { newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean },
+  {
+    newItems = null,
+    close = false,
+    dropQuestions = false,
+    remove = false,
+    approveLane = false,
+  }: { newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean; approveLane?: boolean },
   now: number = Date.now(),
 ): Of<"batchSettings"> {
   return inboxDoc<Of<"batchSettings">>(
-    { kind: "batchSettings", batch, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}) },
+    { kind: "batchSettings", batch, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}), ...(approveLane ? { approveLane } : {}) },
     now,
   );
 }

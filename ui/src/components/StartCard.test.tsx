@@ -399,6 +399,136 @@ describe("a loose Item's start card (P3-B A, D5)", () => {
   });
 });
 
+/** A review item of the batch `run`, whose PR asks the user's review (the Review desk). */
+const reviewed = (n: number, title: string, author: string): [string, Item] => [
+  `acme-api-${n}`,
+  { ...SAMPLES.item, repo: "acme/api", n, title, class: "in-review", worker: null, pr: null, requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: ASKED, head: "a".repeat(40), base: "main", draft: false } },
+];
+
+/** A review item's row, as the engine's `review_start::row` writes it: a read, no Tier, machine or flow chip. */
+const reviewRow = (n: number, title: string, read: StartRow["read"] = "new"): StartRow => ({
+  ...row(n, title, { flows: [], tier: null, host: null, size: null, risk: null }),
+  item: `acme-api-${n}`,
+  flow: "review-request",
+  review: true,
+  read,
+  newRow: true,
+});
+
+/** Board R.2's card: two PRs that request the user's review, and the engine's note of their reads. */
+const REVIEWS_CARD: Question = {
+  kind: "start",
+  batch: "run",
+  item: null,
+  rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5", "byRule"), reviewRow(497, "Validate the import header")],
+  note: "2 new: 1 by rule, 1 quick read",
+  askedAt: ASKED,
+};
+
+async function mountReviews(card: Question = REVIEWS_CARD): Promise<{ app: Mounted; card: HTMLElement }> {
+  const items = Object.fromEntries([
+    reviewed(482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]"),
+    reviewed(497, "Validate the import header", "teammate-a"),
+    ...[1, 2, 3, 4, 5, 6, 7].map((n) => reviewed(n, `Change ${n}`, "teammate-b")),
+  ]);
+  const app = mountApp({ fixture: seeded({ items, questions: { "run-1": card } }) });
+  return { app, card: await screen.findByTestId("question-run-1") };
+}
+
+describe("the Reviews start card (board R.2)", () => {
+  test("a review row counts as a read, not a start", async () => {
+    const { app, card } = await mountReviews();
+
+    expect(within(card).getByRole("heading").textContent).toBe("Read these 2 PRs?");
+    expect(within(card).getByText("2 reads · 1 by rule · 1 new")).toBeTruthy();
+    expect(within(card).queryByText(/start now|wait/)).toBeNull();
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Start 2", "Start selected", "Not now"]);
+    await userEvent.click(within(card).getByRole("switch", { name: "Leave out api #497" }));
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Start selected" })));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-1", answer: "Start", leftOut: ["acme-api-497"] });
+    expect(adds(app)[0]?.doc).not.toHaveProperty("rows");
+  });
+
+  test("a review row shows no tier and no machine", async () => {
+    const { card } = await mountReviews();
+    const [bump, header] = rowsOf(card);
+
+    expect(bump?.querySelector("[data-part=number]")?.textContent).toBe("api #482");
+    expect(header?.querySelector("[data-part=title]")?.textContent).toBe("Validate the import header");
+    for (const part of ["flow", "model", "machine", "size"]) {
+      expect(card.querySelector(`[data-part=${part}]`)).toBeNull();
+    }
+    expect(within(card).queryByRole("combobox")).toBeNull();
+  });
+
+  test("on a desktop the card opens board R.2's wide card, a row per PR on one line with its author", async () => {
+    await resizeWindow(DESKTOP_WINDOW);
+    try {
+      const { app, card } = await mountReviews();
+      // In the column: the head, the title, the footer, Open and Not now, as board 4.4's start cards.
+      expect(within(card).queryByRole("list", { name: "Start rows" })).toBeNull();
+      expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Not now"]);
+      await userEvent.click(within(card).getByRole("button", { name: "Open" }));
+      const wide = screen.getByRole("dialog", { name: "Read these 2 PRs?" });
+      const rows = within(within(wide).getByRole("list", { name: "Start rows" })).getAllByRole("listitem").filter((each) => each.dataset["item"] !== undefined);
+      expect(rows.map((each) => each.querySelector("[data-part=author]")?.textContent)).toEqual(["dependabot", "teammate-a"]);
+      const title = rows[0]!.querySelector("[data-part=title]")!.getBoundingClientRect();
+      expect(title.height).toBeLessThan(30);
+      await act(async () => fireEvent.click(within(wide).getByRole("button", { name: "Start 2" })));
+      expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-1", answer: "Start" });
+    } finally {
+      await resizeWindow(PHONE_WINDOW);
+    }
+  });
+
+  test("each row says how Start reads its PR, and the head counts the new reads", async () => {
+    const { card } = await mountReviews();
+
+    expect(rowsOf(card).map((each) => each.querySelector("[data-part=read]")?.textContent)).toEqual(["by rule", "new read"]);
+    // No Start before this card: the head names no time.
+    expect(card.textContent).toMatch(/^START\? · My iteration · 2 NEWRead these/);
+  });
+
+  test("Send review on Automatic is the card's banner, above the rows", async () => {
+    const { card } = await mountReviews({ ...REVIEWS_CARD, automatic: { approvesIn: ["acme/api"], mergesIn: [] } });
+    const banner = card.querySelector<HTMLElement>("[data-part=automatic]")!;
+
+    expect(banner.textContent).toBe("Send review is Automatic in acme/api. Start reads 2 and approves the lane in acme/api.");
+    expect(banner.compareDocumentPosition(within(card).getByRole("list", { name: "Start rows" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a long card shows its first rows and + N more rows; a hidden row stays kept and counted", async () => {
+    const many: Question = { ...REVIEWS_CARD, rows: [...REVIEWS_CARD.rows, ...[1, 2, 3, 4, 5, 6, 7].map((n) => reviewRow(n, `Change ${n}`))] };
+    const { app, card } = await mountReviews(many);
+
+    // The phone shows four rows.
+    expect(rowsOf(card)).toHaveLength(4);
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toContain("+ 5 more rows");
+    expect(within(card).getByRole("button", { name: "Start 9" })).toBeTruthy();
+    await userEvent.click(within(card).getByRole("switch", { name: "Leave out api #497" }));
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Start selected" })));
+    // The rows the card did not show go with Start selected.
+    expect(adds(app)[0]?.doc).toMatchObject({ answer: "Start", leftOut: ["acme-api-497"] });
+  });
+
+  test("+ N more rows shows the rest", async () => {
+    const many: Question = { ...REVIEWS_CARD, rows: [...REVIEWS_CARD.rows, ...[1, 2, 3].map((n) => reviewRow(n, `Change ${n}`))] };
+    const { card } = await mountReviews(many);
+
+    await userEvent.click(within(card).getByRole("button", { name: "+ 1 more row" }));
+    expect(rowsOf(card)).toHaveLength(5);
+    expect(within(card).queryByRole("button", { name: /more row/ })).toBeNull();
+  });
+
+  test("the note is shown above the rows", async () => {
+    const { card } = await mountReviews();
+    const note = within(card).getByText("2 new: 1 by rule, 1 quick read");
+    const rows = within(card).getByRole("list", { name: "Start rows" });
+
+    expect(note.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("the rate card (board 4.5)", () => {
   test("the_rate_card_asks_rate_these_n: its options are buttons, Rate 10 first in gold (issue #13)", async () => {
     const rate: Question = {

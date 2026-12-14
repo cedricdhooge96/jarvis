@@ -2,7 +2,7 @@
 
 /**
  * The id of a Flow (user-flow P4): a built-in flow's (`feature`, `quick-fix`,
- * `quick-task`, `research`, `brainstorm`) or a user flow's: `f` and 1 to 16 characters of
+ * `quick-task`, `research`, `brainstorm`, `review-request`) or a user flow's: `f` and 1 to 16 characters of
  * `0-9a-z`, minted once by the HUD at + New flow (`f` and 12 random characters) and never
  * changed (Ruling R32; an old `f<k>` stays valid), so the same id is the same flow in every
  * layer.

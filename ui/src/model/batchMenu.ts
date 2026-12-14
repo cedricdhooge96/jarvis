@@ -5,8 +5,8 @@
  * `batchSettings` doc that acts at once. A batch has no agents at once of its own (issue #35: the machine's is the one
  * limit, Settings › Limits and usage).
  * A change not taken yet shows at once; a change the engine took with a note says why (no refusal is silent), and so
- * does a refused `newBatch` doc. A done batch's report opens once (`reportToOpen`); a growing batch all done for now
- * opens its report on Close. A closed batch has no chip over the hive but stays in the right column's list, last, with
+ * does a refused `newBatch` doc. A done batch's report opens once (`reportToOpen`), as does the Reviews batch's at each
+ * round's end; any other growing batch all done for now opens its report on Close. A closed batch has no chip over the hive but stays in the right column's list, last, with
  * its one action, Remove (issue #14: `removeWords`), until the user removes it; that list also holds the batches with a
  * report (`listed`). Pure: no DOM, no I/O.
  */
@@ -60,6 +60,11 @@ export type BatchEntry = {
   /** Its Items that leave it on a close (`Leaving`). */
   leaving: Leaving;
   report: "shown" | "on-close" | null;
+  /**
+   * What the viewer keeps once the report opened by itself: the batch's id, or for the Reviews batch, which never ends,
+   * `<batch>@<round's startedAt>`, so each round's report opens once.
+   */
+  reportKey: string;
   closing: boolean;
   /** The Items it holds (`item.batch` is its id): what a closed batch's Remove deletes. */
   count: number;
@@ -151,6 +156,7 @@ function closedEntry(batch: Batch, items: readonly ListItem[], inbox: readonly I
     note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
     leaving: { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 },
     report: null,
+    reportKey: batch.id,
     closing: false,
     count: items.filter((item) => item.batch === batch.id).length,
     removing: docs.some((doc) => doc.doneAt === null && doc.remove === true),
@@ -177,6 +183,9 @@ export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batch
     const newest = waiting.toReversed().find((doc) => doc.newItems !== null)?.newItems ?? null;
     const allDone = batch.state === "open" && batchViews[batch.id]?.allDone === true;
     const hasReport = reports[batch.id] !== undefined;
+    // Design §5.13: a round's end is the Reviews batch's "done", so its report opens by itself, once per round.
+    const round = batch.source.type === "reviews" ? batchViews[batch.id]?.round : undefined;
+    const roundEnded = round?.ended === true;
     return [
       {
         id: batch.id,
@@ -188,7 +197,8 @@ export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batch
         newItems: newest ?? batch.newItems,
         note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
         leaving: leavingOf(items, questions, batch.id, batchViews[batch.id]?.leftBlocked ?? 0),
-        report: hasReport ? (batch.state === "done" ? "shown" : allDone ? "on-close" : null) : null,
+        report: hasReport ? (batch.state === "done" || roundEnded ? "shown" : allDone ? "on-close" : null) : null,
+        reportKey: round ? `${batch.id}@${round.startedAt}` : batch.id,
         closing: waiting.some((doc) => doc.close),
         count: items.filter((item) => item.batch === batch.id).length,
         removing: false,
@@ -214,9 +224,21 @@ export function listed(entry: Pick<BatchEntry, "word" | "report">): boolean {
   return entry.word === "closed" || entry.report !== null;
 }
 
-/** The done batch whose report opens now: the first whose report has not opened yet in this viewer (`shown`); null: none. */
-export function reportToOpen(entries: readonly BatchEntry[], shown: ReadonlySet<BatchId>): BatchId | null {
-  return entries.find((entry) => entry.report === "shown" && !shown.has(entry.id))?.id ?? null;
+/**
+ * The key an open report is kept by, so it does not open by itself again; null: not kept. The Reviews batch's report
+ * counts only once its round ended: open in the middle of a round (left open as the next round starts, or opened from
+ * the menu), keeping the round's key would stop that round's end from opening it.
+ */
+export function keptAsOpened(entry: Pick<BatchEntry, "id" | "report" | "reportKey">): string | null {
+  return entry.report === "shown" || entry.reportKey === entry.id ? entry.reportKey : null;
+}
+
+/**
+ * The done batch whose report opens now: the first whose report has not opened yet in this viewer (`shown` holds each
+ * `reportKey`); null: none.
+ */
+export function reportToOpen(entries: readonly Pick<BatchEntry, "id" | "report" | "reportKey">[], shown: ReadonlySet<string>): BatchId | null {
+  return entries.find((entry) => entry.report === "shown" && !shown.has(entry.reportKey))?.id ?? null;
 }
 
 /**
@@ -292,7 +314,7 @@ export function seenNotes(stored: string | null): string[] {
 }
 
 /** The batches whose report opened, from the viewer's storage (`REPORTS_SHOWN_KEY`); a value that does not read is none. */
-export function shownReports(stored: string | null): Set<BatchId> {
+export function shownReports(stored: string | null): Set<string> {
   try {
     const parsed: unknown = JSON.parse(stored ?? "[]");
     return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);

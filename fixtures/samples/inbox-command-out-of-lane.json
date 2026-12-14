@@ -1,0 +1,8 @@
+{
+  "kind": "command",
+  "type": "outOfLane",
+  "item": "acme-api-482",
+  "at": "2026-12-07T09:40:00Z",
+  "doneAt": null,
+  "note": null
+}

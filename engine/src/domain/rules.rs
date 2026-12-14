@@ -214,6 +214,7 @@ use super::repo_settings::{ConflictWay, bounds_of, settings_of};
 use super::repo_setup::{ResolvedSetup, SetupProposal, setup_of};
 use super::request::{RequestNumber, request_read, take_add_work, take_request};
 use super::review::{self, ReviewRecord, ReviewResult, ReviewStatus};
+use super::review_write::{ReviewEvent, ReviewThread, SendError, SendOutcome};
 use super::routing::{self, FailStep, Route, RoutingEvent, RoutingLine, Trigger};
 use super::scope::scope_errors;
 use super::setup_card;
@@ -678,12 +679,19 @@ pub enum Work {
         /// The Setup's environment values (`qa_port::ServerEnvValue`), `{port}` still in them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         env: Vec<qa_port::ServerEnvValue>,
+        /// Whose QA it serves (Task 17d): the Item's own, or its deep review's in `worktree`.
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Stop the QA server the engine started for an Item ([`Work::ServeQa`]): at the answer of
-    /// its QA card, and before a production preview takes its port. Nothing when none runs.
+    /// its QA card, and before a production preview takes its port; a deep review's at its QA's
+    /// end. Nothing when none runs.
     StopQa {
         /// The Item.
         item: ItemId,
+        /// Whose QA server: the Item's own or its deep review's (Task 17d).
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Run the QA author for a Worker's `QA:` line (spec §4, Manual QA): one `claude -p` on
     /// Sonnet in the Worker's worktree on its host (`work/qa.rs`), answered with
@@ -696,6 +704,9 @@ pub enum Work {
         url: String,
         /// The `QA:` line's commit.
         sha: String,
+        /// Whose QA it plans (Task 17d): a deep review's runs in `gh-<n>-deep`.
+        #[serde(default, skip_serializing_if = "qa_port::QaFor::is_item")]
+        target: qa_port::QaFor,
     },
     /// Run the tests of Item `item`'s open `qa` Question `question` in a browser (issue #67,
     /// `qa_run`): one `claude -p` on the Item's machine (`work/qa_run.rs`), answered with
@@ -708,6 +719,19 @@ pub enum Work {
         /// Its open `qa` Question.
         question: QuestionId,
         /// When the run was asked.
+        at: Timestamp,
+    },
+    /// Run the tests the QA author wrote for review item `item`'s deep review at `head` in a
+    /// browser (Task 17d, `deep_review::qa::authored`): the automated QA run of [`Work::RunQa`]
+    /// in `gh-<n>-deep`, its url, commit and tests from `deep.qa`, not a Question. Answered with
+    /// [`WorkOutcome::DeepQaRan`]. A paid call: the usage hold, the pause and the write guard
+    /// hold it as they hold [`Work::RunQa`].
+    RunDeepQa {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head its deep review read.
+        head: String,
+        /// When the run was asked: the key of its work folder.
         at: Timestamp,
     },
     /// Check that the QA server of Item `item`'s open `qa` Question `question` is ready (issue
@@ -1004,6 +1028,24 @@ pub enum Work {
         /// The issue's body (`issue_draft::issue_body`).
         body: String,
     },
+    /// Create the issue of a taken-over review item's Issue step (the Review desk, Task 18c,
+    /// `issue_draft::take_over_step`): the user's Create on its draft card, or its flow's
+    /// create at once. Sent once, as [`Work::CreateIssue`], and answered by
+    /// [`WorkOutcome::TakeOverIssueCreated`]; it makes no Item. The pause holds it: a
+    /// code-host write.
+    CreateTakeOverIssue {
+        /// The review item taken over.
+        item: ItemId,
+        /// When the take over that asked it was taken (`TakeOver.at`): its outcome reaches that
+        /// take over only, never a later one of the same PR.
+        taken_at: Timestamp,
+        /// The repository.
+        repo: RepoName,
+        /// The issue's title.
+        title: String,
+        /// The issue's body (`issue_draft::issue_body`).
+        body: String,
+    },
     /// Read a connected repository's Setup (user-flow spec §5.3; `work::setup`): on the first
     /// host that holds its clone (waited for while it is down), its tracked paths, the files
     /// `setup_detect::files_to_read` names, `setup_detect::detect`, then one read-only
@@ -1238,6 +1280,30 @@ pub enum Work {
         /// The head CI did not start on (12 characters).
         head: String,
     },
+    /// Send review item `item`'s review on its PR (`key`, node id `pr`) at `commit`, the full
+    /// oid the rules' read found (the Review desk, `review_write::at_read`): the poll's task
+    /// reads the head again and sends `AddPullRequestReview` once, never again on a failure,
+    /// then [`WorkOutcome::ReviewSent`]. Under the write guard it sends nothing and answers
+    /// `Guarded`, which writes the "would" line.
+    SubmitReview {
+        /// The review item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's node id, from the read.
+        pr: PrNodeId,
+        /// The full oid the review is for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// Its text.
+        body: String,
+        /// Its line comments.
+        threads: Vec<ReviewThread>,
+        /// A deep review's draft: its Comment or Request changes goes at the reviewed `commit`
+        /// after the head moved; any other review goes only at the head.
+        draft: bool,
+    },
     /// Push the screenshots Item `item`'s PR text names (issue #131, `domain::shots`) to the
     /// orphan branch `assets/pr-<n>` of its PR (`key`), from its Worker's worktree's
     /// `shots::SHOTS_DIR`, on the clone's host with the host user's credentials and no hook, as
@@ -1337,6 +1403,54 @@ pub enum Work {
         /// The reply.
         body: String,
     },
+    /// Read a review item's change facts at its head (the Review desk): a GitHub read with no
+    /// token, sent by a reader's read before Start too (`rules::quick_read::with_change_reads`).
+    ReadChanges {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head to read.
+        head: String,
+    },
+    /// The quick read of a review item at its head (step V1): one read-only `-p` call on the
+    /// machine of its Tie that holds its clone (`rules::quick_read::reads`).
+    QuickRead {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reads.
+        head: String,
+        /// The machine whose clone it reads.
+        host: HostName,
+    },
+    /// The deep review of review item `item` at `head` (a full oid; the Review desk, Task 17a,
+    /// `deep_review::take`): `reviewers` on the PR's head in the worktree `worker`
+    /// (`gh-<n>-deep`), then, only when `runs_code`, the install and the Checks; then
+    /// [`WorkOutcome::DeepReviewed`]. The domain decided `reviewers` and `runs_code`: the work
+    /// layer runs exactly them. "Deep review again" names the same `worker` while the first
+    /// worktree may still exist: the run resets an existing `gh-<n>-deep` worktree and its branch
+    /// to `head`, which is safe because a deep review never writes in it.
+    DeepReview {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reviews.
+        head: String,
+        /// Its worktree's name.
+        worker: WorkerName,
+        /// The reviewers that run, in order.
+        reviewers: Vec<super::review::ReviewerSpec>,
+        /// Whether the head may run code: the install and the Checks.
+        runs_code: bool,
+    },
+    /// Delete the ref a review item's PR head was fetched into (`pr_ref::pr_head_ref`) from
+    /// every clone of its repository, once the item ended (its clean up): the ref pins the
+    /// PR's objects from git's gc. A local git call that writes nothing others see.
+    DropPrRef {
+        /// The review item.
+        item: ItemId,
+        /// Its repository.
+        repo: RepoName,
+        /// Its PR's number.
+        n: u32,
+    },
 }
 
 impl Work {
@@ -1354,8 +1468,9 @@ impl Work {
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
             | Self::ServeQa { item, .. }
-            | Self::StopQa { item }
+            | Self::StopQa { item, .. }
             | Self::RunQa { item, .. }
+            | Self::RunDeepQa { item, .. }
             | Self::CheckQaReady { item, .. }
             | Self::ReadReport { item, .. }
             | Self::FindIssues { item, .. }
@@ -1389,13 +1504,19 @@ impl Work {
             | Self::OpenPr { item, .. }
             | Self::EditPr { item, .. }
             | Self::StartCi { item, .. }
+            | Self::SubmitReview { item, .. }
             | Self::ReadBranch { item, .. }
             | Self::DeleteBranch { item, .. }
             | Self::FetchBase { item, .. }
             | Self::PushShots { item, .. }
             | Self::ReadLogs { item, .. }
             | Self::HoldCard { item, .. }
-            | Self::Reply { item, .. } => Some(item),
+            | Self::Reply { item, .. }
+            | Self::ReadChanges { item, .. }
+            | Self::QuickRead { item, .. }
+            | Self::DeepReview { item, .. }
+            | Self::DropPrRef { item, .. }
+            | Self::CreateTakeOverIssue { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
             Self::Split(order) => Some(&order.item),
             Self::ReadRequest { .. }
@@ -1443,6 +1564,7 @@ impl Work {
             | Self::ServeQa { .. }
             | Self::StopQa { .. }
             | Self::RunQa { .. }
+            | Self::RunDeepQa { .. }
             // It reads the Worker's worktree (the saved session): the Worker side's.
             | Self::CheckQaReady { .. }
             | Self::DesignCheck { .. }
@@ -1458,7 +1580,13 @@ impl Work {
             // A host's git call in the clone, as the push: handed with the Worker's work.
             | Self::FetchBase { .. }
             // Issue #131: a host's git calls in the worktree and a push, as the push.
-            | Self::PushShots { .. } => true,
+            | Self::PushShots { .. }
+            // The Review desk: the actor hands each with what the store holds of its item (the
+            // PR's number, its base, step V1's call), and the executor dedupes them.
+            | Self::ReadChanges { .. }
+            | Self::QuickRead { .. }
+            // Task 17a: a worktree on the clone's machine and its reviewers' calls, as the review.
+            | Self::DeepReview { .. } => true,
             // A dev server is no `claude` call: it reaches no Worker, nor GitHub.
             Self::Rate { .. }
             | Self::ReadRequest { .. }
@@ -1497,6 +1625,7 @@ impl Work {
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
             | Self::StartCi { .. }
+            | Self::SubmitReview { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             // A read-only `-p` call in the clone: no Worker's.
@@ -1505,7 +1634,10 @@ impl Work {
             | Self::ReadFlowFile { .. }
             | Self::DraftIssue { .. }
             // GitHub's: a write the client's guard holds.
-            | Self::CreateIssue { .. } => false,
+            | Self::CreateIssue { .. }
+            | Self::CreateTakeOverIssue { .. }
+            // The Review desk: a local git call in each clone, which needs nothing of the store.
+            | Self::DropPrRef { .. } => false,
         }
     }
 
@@ -1529,6 +1661,7 @@ impl Work {
             // send" instead.
             | Self::ServeQa { .. }
             | Self::RunQa { .. }
+            | Self::RunDeepQa { .. }
             | Self::Trust { .. }
             | Self::TrustAtConnect { .. }
             | Self::ReadWindows { .. }
@@ -1540,7 +1673,9 @@ impl Work {
             | Self::AskFreshAgent { .. }
             | Self::RunOwnReview { .. }
             // The draft's paid call: no rule hands it out under the guard.
-            | Self::DraftIssue { .. } => true,
+            | Self::DraftIssue { .. }
+            // Its rule writes "would run a deep review" instead.
+            | Self::DeepReview { .. } => true,
             Self::DesignCheck { .. }
             // Issue #84: the QA readiness check is a read.
             | Self::CheckQaReady { .. }
@@ -1561,6 +1696,7 @@ impl Work {
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
             | Self::StartCi { .. }
+            | Self::SubmitReview { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             | Self::Rate { .. }
@@ -1595,7 +1731,13 @@ impl Work {
             // A read: it runs under the guard too (P4 Task 11).
             | Self::ReadFlowFile { .. }
             // Its write goes through the client's guard: "would create the issue".
-            | Self::CreateIssue { .. } => false,
+            | Self::CreateIssue { .. }
+            | Self::CreateTakeOverIssue { .. }
+            // Reads: the quick read writes nothing, so it runs under the guard as without it.
+            | Self::ReadChanges { .. }
+            | Self::QuickRead { .. }
+            // It deletes only the ref a quick read run under the guard made too.
+            | Self::DropPrRef { .. } => false,
         }
     }
 }
@@ -1645,6 +1787,34 @@ pub enum RatingOutcome {
 pub enum WorkOutcome {
     /// The board is read: the first state is committed.
     Board(BoardRead),
+    /// A review item's change facts read ([`Work::ReadChanges`]): what GitHub listed at a
+    /// head, or why the read failed.
+    ChangesRead {
+        /// The review item.
+        item: ItemId,
+        /// The read, or why there is none.
+        outcome: Result<super::change_facts::PrFiles, String>,
+    },
+    /// A review item's quick read ended ([`Work::QuickRead`]): the read of `head`, or why the
+    /// call gave none.
+    QuickRead {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it read.
+        head: String,
+        /// The read, or why there is none.
+        outcome: Result<super::quick_read::QuickRead, String>,
+    },
+    /// A review item's deep review ended ([`Work::DeepReview`]): what it found at `head`, or why
+    /// it found nothing.
+    DeepReviewed {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reviewed.
+        head: String,
+        /// Its findings and checks, or why it failed.
+        outcome: Result<super::deep_review::DeepRun, String>,
+    },
     /// A QA tunnel's `ssh` ended while it was wanted (spec §4.8): `reason` is a line on the Items
     /// it serves, once per Question round, and QA can still be answered.
     TunnelFailed {
@@ -1724,6 +1894,20 @@ pub enum WorkOutcome {
         /// What came of it.
         outcome: Result<Opened, String>,
     },
+    /// The create of a taken-over review item's issue ended (Task 18c): the issue, the write
+    /// guard's hold, or GitHub's words.
+    TakeOverIssueCreated {
+        /// The review item taken over.
+        item: ItemId,
+        /// When the take over that asked it was taken.
+        taken_at: Timestamp,
+        /// The repository.
+        repo: RepoName,
+        /// The issue's title.
+        title: String,
+        /// What came of it.
+        outcome: Result<Opened, String>,
+    },
     /// What the board step read of one repository with a Todo Item (D4, the reviewers),
     /// once per Run, right after the Board commit.
     RepoRead(RepoFacts),
@@ -1764,6 +1948,8 @@ pub enum WorkOutcome {
         item: ItemId,
         /// The commit it serves.
         sha: String,
+        /// Whose QA it serves (Task 17d).
+        target: qa_port::QaFor,
         /// The server's address, or why it did not start.
         outcome: Result<String, String>,
     },
@@ -1873,6 +2059,17 @@ pub enum WorkOutcome {
         /// What came of the close and reopen, or GitHub's words.
         outcome: Result<WriteOutcome, String>,
     },
+    /// What a [`Work::SubmitReview`] came to (the Review desk).
+    ReviewSent {
+        /// The review item.
+        item: ItemId,
+        /// The full oid the review was for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// What GitHub did, or why it was not sent.
+        result: Result<SendOutcome, SendError>,
+    },
     /// What a [`Work::EditPr`] came to (issue #32).
     PrEdited {
         /// The Item.
@@ -1930,6 +2127,8 @@ pub enum WorkOutcome {
         sha: String,
         /// The round the author planned.
         round: u32,
+        /// Whose QA it planned (Task 17d).
+        target: qa_port::QaFor,
         /// What came of it.
         outcome: QaOutcome,
     },
@@ -1941,6 +2140,18 @@ pub enum WorkOutcome {
         item: ItemId,
         /// Its `qa` Question.
         question: QuestionId,
+        /// When the run was asked.
+        at: Timestamp,
+        /// What came of it.
+        outcome: Result<Vec<qa_run::RanTest>, String>,
+    },
+    /// What the automated QA run of review item `item`'s deep review at `head`, asked at `at`,
+    /// came to ([`Work::RunDeepQa`], Task 17d): each test the run answered, or why it failed.
+    DeepQaRan {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head its deep review read.
+        head: String,
         /// When the run was asked.
         at: Timestamp,
         /// What came of it.
@@ -2503,6 +2714,10 @@ pub struct Begin {
     /// the Run carries it as it is (Task 12). Empty for a new Run, and for a Run resumed before its
     /// Board commit, whose board drops what it does not name.
     pub watched: Vec<IssueKey>,
+    /// The review items of the resumed batch that have not ended, each with its PR's number: one
+    /// the resumed read does not list counts as missed once, so a request taken back while the
+    /// engine was down is withdrawn at one more complete read. Empty for a new batch.
+    pub reviews: Vec<(ItemId, u32)>,
 }
 
 /// Why the store's batch is not resumed after a restart.
@@ -2608,7 +2823,7 @@ pub(crate) fn take_in_view(
         }
         Taking::Taken(patch) => {
             let patch = if setup_card::a_task_reads(state) {
-                setup_card::connected(state, inbox, patch, now, false)
+                setup_card::connected(state, inbox, patch, (now, false), ctx.workspace)
             } else {
                 patch
             };
@@ -2770,10 +2985,31 @@ fn take_doc(
                     rated,
                     resumed: false,
                     watched: Vec::new(),
+                    reviews: Vec::new(),
                 },
             })
         }
         InboxDoc::AddWork { .. } => Some(Taking::Taken(take_add_work(state, id, doc, &taken_at))),
+        InboxDoc::BatchSettings {
+            batch,
+            new_items,
+            close,
+            start_again,
+            drop_questions,
+            remove,
+            approve_lane: true,
+            ..
+        } => {
+            let alone =
+                !(*close || *start_again || *drop_questions || *remove || new_items.is_some());
+            Some(lane_approval::take_approve_lane(
+                (state, inbox),
+                (id, doc),
+                (batch, alone),
+                &taken_at,
+                ctx,
+            ))
+        }
         InboxDoc::BatchSettings { .. } => {
             views::take_batch_settings(state, inbox, id, doc, &taken_at, ctx)
         }
@@ -2825,6 +3061,7 @@ fn take_doc(
         }
         InboxDoc::Message { .. } => take_message(state, inbox, id, doc, ctx, board),
         InboxDoc::PlanAnswer { .. } => take_plan_answer(state, inbox, id, doc, ctx, board),
+        InboxDoc::ReviewAnswer { .. } => Some(review_card::take_answer(state, inbox, id, doc, ctx)),
         InboxDoc::Request { .. } => None,
     }
 }
@@ -2991,6 +3228,31 @@ fn dispatched(
             &ctx.places(),
         ));
     }
+    // A review item connects nothing before Start, and its Setup read needs the clone first.
+    for work in crate::domain::review_connect::steps(&mut next, docs, &ctx.places(), ctx.wake.now) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
+    // After the connect: a quick read needs the repository connected and its clone.
+    for work in quick_read::reads(&mut next, docs, &ctx.places(), ctx.wake.now) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
+    // After the reads: a read stored in this commit makes its item due for a Review card.
+    review_card::close_moved(&mut next, docs);
+    for work in review_card::card_reads(state, &next, docs) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
+    // After the reads: a lane row whose read landed in this commit may be approved by itself.
+    for work in lane_approval::after_commit(&mut next, docs, ctx) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
     let facts = DispatchFacts {
         parked: &parked,
         ports: ctx.ports,
@@ -3092,9 +3354,12 @@ fn dispatched(
         }
         // Review I2: an Item that waits for its clone asks for it at each dispatch (the actor
         // clones once; a clone that failed waits for Try again).
-        patch
-            .work
-            .extend(crate::domain::dispatch::clone_writes(&next));
+        // A review item's clone went out with its connect step already (`review_connect`).
+        for clone in crate::domain::dispatch::clone_writes(&next) {
+            if !patch.work.contains(&clone) {
+                patch.work.push(clone);
+            }
+        }
     }
     // Before the Yes, an answer can make an Item wait for the gate (a route's Generate, D23);
     // a booting Run's Settled writes it with the gate.
@@ -3152,7 +3417,29 @@ pub(crate) fn apply_in_view(
     }
     let now = wake.now;
     let patch = match &result.outcome {
-        WorkOutcome::Board(read) => Some(boarded(state, inbox, read, ctx)),
+        WorkOutcome::Board(read) => Some(quick_read::with_change_reads(
+            state,
+            boarded(state, inbox, read, ctx),
+        )),
+        WorkOutcome::ChangesRead { item, outcome } => {
+            quick_read::changes_read(state, item, outcome, now)
+        }
+        WorkOutcome::QuickRead {
+            item,
+            head,
+            outcome,
+        } => quick_read::landed(state, item, head, outcome, now),
+        WorkOutcome::DeepReviewed {
+            item,
+            head,
+            outcome,
+        } => super::deep_review::landed((state, inbox), item, head, outcome, now).map(
+            |(next, work)| Patch {
+                state: Some(next),
+                work,
+                ..Patch::default()
+            },
+        ),
         WorkOutcome::TunnelFailed { key, reason } => {
             qa::tunnel_failed_on(state, inbox, key, reason, now).map(|next| Patch {
                 state: Some(next),
@@ -3169,8 +3456,15 @@ pub(crate) fn apply_in_view(
         WorkOutcome::FlowFileRead { repo, read } => {
             file_card::file_read(state, inbox, repo, read, now)
         }
-        WorkOutcome::Probed { .. } => probed(state),
-        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, ctx)),
+        // A probe sends again a change facts read that failed.
+        WorkOutcome::Probed { .. } => {
+            let patch = quick_read::with_change_reads(state, probed(state).unwrap_or_default());
+            (patch != Patch::default()).then_some(patch)
+        }
+        WorkOutcome::Changed(change) => Some(quick_read::with_change_reads(
+            state,
+            changed(state, inbox, change, ctx),
+        )),
         WorkOutcome::RequestRead {
             request,
             outcome,
@@ -3202,6 +3496,13 @@ pub(crate) fn apply_in_view(
             outcome,
             ctx,
         ),
+        WorkOutcome::TakeOverIssueCreated {
+            item,
+            taken_at,
+            repo,
+            title,
+            outcome,
+        } => issue_draft::take_over_created(state, (item, taken_at), (repo, title), outcome, now),
         WorkOutcome::RepoRead(facts) => repo_read(state, inbox, facts, ctx),
         WorkOutcome::Reconciled {
             host,
@@ -3209,15 +3510,44 @@ pub(crate) fn apply_in_view(
             clones,
             again,
         } => reconciled(state, inbox, host, rows, clones, *again, now),
-        WorkOutcome::Worker { item, event } => {
-            worker_event(state, inbox, item, event, now, ctx.write_guard)
-        }
+        WorkOutcome::Worker { item, event } => worker_event(
+            state,
+            inbox,
+            item,
+            event,
+            now,
+            (ctx.write_guard, ctx.workspace.unwrap_or(state)),
+        ),
         WorkOutcome::DevServer { repo, outcome } => Some(dev_served(state, repo, outcome, now)),
+        // Task 17d: a deep review's QA outcomes are its own, never the Item's QA rules'.
+        WorkOutcome::QaServed {
+            item,
+            target: qa_port::QaFor::Deep { head },
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::served(
+            state, item, head, outcome, now,
+        )),
+        WorkOutcome::Qa {
+            item,
+            target: qa_port::QaFor::Deep { head },
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::authored(
+            state, item, head, outcome, now,
+        )),
+        WorkOutcome::DeepQaRan {
+            item,
+            head,
+            outcome,
+            ..
+        } => deep_qa_patch(super::deep_review::qa::ran(state, item, head, outcome, now)),
         WorkOutcome::Qa {
             item,
             url,
             sha,
             round,
+            target: qa_port::QaFor::Item,
             outcome,
         } => qa_landed(
             state,
@@ -3246,9 +3576,12 @@ pub(crate) fn apply_in_view(
             state: Some(next),
             ..Patch::default()
         }),
-        WorkOutcome::QaServed { item, sha, outcome } => {
-            qa_served(state, inbox, (item, sha), outcome, ctx)
-        }
+        WorkOutcome::QaServed {
+            item,
+            sha,
+            target: qa_port::QaFor::Item,
+            outcome,
+        } => qa_served(state, inbox, (item, sha), outcome, ctx),
         WorkOutcome::ChecksRan {
             item,
             sha,
@@ -3339,6 +3672,12 @@ pub(crate) fn apply_in_view(
             head,
             outcome,
         } => ci_started(state, item, (*number, head), outcome, now),
+        WorkOutcome::ReviewSent {
+            item,
+            commit,
+            event,
+            result,
+        } => review_items::review_sent(state, item, (commit, *event), result, now),
         WorkOutcome::ShotsPushed {
             item,
             key,
@@ -3403,9 +3742,13 @@ pub(crate) fn apply_in_view(
                 research::issues_found(state, item, found, now)
             }
         }
-        read @ WorkOutcome::Blockers { .. } => {
-            blockers_of(state, inbox, read, now, ctx.write_guard)
-        }
+        read @ WorkOutcome::Blockers { .. } => blockers_of(
+            state,
+            inbox,
+            read,
+            now,
+            (ctx.write_guard, ctx.workspace.unwrap_or(state)),
+        ),
         WorkOutcome::Held { item, writes } => {
             held(state, inbox, item, writes, now, ctx.write_guard)
         }
@@ -3503,7 +3846,7 @@ pub(crate) fn apply_in_view(
     let at_board = matches!(result.outcome, WorkOutcome::Board(_));
     let awaits_its_board = run.board_awaited || !run.boarded;
     let patch = if at_board || !awaits_its_board {
-        setup_card::connected(state, inbox, patch, now, at_board)
+        setup_card::connected(state, inbox, patch, (now, at_board), ctx.workspace)
     } else {
         patch
     };
@@ -3658,6 +4001,30 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
         .collect()
 }
 
+/// A read of closed review item `id`'s PR #`number` (`review_items::may_reopen`): open again,
+/// the item comes back as a fresh review item that waits for its Start card, by the same rule
+/// as a listing after its end (`carry::review_listed_again`). A read still closed or merged,
+/// or one that failed, changes nothing and writes no line: it comes at each move of the PR.
+fn reopened(
+    state: &HudState,
+    id: &ItemId,
+    number: u32,
+    read: &Result<PrRead, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let on_its_pr = state.items.get(id)?.pr.as_ref()?.number == number;
+    if !on_its_pr || !matches!(read, Ok(PrRead::Open(_))) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    super::carry::review_listed_again(item, Class::InReview, None, now);
+    Some(Patch {
+        state: Some(next),
+        ..Patch::default()
+    })
+}
+
 /// What one read of Item `id`'s PR `#number` commits (Plan 3A, Task 6): dropped unless the
 /// Run still reads that PR ([`reads_its_pr`]: `in-review` on it, or blocked by the Run on it),
 /// read or not. On a Run-blocked Item (Ruling 3B-P11) `Merged` and `Closed` act as below and end
@@ -3676,11 +4043,9 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// its head with zero checks writes its line, and where CI did not start Jarvis starts it once
 /// or asks the CI card ([`zero_checks_read_twice`], [`ci_waits`], issue #152), which also asks an
 /// approved PR that waited on CI for over an hour; a `Closed` read while Jarvis's start of CI
-/// goes is its own close, dropped ([`ci_start_goes`]).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per PR read, each a call or the lines it writes"
-)]
+/// goes is its own close, dropped ([`ci_start_goes`]). A review item's read goes through its own
+/// rule first (`review_items::read`, the Review desk): the user's review on GitHub taken, and its
+/// end by its PR; the follow reads what stays.
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -3691,6 +4056,9 @@ fn pr_read(
 ) -> Option<Patch> {
     let now = ctx.wake.now;
     let was = state.items.get(id)?;
+    if super::review_items::may_reopen(was) {
+        return reopened(state, id, number, read, now);
+    }
     // A read of a PR the Item no longer follows is stale, failed or not: an Item now on
     // another PR gets no "could not read PR #<old>" line.
     let follows = reads_its_pr(was) && was.pr.as_ref().is_some_and(|pr| pr.number == number);
@@ -3734,6 +4102,41 @@ fn pr_read(
             });
         }
     };
+    match review_items::read((state, inbox), id, read, ctx) {
+        review_items::ReviewRead::Ends(patch) => Some(patch),
+        review_items::ReviewRead::Stale => None,
+        review_items::ReviewRead::Took(taken, sends, asked) => {
+            match followed_pr_read(&taken, inbox, id, number, read, ctx) {
+                Some(mut patch) => {
+                    patch.state.get_or_insert(taken);
+                    patch.work.extend(sends);
+                    patch.asked.extend(asked);
+                    Some(patch)
+                }
+                None => Some(Patch {
+                    state: Some(taken),
+                    work: sends,
+                    asked,
+                    ..Patch::default()
+                }),
+            }
+        }
+        review_items::ReviewRead::Goes => followed_pr_read(state, inbox, id, number, read, ctx),
+    }
+}
+
+/// [`pr_read`] of a read that came: the follow's part, after a review item's own.
+fn followed_pr_read(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    number: u32,
+    read: &PrRead,
+    ctx: &WorkContext<'_>,
+) -> Option<Patch> {
+    let now = ctx.wake.now;
+    let was = state.items.get(id)?;
+    let began_at = state.workspace.began_at();
     if let PrRead::Merged { closes, .. } = read {
         return merged_read(state, inbox, id, number, closes, ctx);
     }
@@ -3766,21 +4169,36 @@ fn pr_read(
                 ci_start::track_wait(was.pr.as_ref(), pr, facts, now);
             }
             let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
+            // A close and reopen of a PR a review item follows is a write on a teammate's PR
+            // the user never asked for, and a closed Dependabot PR may be dropped by the bot.
+            let you_review = crate::domain::review_items::on_a_pr_you_review(
+                ctx.workspace.unwrap_or(state),
+                item,
+            );
+            let no_ci_start = crate::domain::review_items::is_review_item(item) || you_review;
+            // Nothing of Jarvis's pushes to a PR the user was asked to review.
+            let stopped = you_review
+                .then(|| stopped_for_review(id, item, number, now))
+                .flatten();
             let read = FollowedRead {
                 number,
                 facts,
-                // Where CI should run, zero checks never asks MERGE? "No checks ran.".
-                no_checks_seen: no_checks_seen && facts.ci_workflows.is_empty(),
+                // Where CI should run, zero checks never asks MERGE? "No checks ran.": the CI
+                // card asks instead. With no CI card, its MERGE? says it.
+                no_checks_seen: no_checks_seen && (no_ci_start || facts.ci_workflows.is_empty()),
             };
             let (mut followed, mut work, mut asked) = followed(next, inbox, id, &read, ctx)?;
-            ci_waits(
-                &mut followed,
-                inbox,
-                id,
-                (number, facts, ci_did_not_start),
-                (&mut work, &mut asked),
-                now,
-            );
+            work.extend(stopped);
+            if !no_ci_start {
+                ci_waits(
+                    &mut followed,
+                    inbox,
+                    id,
+                    (number, facts, ci_did_not_start),
+                    (&mut work, &mut asked),
+                    now,
+                );
+            }
             merge_step(&mut followed, inbox, id, (&facts.head, &work), now);
             // A read that changed only an open MERGE? card's facts is a commit too.
             if work.is_empty()
@@ -4228,15 +4646,12 @@ fn merge_follow_up(
     // takes the PR's place.
     work.extend(delete_head(id, item, ctx.write_guard));
     let repo = item.repo_name()?;
+    // Through `issue_key`, the one seam: a review item's number is a PR's, so its merge asks
+    // no "close the issue" card.
     let part_of = item
-        .n
-        .int()
-        .filter(|n| {
-            !closes.contains(&IssueKey {
-                repo: repo.clone(),
-                number: *n,
-            })
-        })
+        .issue_key()
+        .filter(|key| !closes.contains(key))
+        .map(|key| key.number)
         .filter(|_| !pr_merge::part_of_asked(state, inbox, id, number));
     let cherry = item
         .cherry_pick_of
@@ -4315,7 +4730,12 @@ fn after_merge_clean_up(
     } else {
         idle_session_stop(id, item)
     };
-    stop_live(id, item).or(idle).into_iter().collect()
+    let mut work: Vec<Work> = stop_live(id, item).or(idle).into_iter().collect();
+    // The end of every item passes here or through `merge_clean_up`: a review item's PR ref
+    // goes with it.
+    work.extend(super::pr_ref::drop_work(id, item));
+    super::review_write::forget_sends(item);
+    work
 }
 
 /// The clean up after Item `id`'s last merge (spec §5.6: its PR's, or its cherry-pick PR's),
@@ -4340,7 +4760,12 @@ fn merge_clean_up(
         .filter(|work| !begun(item, work))
         .collect();
     let stop = stop_live(id, item);
-    clean_up_after(item, clean, others, stop, live, began_at, ctx)
+    let mut work = clean_up_after(item, clean, others, stop, live, began_at, ctx);
+    // The end of every item passes here or through `after_merge_clean_up`'s kept worktrees: a
+    // review item's PR ref goes with it.
+    work.extend(super::pr_ref::drop_work(id, item));
+    super::review_write::forget_sends(item);
+    work
 }
 
 /// The clean up of a skipped Item `id` (P3 Task 6, P2's gap "no clean up for a skipped Item"),
@@ -4871,7 +5296,31 @@ fn followed(
     let item = next.items.get(id)?;
     let repo = item.repo_name()?;
     let flow = flow::of_item(&next, inbox, item);
-    let settings = flow.follow_settings();
+    let mut settings = flow.follow_settings();
+    // A review item of another batch holds a PR too: its view lacks it.
+    let whole = ctx.workspace.unwrap_or(&next);
+    settings.other_prs = crate::domain::review_items::other_prs(whole, item, &flow);
+    let held_approved = crate::domain::review_items::on_a_pr_you_review(whole, item).then(|| {
+        !crate::domain::review_items::merge_lacks_your_approval(whole, item, &facts.head_oid)
+    });
+    let review = item
+        .requested_review
+        .as_ref()
+        .map(|review| follow::ReviewFollow {
+            approved: crate::domain::review_items::approved_at_head(item, &facts.head_oid),
+            taken_over: review.taken_over.is_some(),
+            trusted_bot: crate::domain::review_items::is_trusted_bot(review, &facts.head_oid),
+        });
+    // A take over whose Worker has not started (Task 18c: its issue draft card is open) has no
+    // commit of Jarvis's on the branch yet to fix or merge.
+    if item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.taken_over.as_ref())
+        .is_some_and(|taken| taken.worker_waits)
+    {
+        return Some((next, Vec::new(), Vec::new()));
+    }
     let began_at = next.workspace.began_at();
     // Past the first Yes a gate decides each Item (Ruling 3B-P4): a read of one a gate
     // holds, or left out, writes why and takes no step (its gates were written).
@@ -4923,6 +5372,8 @@ fn followed(
         fix_escalation_left,
         pr_text_checks: &setup.pr_text_checks.value,
         title_pattern: setup.pr_title_pattern.value.as_deref(),
+        review: review.as_ref(),
+        held_approved,
     };
     let step = follow::step(&context);
     // A fork's PR gets no fix (the engine cannot push it): one line says so (P1 Task 11).
@@ -5197,6 +5648,53 @@ fn ci_card_asked(
     Some(card)
 }
 
+/// `patch`, a commit on `state` (the whole workspace), with no [`Work::Push`] onto a PR the
+/// user was asked to review (`review_items::on_a_pr_you_review`): such an Item is blocked with
+/// the stop's line instead. A fix round's checks can run for minutes and pass after the review
+/// request landed, with no PR read in between and no live Worker left to stop, so the read's
+/// stop alone does not keep the push off a teammate's PR. Every commit passes here
+/// (`pause::held_out`), whatever path made the push.
+pub(super) fn pushes_held_for_review(state: &HudState, patch: &mut Patch, now: &Timestamp) {
+    let after = patch.state.as_ref().unwrap_or(state);
+    let held: Vec<(ItemId, u32)> = patch
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::Push { item, .. } => after.items.get(item).and_then(|it| {
+                it.pr
+                    .as_ref()
+                    .filter(|_| crate::domain::review_items::on_a_pr_you_review(after, it))
+                    .map(|pr| (item.clone(), pr.number))
+            }),
+            _ => None,
+        })
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    patch.work.retain(
+        |work| !matches!(work, Work::Push { item, .. } if held.iter().any(|(id, _)| id == item)),
+    );
+    let next = patch.state.get_or_insert_with(|| state.clone());
+    for (id, number) in held {
+        if let Some(item) = next.items.get_mut(&id) {
+            publish_block(
+                item,
+                &crate::domain::review_items::stopped_for_review(number),
+                now,
+            );
+        }
+    }
+}
+
+/// The live Worker of Item `id` (`item`) on PR #`number`, which the user was just asked to
+/// review, stopped with its line: a fix round's push would land on a teammate's PR.
+fn stopped_for_review(id: &ItemId, item: &mut Item, number: u32, now: &Timestamp) -> Option<Work> {
+    let stop = stop_live(id, item)?;
+    item.add_line(now, crate::domain::review_items::stopped_for_review(number));
+    Some(stop)
+}
+
 /// What an open read of Item `id`'s PR #`number` with `facts` does about CI on `next` (issue
 /// #152, [`ci_start`]), beside the follow's `work` and `asked`:
 ///
@@ -5210,7 +5708,8 @@ fn ci_card_asked(
 ///   ([`ci_start::wait_of`]);
 /// - a wake at the end of the CI wait ([`ci_start::deadline`]) while the read commits anyway.
 ///
-/// Nothing goes past a gate that holds the Item.
+/// Nothing goes past a gate that holds the Item. Never called on a PR a review item follows
+/// (Review desk Task 5).
 fn ci_waits(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -6159,7 +6658,8 @@ fn umbrella_read(
 
 /// What a [`Work::Merge`] commits on Item `id` (Task 12), while it follows PR #`number`
 /// (whatever head a later read wrote: the line names its own). Merged: the PR read again
-/// ([`Work::ReadPr`]), whose `MERGED` drives the follow-up (spec "Failures and restarts").
+/// ([`Work::ReadPr`]), whose `MERGED` drives the follow-up (spec "Failures and restarts"); a
+/// review item keeps that its Merge step merged it (`review_round`'s report).
 /// Held by the write guard: [`pr_merge::would_merge`]. Refused: one
 /// [`pr_merge::merge_refused`] line per head (again after a `retry`), and no merge is tried
 /// on that head again but by `retry`. Not tried (the job's read found it no longer ready, or
@@ -6181,7 +6681,13 @@ fn merge_tried(state: &HudState, tried: &WorkOutcome, now: &Timestamp) -> Option
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     let read = match outcome.as_ref() {
-        Some(MergeOutcome::Merged) | None => true,
+        Some(MergeOutcome::Merged) => {
+            if let Some(review) = item.requested_review.as_mut() {
+                review.merged_by_merge_step = true;
+            }
+            true
+        }
+        None => true,
         Some(MergeOutcome::Guarded) => {
             item.add_once(now, pr_merge::would_merge(number, &head12), None);
             false
@@ -6541,7 +7047,11 @@ fn send_fix(
         item.add_line(now, line);
         return Some((next, work));
     }
+    // A taken-over PR's new session is pinned as its take over's start is (Task 18b): the
+    // executor's head check stops it before `--bg` on a branch the bot moved.
     let kind = StartKind::Branch {
+        head: super::take_over::pinned_head(item),
+        take_over: false,
         branch: facts.head_ref_name.clone(),
         text,
         doc: None,
@@ -6850,7 +7360,7 @@ fn blockers_of(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     read: &WorkOutcome,
     now: &Timestamp,
-    guarded: bool,
+    ends: (bool, &HudState),
 ) -> Option<Patch> {
     let WorkOutcome::Blockers {
         item,
@@ -6874,7 +7384,7 @@ fn blockers_of(
         item,
         found.as_ref().map_err(|why| why.as_str()),
         now,
-        guarded,
+        ends,
     )
 }
 
@@ -6895,7 +7405,7 @@ fn blockers_read(
     id: &ItemId,
     found: Result<&Blockers, &str>,
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Option<Patch> {
     let was = state.items.get(id)?;
     if matches!(was.class, Class::Done | Class::Skipped) {
@@ -6929,7 +7439,7 @@ fn blockers_read(
             &mut next,
             (Trigger::Blocked, &reason),
             now,
-            guarded,
+            (guarded, whole),
         );
         return Some(Patch {
             state: Some(next),
@@ -6987,7 +7497,8 @@ fn blockers_read(
 /// It blocks the Item with the reason, its Worker `failed` (its turn ended: nothing live is
 /// left to follow, count or stop), with no step: right after the user's Deny
 /// (`worker.blocked_after_deny`, Ruling 2B-U7), on a PR that takes no Worker's push now
-/// (`commands::may_escalate`), and for a Worker adopted with no rating (no route, call 29).
+/// (`commands::may_escalate`, read on `whole`, the whole workspace: a review item of another
+/// batch may hold the PR), and for a Worker adopted with no rating (no route, call 29).
 /// An Item with a PR takes its PR's one fix escalation (`Route::fix_failed`), else blocks.
 /// Any other asks the route ([`Route::failed`]): one ESCALATE step under the ceiling is the
 /// escalation (`commands::escalate` under `restart_room`, the Item's open `qa` Questions
@@ -7001,7 +7512,7 @@ pub(super) fn blocked_end(
     next: &mut HudState,
     (trigger, reason): (Trigger, &str),
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Patch {
     let mut patch = Patch::default();
     let when = plan_rule_for(state, inbox, id);
@@ -7029,7 +7540,8 @@ pub(super) fn blocked_end(
         item.route = Some(Route::new(rated, &bounds));
     }
     // Another's PR under `showOnly` or `mergeOnly` takes no new Worker's push.
-    let steps = !after_deny && may_escalate(state, inbox, item);
+    // The whole workspace: a review item of another batch may hold the PR.
+    let steps = !after_deny && may_escalate(whole, inbox, item);
     let pr = item.pr.as_ref().map(|pr| u64::from(pr.number));
     let step = match item.route.as_mut().filter(|_| steps) {
         None => None,
@@ -7245,11 +7757,7 @@ fn qa_after_serve(state: &HudState, repo: &RepoName) -> Vec<Work> {
         .filter(|(_, item)| item.repo.as_str() == repo.as_str() && waits_for_the_plan(item))
         .filter_map(|(id, item)| {
             let (url, sha) = qa::qa_line_of(item)?;
-            Some(Work::Qa {
-                item: id.clone(),
-                url,
-                sha,
-            })
+            Some(item_qa(id, url, sha))
         })
         .collect()
 }
@@ -7274,11 +7782,7 @@ pub(super) fn qa_asks(
         parts: qa_parts(state, inbox, item, &sha),
     }];
     if url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha) {
-        work.push(Work::Qa {
-            item: id.clone(),
-            url,
-            sha,
-        });
+        work.push(item_qa(id, url, sha));
     }
     Some(work)
 }
@@ -7465,7 +7969,10 @@ pub(super) fn publish_begin(id: &ItemId, item: &mut Item, sha: &str, now: &Times
     // there never, so the round blocks (the user pushes it, or `retry` once it is the repo's).
     if let Some(pr) = item.pr.as_ref() {
         let onto = pr.head_ref.clone().filter(|branch| !branch.is_empty());
-        let expect = pr.open_round.as_ref().and_then(|round| round.lease.clone());
+        // A taken-over PR's branch is the bot's: each push leases on the head Jarvis last knew
+        // (Review desk Task 18b), whatever the round's own way.
+        let expect = super::take_over::pinned_head(item)
+            .or_else(|| pr.open_round.as_ref().and_then(|round| round.lease.clone()));
         let fork = pr.fork.then(|| {
             pr.head_repo
                 .as_ref()
@@ -7569,6 +8076,7 @@ fn pushed(
             if let Some(pr) = item.pr.as_mut() {
                 fix_round::pushed(pr, head);
             }
+            super::take_over::pushed(item, head);
             branch
         }
         PushOutcome::Guarded { branch } => {
@@ -7585,6 +8093,7 @@ fn pushed(
             let places: Vec<String> = item
                 .pr
                 .as_ref()
+                .filter(|_| !flow::taken_over(item))
                 .and_then(|pr| pr.open_round.as_ref())
                 .map(|round| {
                     round
@@ -7656,6 +8165,10 @@ fn not_pushed(
                     repo,
                     branch: branch.clone(),
                 }]
+            } else if super::take_over::lease_refused(item, reason) {
+                let stop = super::commands::stop_live(id, item);
+                super::take_over::dropped(item, super::take_over::HEAD_MOVED_NOT_PUSHED, now);
+                stop.into_iter().collect()
             } else if item.pr.is_some() && pr_branch::has_new_commits(reason) {
                 pr_branch_moved(id, item, (branch, reason), now)
             } else {
@@ -8117,8 +8630,12 @@ fn answers_begin(id: &ItemId, item: &mut Item, now: &Timestamp) -> Vec<Work> {
     replies
 }
 
-/// One [`Work::Reply`] per reply of `item`'s open round.
+/// One [`Work::Reply`] per reply of `item`'s open round; none on a taken-over PR, whose
+/// threads are its author's and reviewers', never answered by Jarvis (Review desk Task 18b).
 fn reply_work(id: &ItemId, item: &Item) -> Vec<Work> {
+    if flow::taken_over(item) {
+        return Vec::new();
+    }
     item.pr
         .as_ref()
         .and_then(|pr| pr.open_round.as_ref())
@@ -8170,7 +8687,9 @@ fn round_ends(id: &ItemId, item: &mut Item, now: &Timestamp) -> Vec<Work> {
         return Vec::new();
     };
     let mut work = Vec::new();
-    if let Some(round) = round.filter(|round| !round.answered.is_empty()) {
+    // A taken-over PR asks no reviewer again: a re-request is a write on the PR beside the push.
+    let taken_over = flow::taken_over(item);
+    if let Some(round) = round.filter(|round| !round.answered.is_empty() && !taken_over) {
         work.push(Work::RequestReviews {
             item: id.clone(),
             key: PrKey {
@@ -8810,9 +9329,22 @@ fn qa_serve(
     Some(vec![work])
 }
 
+/// The QA author's call for Item `id`'s own `QA: <url> @ <sha>` line.
+fn item_qa(id: &ItemId, url: String, sha: String) -> Work {
+    Work::Qa {
+        item: id.clone(),
+        url,
+        sha,
+        target: qa_port::QaFor::Item,
+    }
+}
+
 /// The stop of Item `id`'s QA server (bounded resources, Task 11).
 fn stop_qa(id: &ItemId) -> Work {
-    Work::StopQa { item: id.clone() }
+    Work::StopQa {
+        item: id.clone(),
+        target: qa_port::QaFor::Item,
+    }
 }
 
 /// The QA card of Item `id` answered at the `QA:` line `at_qa` (its URL and commit): when the
@@ -8877,7 +9409,7 @@ fn qa_served(
                 &mut next,
                 (Trigger::Blocked, &reason),
                 now,
-                ctx.write_guard,
+                (ctx.write_guard, ctx.workspace.unwrap_or(state)),
             );
             patch.state = Some(next);
             Some(patch)
@@ -8954,6 +9486,15 @@ fn qa_server_again(
     qa_port::serve_qa_work(id, item, &sha, port, env)
 }
 
+/// The patch of a deep review's QA outcome (Task 17d): its state and work, none when stale.
+fn deep_qa_patch(landed: Option<(HudState, Vec<Work>)>) -> Option<Patch> {
+    landed.map(|(next, work)| Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
+}
+
 /// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
 /// over the whole `workspace`): the one whose turn it is gets its QA server ([`qa_serve`] on
 /// the fixed port, which the pause's router holds as it holds a step's next work); each other
@@ -8964,11 +9505,24 @@ fn qa_port_turns(
     (guarded, now): (bool, &Timestamp),
 ) -> Vec<Work> {
     let mut work = Vec::new();
-    for (id, port, sha, turn) in qa_port::turns((next, workspace), docs) {
+    for (id, kind, port, sha, turn) in qa_port::turns((next, workspace), docs) {
         let Some(repo) = next.items.get(&id).map(|item| item.repo.clone()) else {
             continue;
         };
         let setup = setup_of(next, docs, repo.as_str());
+        // Task 17d: a deep review's QA asks no Worker and writes no `next`.
+        if kind == qa_port::QaKind::Deep {
+            if let (qa_port::Turn::Serve, Some(item)) = (turn, next.items.get_mut(&id)) {
+                work.extend(super::deep_review::qa::serve(
+                    &id,
+                    item,
+                    port,
+                    &setup.server_env.value,
+                    now,
+                ));
+            }
+            continue;
+        }
         let by_engine = next
             .items
             .get(&id)
@@ -9167,7 +9721,7 @@ fn checks_failed(
         &mut next,
         (Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     patch.state = Some(next);
     Some(patch)
@@ -9700,7 +10254,7 @@ fn review_failed(
         &mut next,
         (Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     // Only an escalation that starts (or that the guard holds) writes its line: a block (at the
     // ceiling too) leaves the Item `blocked`.
@@ -9893,11 +10447,7 @@ fn qa_landed(
             next.items
                 .get_mut(id)?
                 .add_line(now, usage_hold::hit_the_limit("the QA author"));
-            patch.work.push(Work::Qa {
-                item: id.clone(),
-                url: url.to_owned(),
-                sha: sha.to_owned(),
-            });
+            patch.work.push(item_qa(id, url.to_owned(), sha.to_owned()));
         }
         QaOutcome::Failed(reason) => {
             let item = next.items.get_mut(id)?;
@@ -10031,11 +10581,7 @@ fn reconciled(
             && let Some((url, sha)) = qa::qa_line_of(item)
             && (url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha))
         {
-            authors.push(Work::Qa {
-                item: id.clone(),
-                url,
-                sha,
-            });
+            authors.push(item_qa(id, url, sha));
         }
         // An automated QA run the engine died in runs again (issue #67); so does the QA server
         // the engine started or ran (bounded resources, Task 11), gone with the old helper.
@@ -10085,16 +10631,20 @@ fn reconciled(
 /// an Item with a PR, and for a relay's resume, the Worker is kept `failed` instead
 /// ([`kept_failed`], final review C1 and I4). `StopFailed` with work after it: the same.
 /// `guarded`: the write guard is on (U18), so a row's escalation is held as a "would start"
-/// line and a `QA:` line asks no author.
+/// line and a `QA:` line asks no author; `whole`: the whole workspace ([`WorkerFacts::whole`]).
 fn worker_event(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     event: &WorkerEvent,
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Option<Patch> {
-    let read = WorkerFacts { now, guarded };
+    let read = WorkerFacts {
+        now,
+        whole,
+        guarded,
+    };
     // A start a close took back (Ruling I-8) whose result lands after it (the one executor
     // performs it to its end, R18) on an Item held for the user's Yes (R12) changes nothing:
     // the Item keeps no Worker and its mark, so its start card's Start adopts that row.
@@ -10213,6 +10763,9 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     if matches!(item.class, Class::Skipped | Class::Done) {
         return None;
     }
+    if super::take_over::start_failed(item, reason, now) {
+        return Some(());
+    }
     let line = format!("{COULD_NOT_START}{reason}");
     let relay = match item
         .worker
@@ -10227,6 +10780,10 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     if relay.is_some() || item.pr.is_some() {
         // No Worker left to keep (a late failure after its release) changes nothing.
         let kept = kept_failed(item, None, relay, reason, line, now);
+        // A take over's start waits for the user's `retry`, not on its PR as a fix round does.
+        if kept && super::flow::taken_over(item) {
+            item.class = Class::Blocked;
+        }
         // Its `--bg` (or `--bg --resume`) may have run (Ruling R9): no end cleans up its
         // worktree until a session of it lands.
         if kept && let Some(worker) = item.worker.as_mut() {
@@ -10474,6 +11031,10 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         Work::CleanUp { item, .. } => item == id,
         Work::Rate { .. }
         | Work::ReadRequest { .. }
+        | Work::ReadChanges { .. }
+        | Work::QuickRead { .. }
+        | Work::DeepReview { .. }
+        | Work::DropPrRef { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -10486,6 +11047,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::ServeQa { .. }
         | Work::StopQa { .. }
         | Work::RunQa { .. }
+        | Work::RunDeepQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
@@ -10527,12 +11089,14 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::ReadBranch { .. }
         | Work::DeleteBranch { .. }
         | Work::ReadSetup { .. }
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
-        | Work::CreateIssue { .. } => false,
+        | Work::CreateIssue { .. }
+        | Work::CreateTakeOverIssue { .. } => false,
     };
     fits.then(|| Patch {
         work: vec![then.clone()],
@@ -10946,6 +11510,9 @@ fn owns_row(worker: &Worker, row: &AgentRow) -> bool {
 #[derive(Clone, Copy)]
 struct WorkerFacts<'a> {
     now: &'a Timestamp,
+    /// The whole workspace while the rules run on one view: a review item of another batch may
+    /// hold the Item's PR (`commands::may_escalate`).
+    whole: &'a HudState,
     /// The write guard is on (U18): an escalation is held as a "would start" line, and a
     /// `QA:` line asks no author ([`guard::QA_HELD`]).
     guarded: bool,
@@ -10963,6 +11530,8 @@ struct WorkerRead<'a> {
     now: &'a Timestamp,
     /// The write guard is on (U18).
     guarded: bool,
+    /// As [`WorkerFacts::whole`].
+    whole: &'a HudState,
 }
 
 impl<'a> WorkerRead<'a> {
@@ -10993,6 +11562,7 @@ impl<'a> WorkerRead<'a> {
             worker,
             now: facts.now,
             guarded: facts.guarded,
+            whole: facts.whole,
         })
     }
 }
@@ -11029,6 +11599,7 @@ impl<'a> WorkerRead<'a> {
             worker,
             now: facts.now,
             guarded: facts.guarded,
+            whole: facts.whole,
         })
     }
 }
@@ -11908,7 +12479,7 @@ impl WorkerRead<'_> {
                 &mut next,
                 (Trigger::Blocked, &shown),
                 now,
-                self.guarded,
+                (self.guarded, self.whole),
             );
             return Some(self.failed_patch(next, hash, asked, ended));
         };
@@ -12664,7 +13235,7 @@ impl WorkerRead<'_> {
             &mut next,
             (Trigger::OverTime, &reason),
             self.now,
-            self.guarded,
+            (self.guarded, self.whole),
         );
         let mut work = ended.work;
         let stops = work.iter().any(|work| matches!(work, Work::Stop { .. }));
@@ -12714,7 +13285,7 @@ impl WorkerRead<'_> {
                 &mut next,
                 (Trigger::Stalled, &line),
                 self.now,
-                self.guarded,
+                (self.guarded, self.whole),
             );
             return Some(self.failed_patch(next, hash, Vec::new(), ended));
         }
@@ -13013,12 +13584,26 @@ pub(crate) fn resume(state: &HudState) -> Result<Begin, NotResumed> {
     } else {
         Vec::new()
     };
+    let reviews = if run.boarded {
+        state
+            .items
+            .iter()
+            .filter(|(_, item)| {
+                crate::domain::review_items::is_review_item(item)
+                    && !matches!(item.class, Class::Done | Class::Skipped)
+            })
+            .filter_map(|(id, item)| Some((id.clone(), item.pr.as_ref()?.number)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Begin {
         batch: run.id.clone(),
         scope: run.source.clone(),
         rated: rated_hashes(state),
         resumed: run.boarded,
         watched,
+        reviews,
     })
 }
 
@@ -13087,7 +13672,7 @@ fn boarded(
         // The same Run read again after a restart (D13): what it wrote and asked stays, as
         // at a poll's change. Nothing says which line changed while the engine was down, so
         // no failed rating is paid again.
-        let mut first = carry_live(state, inbox, first, &read.hashes, &parked);
+        let mut first = carry_live(state, inbox, first, &read.hashes, &parked, ctx.wake.now);
         keep_unrated_lines(state, &mut first, &BTreeSet::new());
         keep_what_the_run_wrote(state, inbox, &mut first, &read.rows);
         // The board reads now (3B-U6): an escalation that waited for it says what starts it.
@@ -13096,7 +13681,15 @@ fn boarded(
                 item.next = Some(BOARD_READ_RETRY.to_owned());
             }
         }
-        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, ctx);
+        (stops, ended) = end_gone(
+            state,
+            inbox,
+            &mut first,
+            (&read.gone, &BTreeSet::new()),
+            ctx,
+        );
+        // The Review desk: a review send cut off by the restart is decided by the read below.
+        review_items::sends_lost_at_restart(state, &mut first, ctx.wake.now);
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -13106,6 +13699,7 @@ fn boarded(
             &parked,
             inbox,
             CarryMode::NewBatch,
+            ctx.wake.now,
         );
         stops = dropped_workers(state, &first);
         (CarryMode::NewBatch, first)
@@ -14005,7 +14599,7 @@ fn changed(
         },
     );
     let parked = parked(state, inbox);
-    let mut next = carry_live(state, inbox, fresh, &change.hashes, &parked);
+    let mut next = carry_live(state, inbox, fresh, &change.hashes, &parked, now);
     next.workspace = state.workspace.clone();
     if let Some(batch) = next.workspace.live_mut() {
         batch.board_error = None;
@@ -14015,7 +14609,13 @@ fn changed(
     keep_what_the_run_wrote(state, inbox, &mut next, &change.rows);
     said_the_board_read(state, &mut next, &change.rows, now);
     follow_rows(state, &mut next, &change.rows, now);
-    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, ctx);
+    let (stops, ended) = end_gone(
+        state,
+        inbox,
+        &mut next,
+        (&change.gone, &change.unlisted),
+        ctx,
+    );
     // An umbrella needs no start card (Ruling R37): its children are read at each change.
     let umbrellas = umbrella_reads(
         &next,
@@ -14038,6 +14638,10 @@ fn changed(
         .filter(|work| match work {
             Work::Rate { item, .. } => change.rows.iter().any(|row| row.id == *item),
             Work::ReadRequest { .. }
+            | Work::ReadChanges { .. }
+            | Work::QuickRead { .. }
+            | Work::DeepReview { .. }
+            | Work::DropPrRef { .. }
             | Work::Trust { .. }
             | Work::CloneRepo { .. }
             | Work::TrustAtConnect { .. }
@@ -14052,6 +14656,7 @@ fn changed(
             | Work::ServeQa { .. }
             | Work::StopQa { .. }
             | Work::RunQa { .. }
+            | Work::RunDeepQa { .. }
             | Work::CheckQaReady { .. }
             | Work::ReadReport { .. }
             | Work::FindIssues { .. }
@@ -14094,12 +14699,14 @@ fn changed(
             | Work::OpenPr { .. }
             | Work::EditPr { .. }
             | Work::StartCi { .. }
+            | Work::SubmitReview { .. }
             | Work::ReadBranch { .. }
             | Work::DeleteBranch { .. }
             | Work::ReadSetup { .. }
             | Work::ReadFlowFile { .. }
             | Work::DraftIssue { .. }
-            | Work::CreateIssue { .. } => true,
+            | Work::CreateIssue { .. }
+            | Work::CreateTakeOverIssue { .. } => true,
         })
         .chain(stops)
         .chain(umbrellas)
@@ -14198,8 +14805,9 @@ fn carry_live(
     fresh: HudState,
     hashes: &BTreeMap<ItemId, TextHash>,
     parked: &BTreeSet<ItemId>,
+    now: &Timestamp,
 ) -> HudState {
-    carry(fresh, state, hashes, parked, inbox, CarryMode::Live)
+    carry(fresh, state, hashes, parked, inbox, CarryMode::Live, now)
 }
 
 /// An unrated Item the board reads as one to rate keeps what this batch's rating left on it:
@@ -14349,7 +14957,7 @@ fn end_gone(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     next: &mut HudState,
-    gone: &BTreeMap<ItemId, GoneAs>,
+    (gone, unlisted): (&BTreeMap<ItemId, GoneAs>, &BTreeSet<ItemId>),
     ctx: &WorkContext<'_>,
 ) -> (Vec<Work>, BTreeMap<InboxId, InboxDoc>) {
     let now = ctx.wake.now;
@@ -14361,6 +14969,12 @@ fn end_gone(
             continue;
         }
         let mut item = was.clone();
+        // A review item lives by its PR: its PR's read ends it, never the search's rows.
+        if crate::domain::review_items::is_review_item(was) {
+            work.extend(review_items::left_the_search(id, &mut item, unlisted));
+            next.items.insert(id.clone(), item);
+            continue;
+        }
         // A merged issue leaves a `repo` or `list` probe (Ruling 3A-P3, as
         // `carry::awaits_merge_read` keeps a `done` row): an Item with a PR the Run reads keeps
         // its Class, PR and Worker, and the PR read decides.
@@ -14977,10 +15591,15 @@ pub(crate) mod ask_me;
 pub(crate) mod disputes;
 pub mod file_card;
 pub(crate) mod if_fails;
+pub(crate) mod lane_approval;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
 pub(crate) mod qa_decision;
+mod quick_read;
+mod review_card;
+mod review_items;
 pub(crate) mod splits;
+mod take_over;
 #[cfg(test)]
 mod tests;
 pub(crate) mod usage_hold;

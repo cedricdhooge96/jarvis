@@ -8,6 +8,7 @@ import type { ItemNumber } from "./ItemNumber";
 import type { Link } from "./Link";
 import type { Pr } from "./Pr";
 import type { Rating } from "./Rating";
+import type { RequestedReview } from "./RequestedReview";
 import type { StartChoice } from "./StartChoice";
 import type { TextHash } from "./TextHash";
 import type { Tier } from "./Tier";
@@ -123,6 +124,11 @@ worker: Worker | null,
  * Its pull request, once it has one.
  */
 pr: Pr | null, 
+/**
+ * A review item's review (the Review desk): its `n` is then the PR's number, never an
+ * issue's (`review_items::is_review_item`). None for every other Item.
+ */
+requestedReview?: RequestedReview, 
 /**
  * What the HUD shows as next, written only when it says more than the HUD's default
  * for the Item's state; `""` clears an override.

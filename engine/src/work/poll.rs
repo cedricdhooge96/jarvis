@@ -16,6 +16,16 @@
 //! never wake it; so is the `updatedAt` move of an issue it commented on (a Research
 //! report, [`PollWork::Comment`]).
 //!
+//! A Reviews batch's probe is its search (the Review desk): its reaction takes the probe's hits
+//! as the scope, reads no issue, and keeps the row of a PR one read missed. A review line one
+//! complete read does not list stays in the baseline for one more (`keep_missed_reviews`), and
+//! a read of the PR lines alone keeps the last search's lines. A review item is read as a PR,
+//! never as an issue: no issue read and no rating facts read reach it (its `key_of` is none), and
+//! a review line gone from the search is the change's `unlisted`, never a `gone_as`, which reads
+//! issues. A resumed batch's first baseline holds each stored review item its read did not list
+//! as missed once (`Begin::reviews`), so a request taken back while the engine was down goes at
+//! one more complete read.
+//!
 //! Between probes it does the work the Run hands it on its channel ([`PollWork`]: the read
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
 //! (spec §9.1: the assign, its viewer read once per Run, and the card's move to in progress),
@@ -57,6 +67,9 @@
 //!
 //! Issue #152: CI that did not start on a followed PR's head started by a close and reopen of the
 //! PR ([`PollWork::StartCi`], `writes::start_ci`), one [`WorkOutcome::CiStarted`].
+//!
+//! The Review desk, Task 10: a review item's review sent once ([`PollWork::SubmitReview`],
+//! `writes::submit_review`), one [`WorkOutcome::ReviewSent`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -78,10 +91,12 @@ use crate::domain::hold::{
     self, BlockedLine, BlockerSource, HoldFound, HoldOrder, HoldWrites, IssueRef, NewIssue,
     open_blockers,
 };
-use crate::domain::pr_facts::{PrFacts, PrRead, facts_of};
+use crate::domain::pr_facts::{PrFacts, PrRead, facts_of, fetched_at};
 use crate::domain::pr_merge::{self, MergeOrder, MergeOutcome, Recheck};
 use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::research;
+use crate::domain::review_items::ReviewHit;
+use crate::domain::review_write::{ReviewEvent, ReviewThread};
 use crate::domain::{
     Begin, BoardChange, BoardContext, BoardEntry, BoardIds, BoardProbe, BoardRead, CallKind,
     GithubState, GoneAs, HoldMove, HoldOutcome, Issue, IssueKey, IssueState, ItemId, NoCardToMove,
@@ -136,6 +151,10 @@ pub(super) struct Poll {
     pub(super) rated: Rated,
     /// The last probe; none before the baseline.
     pub(super) baseline: Option<BoardProbe>,
+    /// The stored review items the resumed read did not list: the baseline holds each as missed
+    /// once (`BoardProbe::missed_review`), so a request taken back while the engine was down
+    /// is gone at one more complete read.
+    missed_at_start: Vec<(ItemId, u32)>,
     /// The cards reported "would move" under the write guard, each with the Status the board
     /// showed then: while it shows that Status still, the card is neither moved nor reported
     /// again; once it shows another, the card is forgotten and its Status counts (Ruling
@@ -472,6 +491,25 @@ pub(super) enum PollWork {
         /// The head CI did not start on (12 characters).
         head: String,
     },
+    /// A review item's review sent at the commit the rules read ([`Work::SubmitReview`]).
+    SubmitReview {
+        /// The review item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's node id.
+        pr: PrNodeId,
+        /// The full oid the review is for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// Its text.
+        body: String,
+        /// Its line comments.
+        threads: Vec<ReviewThread>,
+        /// A deep review's draft ([`Work::SubmitReview`]).
+        draft: bool,
+    },
     /// The branch of an Item's first push git refused read ([`Work::ReadBranch`], P2 Task 9).
     ReadBranch {
         /// The Item.
@@ -661,6 +699,25 @@ impl PollWork {
                     pr: pr.clone(),
                     head: head.clone(),
                 }),
+                Work::SubmitReview {
+                    item,
+                    key,
+                    pr,
+                    commit,
+                    event,
+                    body,
+                    threads,
+                    draft,
+                } => Some(Self::SubmitReview {
+                    item: item.clone(),
+                    key: key.clone(),
+                    pr: pr.clone(),
+                    commit: commit.clone(),
+                    event: *event,
+                    body: body.clone(),
+                    threads: threads.clone(),
+                    draft: *draft,
+                }),
                 branch @ (Work::ReadBranch { .. } | Work::DeleteBranch { .. }) => {
                     Self::branch_job(branch)
                 }
@@ -719,6 +776,7 @@ impl PollWork {
                 | WorkOutcome::PrOpened { .. }
                 | WorkOutcome::PrEdited { .. }
                 | WorkOutcome::CiStarted { .. }
+                | WorkOutcome::ReviewSent { .. }
                 | WorkOutcome::BranchRead { .. }
                 | WorkOutcome::BranchDeleted { .. }
         )
@@ -817,6 +875,7 @@ impl Poll {
         parked: watch::Receiver<BTreeSet<ItemId>>,
         setups: watch::Receiver<SetupBook>,
     ) -> Self {
+        let missed_at_start = unlisted_at_start(begin, &seen.items);
         let mut poll = Self {
             github,
             hosts,
@@ -832,6 +891,7 @@ impl Poll {
             parked,
             rated: Arc::new(Mutex::new(begin.rated.keys().cloned().collect())),
             baseline: None,
+            missed_at_start,
             guarded: guarded_by(&read.holds, &read.rows),
             work: None,
             commented: BTreeSet::new(),
@@ -879,6 +939,7 @@ impl Poll {
             parked,
             rated: Arc::new(Mutex::new(begin.rated.keys().cloned().collect())),
             baseline: None,
+            missed_at_start: Vec::new(),
             guarded: BTreeMap::new(),
             work: None,
             commented: BTreeSet::new(),
@@ -922,6 +983,7 @@ impl Poll {
             parked,
             rated: Arc::default(),
             baseline: None,
+            missed_at_start: Vec::new(),
             guarded: BTreeMap::new(),
             work: Some(work),
             commented: BTreeSet::new(),
@@ -962,6 +1024,7 @@ impl Poll {
         self.held = read.held;
         self.guarded = read.guarded;
         self.baseline = None;
+        self.missed_at_start = read.missed_at_start;
         self.landing_awaited = false;
     }
 
@@ -988,6 +1051,8 @@ impl Poll {
         probe.keep_pulls(&before, |item, number| {
             failed.contains(&(item.clone(), number))
         });
+        // No search ran: the review lines are the last search's, so none reads as gone.
+        probe.keep_reviews(&before);
         let moved = probe_diff(&before, &probe).pulls;
         self.queue_pulls(&followed, &moved);
         self.baseline = Some(probe);
@@ -1297,6 +1362,34 @@ impl Poll {
                     outcome,
                 }
             }
+            PollWork::SubmitReview {
+                item,
+                key,
+                pr,
+                commit,
+                event,
+                body,
+                threads,
+                draft,
+            } => {
+                let result = writes::submit_review(
+                    &self.github,
+                    &key,
+                    &pr,
+                    (&commit, event, draft),
+                    (&body, &threads),
+                )
+                .await;
+                if let Err(error) = &result {
+                    tracing::warn!(%item, number = key.number, ?error, "the review was not sent");
+                }
+                WorkOutcome::ReviewSent {
+                    item,
+                    commit,
+                    event,
+                    result,
+                }
+            }
             job @ (PollWork::ReadBranch { .. } | PollWork::DeleteBranch { .. }) => {
                 self.branch_work(job).await?
             }
@@ -1575,11 +1668,12 @@ impl Poll {
         } in users
         {
             let me = Some(self.me.as_str()).filter(|me| !me.is_empty());
+            let asked = self.github.now();
             let mut read = patiently(&self.github, None, || {
                 read_pr(&self.github, &key.repo, key.number, CallKind::UserRead)
             })
             .await
-            .map(|node| facts_of(&node, me));
+            .map(|node| fetched_at(facts_of(&node, me), asked));
             if logs && let Ok(PrRead::Open(facts)) = &mut read {
                 self.read_logs(&key.repo, facts).await;
             }
@@ -1616,8 +1710,9 @@ impl Poll {
             };
             let (item, key) = (&due.item, &due.key);
             let me = Some(self.me.as_str()).filter(|me| !me.is_empty());
+            let asked = self.github.now();
             let read = match read_pr(&self.github, &key.repo, key.number, CallKind::Probe).await {
-                Ok(node) => Ok(facts_of(&node, me)),
+                Ok(node) => Ok(fetched_at(facts_of(&node, me), asked)),
                 Err(ReadError::Permanent(reason)) => {
                     tracing::warn!(%item, number = key.number, reason, "a PR's facts did not read");
                     Err(reason)
@@ -2331,6 +2426,17 @@ impl Poll {
         let pulls: Vec<PrKey> = followed.values().cloned().collect();
         let probed = probe_with_pulls(&self.github, &self.scope, &held, &pulls).await?;
         let mut probe = probed.probe;
+        let hits = probed.reviews;
+        if self.baseline.is_none() {
+            for (item, number) in std::mem::take(&mut self.missed_at_start) {
+                probe.missed_review(item, number);
+            }
+        }
+        // Every baseline this tick makes holds a once-missed review line: only a second
+        // complete read in a row that does not list a PR puts it in the gone lines.
+        if let Some(baseline) = &self.baseline {
+            probe.keep_missed_reviews(baseline);
+        }
         if !probed.unread.is_empty() {
             for (repo, error) in &probed.unread {
                 tracing::warn!(
@@ -2372,7 +2478,7 @@ impl Poll {
             self.baseline = Some(probe);
             return Ok(WorkOutcome::Probed { at });
         }
-        let reaction = self.react(at.clone(), &diff, &probe).await;
+        let reaction = self.react(at.clone(), &diff, &probe, hits).await;
         // A reaction that went through, or that would fail again, read them: a wait keeps them.
         if !matches!(reaction, Err(ReadError::Wait(_))) {
             self.again.clear();
@@ -2432,8 +2538,13 @@ impl Poll {
         at: Timestamp,
         diff: &ProbeDiff,
         probe: &BoardProbe,
+        hits: Vec<ReviewHit>,
     ) -> Result<BoardChange, ReadError> {
-        let (mut items, board) = self.scope_items(diff, probe).await?;
+        let (mut items, board) = if matches!(self.scope, Source::Reviews {}) {
+            (review_scope(hits, &self.items, probe), None)
+        } else {
+            self.scope_items(diff, probe).await?
+        };
         let (issues, gone) = self.issues_after(diff, &items).await?;
         let rows = self.rows(&entries_of(&items, &issues));
         let hashes = self.hashes(&diff.changed, &rows, board.as_ref()).await?;
@@ -2500,6 +2611,7 @@ impl Poll {
                 .iter()
                 .map(|key| ItemId::of_issue(&key.repo, key.number))
                 .collect(),
+            unlisted: diff.reviews.gone.iter().cloned().collect(),
         })
     }
 
@@ -2640,6 +2752,45 @@ impl Poll {
             .filter_map(|row| row.key.clone())
             .collect()
     }
+}
+
+/// The review items of the resumed `begin` that its read (`listed`, the scope as read) does not
+/// list. A draft PR is listed, so it is not among them.
+fn unlisted_at_start(begin: &Begin, listed: &[ScopeItem]) -> Vec<(ItemId, u32)> {
+    let listed: BTreeSet<ItemId> = listed
+        .iter()
+        .filter_map(|item| item.review.as_ref())
+        .map(|hit| ItemId::of_issue(&hit.repo, hit.n))
+        .collect();
+    begin
+        .reviews
+        .iter()
+        .filter(|(item, _)| !listed.contains(item))
+        .cloned()
+        .collect()
+}
+
+/// The Reviews batch's scope after a probe: its search's `hits`, and each PR of the last scope
+/// (`last`) whose line the probe kept though this search did not list it (missed once): its
+/// review item keeps its row until a second read in a row misses it.
+fn review_scope(hits: Vec<ReviewHit>, last: &[ScopeItem], probe: &BoardProbe) -> Vec<ScopeItem> {
+    let mut items: Vec<ScopeItem> = hits.into_iter().map(ScopeItem::review).collect();
+    let listed: BTreeSet<(RepoName, u32)> = items
+        .iter()
+        .filter_map(|item| item.review.as_ref())
+        .map(|hit| (hit.repo.clone(), hit.n))
+        .collect();
+    let missed = last.iter().filter(|item| {
+        item.review.as_ref().is_some_and(|hit| {
+            !listed.contains(&(hit.repo.clone(), hit.n))
+                && probe.0.contains_key(&ProbeKey::Review {
+                    item: ItemId::of_issue(&hit.repo, hit.n),
+                    number: hit.n,
+                })
+        })
+    });
+    items.extend(missed.cloned());
+    items
 }
 
 /// What a poll before the board read comes to next.
@@ -2811,10 +2962,11 @@ mod tests {
 
     use super::{
         AiReviewer, AskAgain, BeforeTheBoard, PollWork, ReviewWrites, WriteOutcome, card_of,
-        next_before_the_board, own_comments, read_again,
+        next_before_the_board, own_comments, read_again, review_scope,
     };
     use crate::domain::hold::HoldOutcome;
     use crate::domain::probe::ProbeDiff;
+    use crate::domain::probe_diff;
     use crate::domain::{BoardFields, ItemId};
     use crate::domain::{BoardProbe, IssueKey, RepoName, ReviewerId, ThreadId, Timestamp};
     use crate::github::ScopeItem;
@@ -2890,6 +3042,7 @@ mod tests {
             n: Some(16),
             title: String::new(),
             fields: crate::domain::BoardFields::default(),
+            review: None,
         };
 
         assert_eq!(
@@ -2903,6 +3056,46 @@ mod tests {
         );
     }
 
+    fn review_hit(n: u32) -> crate::domain::review_items::ReviewHit {
+        crate::domain::review_items::ReviewHit {
+            repo: RepoName::new("acme/api").unwrap(),
+            n,
+            title: format!("PR {n}"),
+            created_at: Timestamp::new("2026-12-07T08:00:00Z").unwrap(),
+            head: "4".repeat(40),
+            base: "main".to_owned(),
+            draft: false,
+            head_in_fork: Some(false),
+            author: "teammate-a".to_owned(),
+            author_is_bot: false,
+        }
+    }
+
+    /// A PR one search missed keeps its row while another PR comes on the same tick: only a
+    /// second miss in a row takes it out, as its line in the baseline says.
+    #[test]
+    fn a_missed_review_keeps_its_row_when_another_pr_comes() {
+        let last = vec![ScopeItem::review(review_hit(482))];
+        let mut listed = BoardProbe::default();
+        listed.review(&review_hit(482));
+        let mut probe = BoardProbe::default();
+        probe.review(&review_hit(490));
+        probe.keep_missed_reviews(&listed);
+        let diff = probe_diff(&listed, &probe);
+        assert_eq!(diff.reviews.added.len(), 1, "{diff:?}");
+
+        let items = review_scope(vec![review_hit(490)], &last, &probe);
+        let numbers: Vec<u32> = items.iter().filter_map(|item| item.n).collect();
+        assert_eq!(numbers, [490, 482]);
+
+        let mut second = BoardProbe::default();
+        second.review(&review_hit(490));
+        second.keep_missed_reviews(&probe);
+        let items = review_scope(vec![review_hit(490)], &items, &second);
+        let numbers: Vec<u32> = items.iter().filter_map(|item| item.n).collect();
+        assert_eq!(numbers, [490]);
+    }
+
     fn scope_item(number: u32) -> ScopeItem {
         ScopeItem {
             item_id: None,
@@ -2910,6 +3103,7 @@ mod tests {
             n: Some(number),
             title: format!("Issue {number}"),
             fields: BoardFields::default(),
+            review: None,
         }
     }
 

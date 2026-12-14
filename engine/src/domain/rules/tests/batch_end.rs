@@ -184,7 +184,7 @@ fn an_iteration_batch_says_all_done_for_now() {
     );
     let counts = batch_report::counts(&next, &inbox, &first_batch());
     assert_eq!((counts.items, counts.ended, counts.left_blocked), (2, 2, 0));
-    assert!(batch_report::all_done_for_now(batch, counts));
+    assert!(batch_report::all_done_for_now(batch, counts, None));
     assert!(batch_report::reports(&next, &inbox).contains_key(&first_batch()));
 }
 

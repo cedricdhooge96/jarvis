@@ -26,6 +26,7 @@ const LOOKS: Record<Tone, string[]> = {
   design: VIOLET,
   merge: MERGE,
   question: GOLD,
+  review: GOLD,
   qa: ORANGE,
   permission: GOLD,
   blocked: RED,

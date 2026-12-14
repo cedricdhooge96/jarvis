@@ -32,7 +32,7 @@ use jarvis_engine::host::Hosts;
 use jarvis_engine::protocol::PROTOCOL_VERSION;
 use jarvis_engine::serve::ServeError;
 use jarvis_engine::stdio::{Config, Sources};
-use jarvis_engine::store::{FixedClock, Store};
+use jarvis_engine::store::{FixedClock, Fixture, Store};
 use jarvis_engine::work::{
     BatchResults, BatchStart, BatchTask, ExecutorStart, RaterBook, RaterSetup, Runner, WorkCommand,
 };
@@ -148,7 +148,11 @@ struct Engine {
 
 impl Engine {
     async fn start() -> Self {
-        let dir = TempDir::new().unwrap();
+        Self::start_in(TempDir::new().unwrap()).await
+    }
+
+    /// [`Engine::start`] on the data folder `dir`, with what a test seeded there.
+    async fn start_in(dir: TempDir) -> Self {
         let clock = Arc::new(FixedClock(Timestamp::new(NOW).unwrap()));
         let store = Store::open(dir.path(), clock).unwrap();
         let (host_tx, host_events) = tokio::sync::mpsc::channel(8);
@@ -348,6 +352,7 @@ fn board(repo: &str, n: u32) -> WorkOutcome {
             blockers: Vec::new(),
             labels: Vec::new(),
             unfinished: None,
+            review: None,
         }],
         iteration: None,
         repos: BTreeSet::new(),
@@ -605,6 +610,77 @@ async fn a_board_unread_keeps_the_run_and_its_task() {
     engine.close().await;
 }
 
+/// A `newBatch` doc of the reviews source with its rule for new Items `new_items`.
+fn reviews_doc(new_items: &str) -> Value {
+    json!({"kind": "newBatch", "source": {"type": "reviews"}, "name": null,
+        "newItems": new_items, "at": "2026-11-01T12:01:00Z", "doneAt": null, "note": null})
+}
+
+/// A data folder whose store holds an open Reviews batch `b1`, as a Reviews batch that began
+/// before this engine.
+fn with_an_open_reviews_batch() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let hud = serde_json::from_value(json!({"items": {}, "questions": {}, "workspace": {
+        "batches": {"b1": {
+            "id": "b1", "name": "Reviews", "mark": "R", "source": {"type": "reviews"},
+            "iteration": null, "state": "open", "newItems": "ask", "repos": [],
+            "beganAt": 1_793_534_400_000_u64
+        }}
+    }}))
+    .unwrap();
+    let fixture = Fixture {
+        now: Timestamp::new(NOW).unwrap(),
+        hud,
+        inbox: Vec::new(),
+    };
+    drop(Store::seed(dir.path(), fixture).unwrap());
+    dir
+}
+
+/// Review desk Task 3b: one Reviews batch at a time. With a Reviews batch open, a second
+/// `newBatch` of the reviews source is refused `invalid` with the open batch's reason, and is not
+/// stored.
+#[tokio::test]
+async fn a_second_reviews_batch_is_refused_invalid() {
+    let mut engine = Engine::start_in(with_an_open_reviews_batch()).await;
+    assert_eq!(batch(&engine.snapshot)["source"]["type"], "reviews");
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-b", "doc": reviews_doc("ask")}))
+        .await;
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "a Reviews batch is open",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-reviews-b"), None, "not stored");
+    engine.close().await;
+}
+
+/// Review desk Task 6a: a Reviews batch begins, and a resend of its accepted `newBatch` (the
+/// same id, the same submission) is the same doc, answered `ok` as any resend, not refused as a
+/// second Reviews batch.
+#[tokio::test]
+async fn a_resent_reviews_batch_is_answered_ok() {
+    let mut engine = Engine::start().await;
+    let first = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-a", "doc": reviews_doc("ask")}))
+        .await;
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(
+        batch(&engine.hello().await.clone())["source"]["type"],
+        "reviews"
+    );
+
+    let again = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-a", "doc": reviews_doc("ask")}))
+        .await;
+    assert_eq!(again["ok"], true, "{again}");
+    engine.close().await;
+}
+
 /// The `batchSettings` doc that closes batch `batch`.
 fn close_doc(batch: &str) -> Value {
     json!({"kind": "batchSettings", "batch": batch, "newItems": null,
@@ -679,6 +755,173 @@ async fn trust_and_setup_work_survive_a_close() {
         landed["state"]["workspace"]["trusted"],
         json!(["acme/demo"]),
         "the trust write landed"
+    );
+    engine.close().await;
+}
+
+/// A data folder whose store holds an open Reviews batch `b1` with a teammate's PR #482 of
+/// acme/api and its Review card `review-acme-api-482-3f1c9a526f1e`, asked and open.
+fn with_an_open_review_card() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let mut item: Value = serde_json::from_str(include_str!(
+        "../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    item["batch"] = json!("b1");
+    item["requestedReview"]["author"] = json!("teammate-a");
+    item["requestedReview"]["authorIsBot"] = json!(false);
+    item["requestedReview"]["changes"]["botCommitsOnly"] = json!(false);
+    let mut card: Value =
+        serde_json::from_str(include_str!("../../fixtures/samples/question-review.json")).unwrap();
+    card["author"] = json!("teammate-a");
+    card["answers"] = json!(["approve", "requestChanges", "comment"]);
+    let hud = serde_json::from_value(json!({
+        "items": {"acme-api-482": item},
+        "questions": {"review-acme-api-482-3f1c9a526f1e": card},
+        "workspace": {"batches": {"b1": {
+            "id": "b1", "name": "Reviews", "mark": "R", "source": {"type": "reviews"},
+            "iteration": null, "state": "open", "newItems": "ask", "repos": [],
+            "beganAt": 1_793_534_400_000_u64
+        }}}
+    }))
+    .unwrap();
+    let fixture = Fixture {
+        now: Timestamp::new(NOW).unwrap(),
+        hud,
+        inbox: Vec::new(),
+    };
+    drop(Store::seed(dir.path(), fixture).unwrap());
+    dir
+}
+
+/// A `reviewAnswer` doc `answer` with `body` to the open card of [`with_an_open_review_card`].
+fn review_answer(answer: &str, body: Option<&str>) -> Value {
+    json!({"kind": "reviewAnswer", "question": "review-acme-api-482-3f1c9a526f1e",
+        "questionAskedAt": "2026-12-07T09:31:00.000Z", "answer": answer, "body": body,
+        "threads": [], "at": "2026-12-07T09:40:00.000Z", "doneAt": null, "note": null})
+}
+
+/// Review desk Task 11 (design §5.6): the engine, not only the HUD, refuses a take over of a
+/// teammate's PR; nothing is stored and the card stays open.
+#[tokio::test]
+async fn the_engine_refuses_take_over_on_a_teammates_pr() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("takeOver", None)}))
+        .await;
+
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"],
+        "take over is only for a trusted bot's PR: Jarvis never pushes to a teammate's PR",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-reviewAnswer-a"), None);
+    engine.close().await;
+}
+
+/// Review desk Task 11: a change request with no text is refused.
+#[tokio::test]
+async fn request_changes_needs_text() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+
+    for body in [None, Some("  ")] {
+        let reply = engine
+            .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+                "doc": review_answer("requestChanges", body)}))
+            .await;
+
+        assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+        assert_eq!(
+            reply["error"]["message"], "a change request or a comment needs its text",
+            "{reply}"
+        );
+    }
+    engine.close().await;
+}
+
+/// Review desk Task 11: a second answer to a Review card is refused and sends nothing; a resend
+/// of the first is the same doc, answered `ok`.
+#[tokio::test]
+async fn a_second_answer_to_a_review_card_sends_nothing() {
+    let mut engine = Engine::start_in(with_an_open_review_card()).await;
+    let first = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("approve", None)}))
+        .await;
+    assert_eq!(first["ok"], true, "{first}");
+
+    let second = engine
+        .call(json!({"type": "inbox.add", "id": "2-reviewAnswer-b",
+            "doc": review_answer("comment", Some("Looks right."))}))
+        .await;
+    let resent = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviewAnswer-a",
+            "doc": review_answer("approve", None)}))
+        .await;
+
+    assert_eq!(second["error"]["code"], "invalid", "{second}");
+    assert_eq!(
+        second["error"]["message"], "this Review card is answered already",
+        "{second}"
+    );
+    assert_eq!(engine.stored_inbox().get("2-reviewAnswer-b"), None);
+    assert_eq!(resent["ok"], true, "{resent}");
+    // The seeded batch has no reader to hand work to; the stored send is what would go out.
+    let send = &stored(engine.dir.path())["hud"]["items"]["acme-api-482"]["requestedReview"]["pendingSend"];
+    assert_eq!(
+        send["event"], "approve",
+        "the first answer's send alone: {send}"
+    );
+    engine.close().await;
+}
+
+/// Review desk Task 17d: QA on a deep review of a head in a fork is refused before it is
+/// stored: no QA server, author or run ever touches a fork's code.
+#[tokio::test]
+async fn run_qa_on_a_fork_head_is_refused() {
+    let dir = with_an_open_review_card();
+    let mut store = stored(dir.path());
+    store["hud"]["items"]["acme-api-482"]["requestedReview"]["headInFork"] = json!(true);
+    std::fs::write(dir.path().join("store.json"), store.to_string()).unwrap();
+    let mut engine = Engine::start_in(dir).await;
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-command-q",
+            "doc": {"kind": "command", "type": "deepReviewQa", "item": "acme-api-482",
+                "at": "2026-12-07T10:05:00.000Z", "doneAt": null, "note": null}}))
+        .await;
+
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "the head is in a fork: no QA runs on it",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-command-q"), None);
+    engine.close().await;
+}
+
+/// Review desk Task 18c, fix round 1: `take-over-` names a taken-over PR's issue draft card, so a
+/// request doc of such an id is refused `invalid` and not stored.
+#[tokio::test]
+async fn a_request_named_as_a_take_overs_draft_is_refused_invalid() {
+    let mut engine = Engine::start_in(with_an_open_reviews_batch()).await;
+    let doc = json!({"kind": "request", "type": "text", "repo": "acme/demo",
+        "text": "Add a CSV export", "attachments": [], "at": "2026-11-01T12:00:00Z",
+        "doneAt": null, "note": null});
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "take-over-acme-api-482", "doc": doc}))
+        .await;
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        engine.stored_inbox().get("take-over-acme-api-482"),
+        None,
+        "not stored"
     );
     engine.close().await;
 }

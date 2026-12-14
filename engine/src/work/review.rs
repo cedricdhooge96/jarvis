@@ -1,6 +1,7 @@
 //! The Review step's I/O ([`Work::RunReview`], user-flow spec §6.2 step 9, P2 Task 7): on the
 //! host of the repository's clone, in the Worker's worktree (`<clone>/.claude/worktrees/<name>`),
-//! the diff of the agent's commit against its merge base with `origin/HEAD` (fixed `git` reads:
+//! the diff of the agent's commit against its merge base with `origin/HEAD` (with an order's PR
+//! base, a deep review's, `refs/remotes/origin/<base>` only, and no fallback; fixed `git` reads:
 //! the merge base, the diff without the lock files of `review::LEFT_OUT_GLOBS`, and a
 //! `--numstat` of those files, which the prompt names with their counts), then each reviewer
 //! of the Setup's `review` row but the PR bots, one after another,
@@ -53,9 +54,9 @@ use crate::domain::own_step::{
     FRESH_TIMEOUT, FreshInput, FreshVerdict, fresh_call, fresh_prompt, parse_fresh,
 };
 use crate::domain::review::{
-    Finding, MAX_ANSWER_BYTES, NotRun, REVIEW_TIMEOUT, ReviewInput, ReviewResult, ReviewerRun,
-    ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note, left_out_pathspec,
-    parse_findings, parse_structured, review_call, review_prompt,
+    Finding, MAX_ANSWER_BYTES, NotRun, REVIEW_TIMEOUT, ReviewInput, ReviewResult, ReviewSubject,
+    ReviewerRun, ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note,
+    left_out_pathspec, parse_findings, parse_structured, review_call, review_prompt,
 };
 use crate::domain::review_decisions::{Decision, reviewer_data};
 use crate::domain::routing::{self, Bounds, Tier, UsageReading};
@@ -116,6 +117,13 @@ pub struct ReviewOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The branch a PR merges into (a review item's deep review): the diff starts at the merge
+    /// base with its fetched `origin/<base>` only. None: the first of [`BASES`] that reads.
+    pub base: Option<String>,
+    /// What the change is for: the reviewer's task line names it.
+    pub subject: ReviewSubject,
+    /// When the wait for the clone's host ends; none: [`HOST_WAIT`] from the run's start.
+    pub until: Option<tokio::time::Instant>,
 }
 
 /// Runs the review of `order` (see the module's doc): one [`WorkOutcome::Reviewed`], and before
@@ -221,12 +229,15 @@ async fn run(
 ) -> (ReviewResult, Option<Vec<Waiver>>) {
     let mut losses = 0;
     let (ready, mut change, waivers) = loop {
-        let ready = match ready(&mut hosts, &order.repo, order.host.as_ref()).await {
+        let until = order
+            .until
+            .unwrap_or_else(|| tokio::time::Instant::now() + HOST_WAIT);
+        let ready = match ready(&mut hosts, &order.repo, order.host.as_ref(), until).await {
             Ok(ready) => ready,
             Err(reason) => return (none_ran(order, &reason), None),
         };
         let worktree = worktree_of(&ready.clone, &order.name);
-        let read = match diff_of(&ready, &worktree, &order.sha).await {
+        let read = match diff_of(&ready, &worktree, &order.sha, order.base.as_deref()).await {
             Ok(Ok(change)) => match waivers_at(&ready, &worktree, order).await {
                 Ok(waivers) => Ok((change, waivers)),
                 Err(Lost) => Err(Lost),
@@ -315,14 +326,14 @@ async fn waivers_at(
     Ok(held)
 }
 
-/// The host of `repo`'s clone once it is up, waiting at most [`HOST_WAIT`] while it is down;
-/// why not when it stays down, cannot run a session, holds no clone, or the hosts stopped.
+/// The host of `repo`'s clone once it is up, waiting until `until` while it is down; why not
+/// when it stays down, cannot run a session, holds no clone, or the hosts stopped.
 async fn ready(
     hosts: &mut HostTokens,
     repo: &RepoName,
     host: Option<&HostName>,
+    until: tokio::time::Instant,
 ) -> Result<Ready, String> {
-    let until = tokio::time::Instant::now() + HOST_WAIT;
     loop {
         match hosts.rating_host_on(repo, host) {
             RatingHost::Ready {
@@ -376,20 +387,27 @@ struct Change {
 
 /// The merge base of `sha` with the first of [`BASES`] that reads, and the diff from it
 /// (`git diff <base>...<sha>`) in `worktree`; with no merge base (no remote branch, a first commit), `sha`'s
-/// own change (`git show`), its base named `<sha>^`. Both leave out `review::LEFT_OUT_GLOBS`
+/// own change (`git show`), its base named `<sha>^`. With a PR's `pr_base`, its fetched
+/// `refs/remotes/origin/<pr_base>` only, and no `git show` after: a PR's change is its whole
+/// diff from its base, never its last commit alone. Both leave out `review::LEFT_OUT_GLOBS`
 /// (`review::diff_pathspec`) and a second `--numstat` read of the same range, those files only, gives
 /// the note of what changed there. Or why they did not read; [`Lost`] when the host went.
 async fn diff_of(
     ready: &Ready,
     worktree: &Path,
     sha: &str,
+    pr_base: Option<&str>,
 ) -> Result<Result<Change, String>, Lost> {
     let mut failed = String::new();
-    for branch in BASES {
+    let branches: Vec<String> = match pr_base {
+        Some(base) => vec![format!("refs/remotes/origin/{base}")],
+        None => BASES.map(str::to_owned).to_vec(),
+    };
+    for branch in &branches {
         let base = match read(
             ready,
             worktree,
-            &["merge-base", branch, sha],
+            &["merge-base", branch.as_str(), sha],
             MAX_BASE_BYTES,
         )
         .await?
@@ -411,6 +429,11 @@ async fn diff_of(
             "",
         )
         .await;
+    }
+    if pr_base.is_some() {
+        return Ok(Err(format!(
+            "the diff did not read: no merge base with the PR's base: {failed}"
+        )));
     }
     tracing::info!(
         sha,
@@ -613,6 +636,7 @@ fn prompt_of(order: &ReviewOrder, change: &Change) -> Result<String, String> {
         rulings: &change.rulings,
         step: &order.step,
         fence: &fence,
+        subject: order.subject,
     })
     .map_err(|error| format!("the reviewer prompt did not fill: {error}"))
 }
@@ -873,7 +897,8 @@ async fn fresh_try(
 ) -> FreshTry {
     let mut losses = 0;
     loop {
-        let ready = match ready(hosts, &order.repo, order.host.as_ref()).await {
+        let until = tokio::time::Instant::now() + HOST_WAIT;
+        let ready = match ready(hosts, &order.repo, order.host.as_ref(), until).await {
             Ok(ready) => ready,
             Err(reason) => return FreshTry::Stop(reason),
         };

@@ -36,6 +36,12 @@ export function prReadOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "prRea
   return prRead === undefined ? {} : { prRead };
 }
 
+/** Item `id`'s review facts as the engine derived them (the Review desk): `itemViews[id].review`, to spread on its stored Item. */
+export function reviewOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "review">>> | undefined, id: ItemId): Pick<StoredItem, "review"> {
+  const review = itemViews?.[id]?.review;
+  return review === undefined ? {} : { review };
+}
+
 export function sessionOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "session">>> | undefined, id: ItemId): Pick<StoredItem, "session"> {
   const session = itemViews?.[id]?.session;
   return session === undefined ? {} : { session };

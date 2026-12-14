@@ -1225,6 +1225,11 @@ pub struct Item {
     pub worker: Option<Worker>,
     /// Its pull request, once it has one.
     pub pr: Option<Pr>,
+    /// A review item's review (the Review desk): its `n` is then the PR's number, never an
+    /// issue's (`review_items::is_review_item`). None for every other Item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub requested_review: Option<super::review_items::RequestedReview>,
     /// What the HUD shows as next, written only when it says more than the HUD's default
     /// for the Item's state; `""` clears an override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1425,9 +1430,13 @@ impl Item {
         RepoName::new(self.repo.as_str()).ok()
     }
 
-    /// The Item's issue; none for a request-born Item, or a `repo` that is no `owner/name`.
+    /// The Item's issue; none for a request-born Item, a review item (its `n` is a PR's, and
+    /// an issue read of it answers `NOT_FOUND`), or a `repo` that is no `owner/name`.
     #[must_use]
     pub(crate) fn issue_key(&self) -> Option<IssueKey> {
+        if super::review_items::is_review_item(self) {
+            return None;
+        }
         Some(IssueKey {
             repo: self.repo_name()?,
             number: self.n.int()?,

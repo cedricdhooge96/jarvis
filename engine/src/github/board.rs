@@ -7,6 +7,9 @@
 //! filter, a label, a search) goes in GraphQL `variables` or a REST query parameter, never in a
 //! query's text; `ReadIssues` is the one query with built text, and it adds numbers only.
 //!
+//! The Reviews source reads the review search (`reviews`, `ReviewRequests`): each PR that asks
+//! the user's review is a [`ScopeItem`] with its [`ReviewHit`], and no issue key.
+//!
 //! A read that fails for good is [`ReadError::Permanent`] (the start doc's `note`); a rate limit or an unreachable GitHub is [`ReadError::Wait`], to retry.
 //!
 //! On purpose:
@@ -24,12 +27,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use super::reviews::review_requests;
 use super::{
     GithubClient, GithubError, GraphqlData, GraphqlError, IssueData, WriteOutcome, issue_of,
     required, write_outcome,
 };
 // The board ids are the Run's data too, so they live in the domain; the reads still name them.
 pub use crate::domain::BoardIds;
+use crate::domain::review_items::ReviewHit;
 use crate::domain::{
     BoardFields, BoardItem, CallKind, FieldValue, GithubState, Issue, IssueCard, IssueKey,
     IssueState, Nodes, RepoName, Repository, Source, Timestamp, project_entry, view_query,
@@ -48,7 +53,7 @@ const PROJECT_LIMIT: usize = 500;
 /// A repository scope reads at most this many issues (`gh issue list --limit 200`).
 const REPO_LIMIT: usize = 200;
 /// One page of a GraphQL connection or a REST list.
-const PAGE: usize = 100;
+pub(super) const PAGE: usize = 100;
 /// A REST list stops after this many pages, though each is full of pull requests.
 const REST_PAGES: u32 = 10;
 /// The issues one `ReadIssues` query asks for; a repository with more takes more queries.
@@ -116,6 +121,9 @@ pub struct ScopeItem {
     pub title: String,
     /// Its project fields; empty off a board.
     pub fields: BoardFields,
+    /// The review search's PR it is; none for every other scope's Item. Its `n` is then a
+    /// PR's number, so no issue key is made of it.
+    pub review: Option<ReviewHit>,
 }
 
 impl ScopeItem {
@@ -127,14 +135,32 @@ impl ScopeItem {
             n: self.n,
             title: self.title.clone(),
             fields: self.fields.clone(),
+            review: self.review.clone(),
         }
     }
 
-    fn key(&self) -> Option<IssueKey> {
+    /// Its issue; none for a draft, a board's PR or a review search's PR, whose number is no
+    /// issue's (an issue read of it answers `NOT_FOUND`, which reads as gone).
+    pub(crate) fn key(&self) -> Option<IssueKey> {
+        if self.review.is_some() {
+            return None;
+        }
         Some(IssueKey {
             repo: self.repo.clone()?,
             number: self.n?,
         })
+    }
+
+    /// The review search's PR `hit`, as the Item it makes.
+    pub(crate) fn review(hit: ReviewHit) -> Self {
+        Self {
+            item_id: None,
+            repo: Some(hit.repo.clone()),
+            n: Some(hit.n),
+            title: hit.title.clone(),
+            fields: BoardFields::default(),
+            review: Some(hit),
+        }
     }
 
     /// An issue's Item off a board.
@@ -145,6 +171,7 @@ impl ScopeItem {
             n: Some(n),
             title,
             fields: BoardFields::default(),
+            review: None,
         }
     }
 }
@@ -215,6 +242,9 @@ pub async fn read_scope_as(
             })
             .collect::<Result<_, _>>()
             .map(off_board),
+        Source::Reviews {} => review_requests(client, &mut spent)
+            .await
+            .map(|hits| off_board(hits.into_iter().map(ScopeItem::review).collect())),
     }
 }
 
@@ -257,7 +287,10 @@ pub(super) async fn listed_issues(
                 }
             }
         }
-        Source::Iteration { .. } | Source::View { .. } | Source::List { .. } => Ok(Vec::new()),
+        Source::Iteration { .. }
+        | Source::View { .. }
+        | Source::List { .. }
+        | Source::Reviews {} => Ok(Vec::new()),
     }
 }
 
@@ -534,6 +567,7 @@ impl From<ProjectNode> for ScopeItem {
             n,
             title,
             fields: project_entry(&values),
+            review: None,
         }
     }
 }

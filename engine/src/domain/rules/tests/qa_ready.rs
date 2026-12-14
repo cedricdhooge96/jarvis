@@ -53,6 +53,7 @@ fn asked(rows: &Value) -> (Patch, BTreeMap<InboxId, InboxDoc>, QuestionId) {
     let landed = result(
         START,
         WorkOutcome::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             url: URL.to_owned(),
             sha: SHA.to_owned(),
@@ -234,6 +235,7 @@ fn served_again(outcome: Result<String, String>) -> WorkResult {
     result(
         START,
         WorkOutcome::QaServed {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             sha: SHA.to_owned(),
             outcome,

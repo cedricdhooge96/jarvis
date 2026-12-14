@@ -243,7 +243,11 @@ fn starts_a_fix_round(item: &Item) -> bool {
             matches!(
                 worker.pending,
                 Some(PendingWork::Restart {
-                    start: StartKind::Branch { .. },
+                    // A take over's start is its Worker's own try, not a round on its PR.
+                    start: StartKind::Branch {
+                        take_over: false,
+                        ..
+                    },
                     ..
                 })
             )
@@ -291,7 +295,14 @@ pub(crate) fn routes_committed(
         if before.items.get(id).is_some_and(starts_its_worker) && landed(item) {
             changed |= start_landed(item, now);
         }
-        let Some(rated) = item.rating.as_ref().map(|rating| rating.tier) else {
+        // A taken-over review item has no rating: its route's step stands for one
+        // (`rules::take_over`), so its starts count and its escalations step up as any Item's.
+        let Some(rated) = item.rating.as_ref().map(|rating| rating.tier).or_else(|| {
+            item.route
+                .as_ref()
+                .filter(|_| super::flow::taken_over(item))
+                .map(Route::rated)
+        }) else {
             continue;
         };
         // A start card's row may choose the Tier its first start runs on (D14, `startOn`).
@@ -1060,12 +1071,15 @@ pub fn worker_prompt(input: &WorkerInput<'_>) -> Result<String, TemplateError> {
 /// the rating's order first, then the others in their order; a staged attachment's paths
 /// after " (attached: …)". None answered: `none`.
 #[must_use]
-fn answers_text(rating: &Rating, answers: &[(String, String, Vec<PathBuf>)]) -> String {
+fn answers_text(rating: Option<&Rating>, answers: &[(String, String, Vec<PathBuf>)]) -> String {
     let rank = |question: &str| {
         rating
-            .questions
-            .iter()
-            .position(|asked| asked.question == question)
+            .and_then(|rating| {
+                rating
+                    .questions
+                    .iter()
+                    .position(|asked| asked.question == question)
+            })
             .unwrap_or(usize::MAX)
     };
     let mut ordered: Vec<&(String, String, Vec<PathBuf>)> = answers.iter().collect();
@@ -1130,6 +1144,18 @@ const FIX_START: &str = "The message in the answers above is this PR's 'fix:' me
                          do what the 'fix:' rules above say, and end with 'FIXED: <short commit \
                          SHA>' and a 'Reply <key>:' block per review thread you answer, not \
                          with 'READY:'.";
+
+/// What a take over's start (Review desk Task 18a) says of its message: it is the task on the
+/// bot's branch, not a fix round's `fix:` message, so it ends as a first Worker does.
+const TAKE_OVER_START: &str = "The message in the answers above is your task on this branch: \
+                               commit your change, and end with 'READY: <short commit SHA>'.";
+
+/// What every pinned start (a take over's, and a fix round's new session on its PR, Review desk
+/// Task 18b) says of its commits. A bot that owns the branch keeps rebasing it while a commit
+/// on it asks the bot to skip it, and its rebase would drop the fix; a plain message makes the
+/// bot leave the branch to Jarvis. It names no bot, as the take over's task names none.
+const PLAIN_COMMITS: &str = "Write plain commit messages: never a tag in square brackets that \
+                             asks a tool or a bot to skip or ignore your commit.";
 
 /// `{resume}` of a branch start on a fork's branch (3A-U4): the branch `branch` of the fork
 /// `fork`.
@@ -1701,6 +1727,50 @@ pub(crate) fn handed_over(prompt: &str, note: &str) -> String {
     format!("{}\n\n{note}\n", prompt.trim_end())
 }
 
+/// `{resume}` of a `kind` start of `item` on `flow`: the branch a branch start resumes, with
+/// the end its message asks for, or the branch a first start resumes.
+fn resume_of(kind: &StartKind, item: &Item, flow: &ResolvedFlow) -> String {
+    match kind {
+        StartKind::Branch {
+            branch,
+            fork,
+            doc,
+            head,
+            take_over,
+            ..
+        } => {
+            let resume = match fork {
+                Some(fork) => fork_resume_text(branch, fork),
+                None => resume_text(Some(branch.as_str())),
+            };
+            // A fix round's start (the engine's `fix:` text, no doc): its message is the round's,
+            // not a later one, so its end is said here (the merge try's first round, P1). A take
+            // over's has no doc either, and is no fix round.
+            let end = if *take_over {
+                Some(TAKE_OVER_START)
+            } else if doc.is_none() {
+                Some(FIX_START)
+            } else {
+                None
+            };
+            // Only a taken-over PR's starts are pinned (Task 18b): its commits land on a bot's
+            // branch.
+            let commits = head.is_some().then_some(PLAIN_COMMITS);
+            [Some(resume.as_str()), end, commits]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        // A flow whose step 11 says `new` never resumes the issue's linked PR (§10 rule 12,
+        // Ruling R21 of P4).
+        StartKind::First | StartKind::Escalation { .. } => {
+            resume_text(super::publish::resumed_branch(item, flow))
+        }
+        StartKind::Agent { .. } | StartKind::CherryPick { .. } => resume_text(None),
+    }
+}
+
 /// [`start_prompt`]'s text before its budget line.
 fn filled_start(
     facts: &StartFacts,
@@ -1708,10 +1778,13 @@ fn filled_start(
     kind: &StartKind,
 ) -> Result<String, String> {
     let item = &facts.item;
-    let rating = item
-        .rating
-        .as_ref()
-        .ok_or_else(|| "the Item is not rated".to_owned())?;
+    // A take over's Worker has no rating to read: a review item is never rated, and its cell
+    // came from the Implement step (`rules::take_over`).
+    let pinned = matches!(kind, StartKind::Branch { head: Some(_), .. });
+    let rating = item.rating.as_ref();
+    if rating.is_none() && !(pinned && super::flow::taken_over(item)) {
+        return Err("the Item is not rated".to_owned());
+    }
     let reviewers = reviewers_text(
         &place.setup.reviewers.value,
         place.me,
@@ -1752,36 +1825,18 @@ fn filled_start(
     let port = facts
         .port
         .map_or_else(|| "n/a".to_owned(), |port| port.to_string());
-    let design = match (&facts.design, rating.design) {
+    let design = match (&facts.design, rating) {
         (Some(chosen), _) => chosen.clone(),
-        (None, Design::Figma) if !rating.design_ref.trim().is_empty() => rating.design_ref.clone(),
+        (None, Some(rating))
+            if rating.design == Design::Figma && !rating.design_ref.trim().is_empty() =>
+        {
+            rating.design_ref.clone()
+        }
         _ => "none".to_owned(),
     };
     let words = item.request_words();
     let request = words.as_deref().map(|text| (text, place.fence));
-    let resume = match kind {
-        StartKind::Branch {
-            branch, fork, doc, ..
-        } => {
-            let resume = match fork {
-                Some(fork) => fork_resume_text(branch, fork),
-                None => resume_text(Some(branch.as_str())),
-            };
-            // A fix round's start (the engine's `fix:` text, no doc): its message is the round's,
-            // not a later one, so its end is said here (the merge try's first round, P1).
-            if doc.is_none() {
-                format!("{resume} {FIX_START}")
-            } else {
-                resume
-            }
-        }
-        // A flow whose step 11 says `new` never resumes the issue's linked PR (§10 rule 12,
-        // Ruling R21 of P4).
-        StartKind::First | StartKind::Escalation { .. } => {
-            resume_text(super::publish::resumed_branch(item, place.flow))
-        }
-        StartKind::Agent { .. } | StartKind::CherryPick { .. } => resume_text(None),
-    };
+    let resume = resume_of(kind, item, place.flow);
     let branch = branch_text(
         super::publish::own_branch(item).as_deref(),
         !resume.is_empty(),
@@ -1807,7 +1862,7 @@ fn filled_start(
         pr_template: pr_template_text(place.setup),
         port,
         reviewers,
-        copilot: copilot_text(rating.copilot),
+        copilot: copilot_text(rating.is_some_and(|rating| rating.copilot)),
         request,
         conflict: facts.conflict,
         step: &step,
@@ -1878,9 +1933,11 @@ pub(crate) fn agent_prompt(
                 system,
                 answers: design::with_rounds(
                     answers_text(
-                        item.rating
-                            .as_ref()
-                            .ok_or_else(|| "the Item is not rated".to_owned())?,
+                        Some(
+                            item.rating
+                                .as_ref()
+                                .ok_or_else(|| "the Item is not rated".to_owned())?,
+                        ),
                         &answers
                             .iter()
                             .map(|taken| (taken.question.clone(), taken.answer.clone(), Vec::new()))
@@ -1928,6 +1985,9 @@ fn approaches_run(item: &Item, flow: &ResolvedFlow, setup: &ResolvedSetup) -> bo
         setup,
         changed_paths: None,
         plan_first: None,
+        // A Brainstorm Item is no review item.
+        taken_over: false,
+        approved: false,
     };
     flow::verdicts(flow, &facts)
         .into_iter()
@@ -2004,6 +2064,17 @@ pub enum StartKind {
         /// The fork whose branch it is (3A-U4): `{resume}` names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fork: Option<RepoName>,
+        /// The full oid the branch must still be at when the start fetches it (a take over,
+        /// Review desk Task 18a): the user took over the commits they saw, so a push in between
+        /// stops the start before `--bg`. None: any head.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
+        /// The take over's own task (Review desk Task 18a), not a fix round on its PR: its
+        /// Worker ends on `READY:` as a first Worker does, and its start counts as no round.
+        /// A fix round's new session on a taken-over PR is pinned too, so `head` alone cannot
+        /// tell the two apart.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        take_over: bool,
     },
     /// An Agent's start (Ruling 2C-P7): its role's prompt (`research::prompt`,
     /// `design::prompt`, [`agent_prompt`]) on its role's cell ([`tier_of`]), no port. The worker prompt's
@@ -3079,10 +3150,10 @@ mod tests {
             ("Which page?".to_owned(), "The list".to_owned(), Vec::new()),
         ];
         assert_eq!(
-            answers_text(&rating, &answers),
+            answers_text(Some(&rating), &answers),
             "Which page?: The list\nWhich colour?: Blue (attached: /s/a/1-mock.png)\nA message: Look at the header"
         );
-        assert_eq!(answers_text(&rating, &[]), "none");
+        assert_eq!(answers_text(Some(&rating), &[]), "none");
         assert_eq!(resume_text(None), "");
         assert_eq!(resume_text(Some(" ")), "");
         assert_eq!(
@@ -3370,6 +3441,8 @@ mod tests {
     fn a_branch_start_names_its_branch_and_the_message() {
         let doc = InboxId::new("1793534400500-message-m").unwrap();
         let kind = StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: "fix/audit-7".to_owned(),
             text: "Rebase it on main.".to_owned(),
             doc: Some(doc.clone()),
@@ -3408,6 +3481,150 @@ mod tests {
         );
     }
 
+    /// Review desk Task 18a: a take over's start fills with no rating (a review item has none)
+    /// and is no fix round: its message is the take over's task, its end `READY:`, never a
+    /// `fix:` message's `FIXED:`. The bot is named only by its branch, which the Worker must
+    /// check out.
+    #[test]
+    fn a_take_overs_start_fills_unrated_with_its_own_end() {
+        let mut review: Item = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let head = review.requested_review.as_ref().unwrap().head.clone();
+        review.requested_review.as_mut().unwrap().taken_over =
+            Some(crate::domain::review_items::TakeOver {
+                at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
+                head: head.clone(),
+                pushed: false,
+                before_push: None,
+                issue_step: crate::domain::review_items::IssueStep::NotRun,
+                issue: None,
+                worker_waits: false,
+            });
+        let text = crate::domain::take_over::WORKER_TASK.to_owned();
+        let kind = StartKind::Branch {
+            branch: "dependabot/cargo/serde-1.0.215".to_owned(),
+            text: text.clone(),
+            doc: None,
+            fork: None,
+            head: Some(head),
+            take_over: true,
+        };
+        let mut taken = facts(review, Vec::new());
+        taken.message = Some(TakenAnswer {
+            question: super::MESSAGE_LEAD.to_owned(),
+            answer: text,
+            doc: None,
+            attachments: Vec::new(),
+        });
+        let setup = setup();
+        let place = FillPlace {
+            clone: Path::new("/src/api"),
+            setup: &setup,
+            flow: &feature(),
+            me: "acme-demo",
+            staged: &BTreeMap::new(),
+            plan: None,
+            fence: &FILL_FENCE,
+            issue: None,
+        };
+
+        let prompt = start_prompt(&taken, &place, &kind, cell("c2/medium")).unwrap();
+
+        assert!(!prompt.contains(super::FIX_START), "{prompt}");
+        assert!(prompt.contains(super::TAKE_OVER_START), "{prompt}");
+        assert!(
+            prompt.contains(crate::domain::take_over::WORKER_TASK),
+            "{prompt}"
+        );
+        let without_branch = prompt.replace("dependabot/cargo/serde-1.0.215", "");
+        assert!(
+            !without_branch.to_lowercase().contains("dependabot"),
+            "{prompt}"
+        );
+    }
+
+    /// Review desk Task 18b: a commit of Jarvis's on a taken-over PR never asks the bot to skip
+    /// it, so the bot stops rebasing its branch and cannot overwrite the fix. Every pinned
+    /// start (the take over's own, and a fix round's new session on its PR) says to write plain
+    /// commit messages, and no text of Jarvis's holds such a marker.
+    #[test]
+    fn no_commit_message_holds_dependabot_skip() {
+        let mut review: Item = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        let head = review.requested_review.as_ref().unwrap().head.clone();
+        review.requested_review.as_mut().unwrap().taken_over =
+            Some(crate::domain::review_items::TakeOver {
+                at: crate::domain::Timestamp::new("2026-12-07T10:00:00.000Z").unwrap(),
+                head: head.clone(),
+                issue: None,
+                worker_waits: false,
+                pushed: false,
+                before_push: None,
+                issue_step: crate::domain::review_items::IssueStep::NotRun,
+            });
+        let setup = setup();
+        let place = FillPlace {
+            clone: Path::new("/src/api"),
+            setup: &setup,
+            flow: &feature(),
+            me: "acme-demo",
+            staged: &BTreeMap::new(),
+            plan: None,
+            fence: &FILL_FENCE,
+            issue: None,
+        };
+        let crate::domain::pr_facts::PrRead::Open(red) =
+            crate::domain::pr_facts::examples::read_of_case("a conflict and two failing checks")
+        else {
+            panic!("an open read");
+        };
+        let fix = |fix: &crate::domain::follow::Fix| {
+            crate::domain::follow::fix_text(
+                fix,
+                482,
+                &red,
+                crate::domain::repo_settings::ConflictWay::Merge,
+                crate::domain::fix_round::BaseFetch::NotFetched,
+            )
+        };
+        let checks = fix(&crate::domain::follow::Fix::Checks(red.failing.clone()));
+        let conflict = fix(&crate::domain::follow::Fix::Conflict);
+        for take_over in [true, false] {
+            let text = if take_over {
+                crate::domain::take_over::WORKER_TASK
+            } else {
+                checks.as_str()
+            };
+            let kind = StartKind::Branch {
+                branch: "dependabot/cargo/serde-1.0.215".to_owned(),
+                text: text.to_owned(),
+                doc: None,
+                fork: None,
+                head: Some(head.clone()),
+                take_over,
+            };
+            let mut taken = facts(review.clone(), Vec::new());
+            taken.message = Some(TakenAnswer {
+                question: super::MESSAGE_LEAD.to_owned(),
+                answer: text.to_owned(),
+                doc: None,
+                attachments: Vec::new(),
+            });
+
+            let prompt = start_prompt(&taken, &place, &kind, cell("c2/medium")).unwrap();
+
+            assert!(prompt.contains(super::PLAIN_COMMITS), "{prompt}");
+            assert!(!prompt.to_lowercase().contains("skip]"), "{prompt}");
+            assert_eq!(prompt.contains(super::FIX_START), !take_over, "{prompt}");
+        }
+        assert!(!conflict.to_lowercase().contains("skip]"), "{conflict}");
+        assert!(!super::PLAIN_COMMITS.to_lowercase().contains("dependabot"));
+    }
+
     /// The merge try (P1): a fix round's start (no doc: the engine's `fix:` text, not a user's
     /// message) says that its message is the round's `fix:` message and that its end is
     /// `FIXED:`; a user's message start says nothing of it.
@@ -3426,6 +3643,8 @@ mod tests {
         };
         let prompt_of = |doc: Option<InboxId>| {
             let kind = StartKind::Branch {
+                head: None,
+                take_over: false,
                 branch: "fix/audit-7".to_owned(),
                 text: "fix: PR #12 at 323232323232. Open threads:".to_owned(),
                 doc,
@@ -3508,6 +3727,8 @@ mod tests {
     #[test]
     fn a_branch_start_reads_its_commits_and_gets_its_pr_as_data() {
         let kind = StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: "fix/audit-7".to_owned(),
             text: "fix: PR #12".to_owned(),
             doc: None,
@@ -3606,12 +3827,16 @@ mod tests {
                 reason: "blocked".to_owned(),
             },
             StartKind::Branch {
+                head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
                 fork: None,
             },
             StartKind::Branch {
+                head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "fix: PR #12".to_owned(),
                 doc: None,
@@ -3650,6 +3875,8 @@ mod tests {
     fn a_fix_start_on_a_forks_branch_names_the_fork_and_the_fix() {
         let fork = crate::domain::ids::RepoName::new("reviewer-a/demo").unwrap();
         let kind = StartKind::Branch {
+            head: None,
+            take_over: false,
             branch: "login-redirect".to_owned(),
             text: "fix: PR #32: the checks lint are red at 323232323232.".to_owned(),
             doc: None,
@@ -3703,6 +3930,8 @@ mod tests {
         assert_eq!(
             kind,
             StartKind::Branch {
+                head: None,
+                take_over: false,
                 branch: "fix/7".to_owned(),
                 text: "Rebase it.".to_owned(),
                 doc: Some(InboxId::new("1793534400500-message-m").unwrap()),

@@ -1,0 +1,18 @@
+{
+  "kind": "reviewAnswer",
+  "question": "review-acme-api-482-3f1c9a526f1e",
+  "questionAskedAt": "2026-12-07T09:31:00.000Z",
+  "answer": "requestChanges",
+  "body": "The lock file pins serde_derive to an older version than serde.",
+  "threads": [
+    {
+      "path": "Cargo.lock",
+      "line": 812,
+      "side": "right",
+      "body": "serde_derive stays at 1.0.210 here."
+    }
+  ],
+  "at": "2026-12-07T09:40:00.000Z",
+  "doneAt": null,
+  "note": null
+}

@@ -933,3 +933,40 @@ test("on a phone the open card comes before the reactor and the Item panel", asy
     expect(top(card)).toBeLessThan(top(screen.getByTestId("hive")));
   });
 });
+
+// The Review desk Task 19b, board R.8: the panel of a taken-over PR.
+describe("a taken-over PR", () => {
+  const taken: Item = {
+    ...item,
+    n: 482,
+    repo: "acme/api",
+    title: "Bump spring-boot from 3.4 to 3.5",
+    class: "in-review",
+    requestedReview: {
+      author: "dependabot[bot]",
+      authorIsBot: true,
+      createdAt: "2026-10-30T08:00:00.000Z",
+      head: "a".repeat(40),
+      base: "main",
+      draft: false,
+      takenOver: { at: "2026-10-30T08:40:00.000Z", head: "a".repeat(40) },
+    },
+  };
+
+  test("the item panel warns about dependabot recreate", async () => {
+    mountApp({ fixture: seedWith({ items: { "acme-api-482": taken } }) });
+    await panel("Feature");
+    select("acme-api-482");
+    await waitFor(() => expect(tldr().textContent).toContain("Bump spring-boot from 3.4 to 3.5"));
+    const warning = tldr().querySelector<HTMLElement>("[data-part=recreate-warning]")!;
+    expect(warning.textContent).toBe("@dependabot recreate would overwrite the fix. Jarvis never sends it on a taken-over PR.");
+    expect(within(warning).getByText("@dependabot recreate").tagName).toBe("CODE");
+    // Board R.8's banner leads with the warning triangle.
+    expect(warning.querySelector("svg")).not.toBeNull();
+    // Its `n` is the PR's number: no issue chip from it (review fix I4).
+    expect(within(tldr()).queryByRole("link", { name: /^Issue/ })).toBeNull();
+    expect(tldr().textContent).toContain("The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.");
+    // Board R.4's NO SKIP: a taken-over PR is followed up to its MERGE? card.
+    expect(within(tldr()).queryByRole("button", { name: /^Skip/ })).toBeNull();
+  });
+});

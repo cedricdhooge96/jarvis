@@ -145,6 +145,13 @@ test("Button's plan variant: outlined in the plan's violet, filled violet while 
   expect([look.backgroundColor, look.borderTopColor, look.color]).toEqual(["rgba(0, 0, 0, 0)", "rgb(195, 155, 255)", "rgb(195, 155, 255)"]);
 });
 
+test("Button's qa variant: outlined in the QA orange (board R.6's Run QA)", () => {
+  render(<Button variant="qa">Run QA</Button>);
+
+  const look = getComputedStyle(screen.getByRole("button", { name: "Run QA" }));
+  expect([look.backgroundColor, look.borderTopColor, look.color]).toEqual(["rgba(0, 0, 0, 0)", "rgb(255, 140, 66)", "rgb(255, 140, 66)"]);
+});
+
 test("quiet (board 4.2's Continue without an issue): muted, underlined body words at the row's start, 44px tall on a phone", async () => {
   render(
     <div style={{ display: "flex", flexDirection: "column", width: 400 }}>

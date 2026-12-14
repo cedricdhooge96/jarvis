@@ -1,7 +1,8 @@
 //! The Checks step's I/O ([`Work::RunChecks`], user-flow spec §6.2 step 8, P1 Task 9): on the
 //! host of the repository's clone, in the Worker's worktree (`<clone>/.claude/worktrees/<name>`),
 //! the engine's fixed `git` reads first (`HEAD`, the status, the diff's paths against the merge
-//! base of `origin/HEAD`), then each command `checks::commands_for` names for those paths, one
+//! base of `origin/HEAD`, or of `refs/remotes/origin/<base>` only for an order with a PR's base:
+//! a deep review), then each command `checks::commands_for` names for those paths, one
 //! by one through the helper's `command` frame, stopping at the first that fails. Each command
 //! runs with no shell, at most `checks::CHECK_TIMEOUT` (the helper kills its process group
 //! past it), under the agent's session lock (`SessionLock::env`, `env_remove`; Ruling R23: the
@@ -76,6 +77,11 @@ pub struct ChecksOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The branch a PR merges into (a review item's deep review): the Parts touched are read
+    /// against its fetched `origin/<base>`. None: `origin/HEAD`, the default branch.
+    pub base: Option<String>,
+    /// When the wait for the clone's host ends; none: [`HOST_WAIT`] from each try's start.
+    pub until: Option<tokio::time::Instant>,
 }
 
 /// Runs the checks of `order` (see the module's doc): one [`WorkOutcome::ChecksRan`].
@@ -158,7 +164,10 @@ async fn run(
 ) -> (ChecksResult, Option<IgnoredRead>, Option<Vec<String>>) {
     let mut before = None;
     for _ in 0..HOST_LOSSES {
-        let ready = match ready(&mut hosts, &order.repo, order.host.as_ref()).await {
+        let until = order
+            .until
+            .unwrap_or_else(|| tokio::time::Instant::now() + HOST_WAIT);
+        let ready = match ready_until(&mut hosts, &order.repo, order.host.as_ref(), until).await {
             Ok(ready) => ready,
             Err(reason) => return (ChecksResult::NotRun(reason), None, None),
         };
@@ -185,7 +194,16 @@ pub(super) async fn ready(
     repo: &RepoName,
     host: Option<&HostName>,
 ) -> Result<Ready, String> {
-    let until = tokio::time::Instant::now() + HOST_WAIT;
+    ready_until(hosts, repo, host, tokio::time::Instant::now() + HOST_WAIT).await
+}
+
+/// [`ready`], its wait ending at `until`: a deep review's one deadline over all its waits.
+pub(super) async fn ready_until(
+    hosts: &mut HostTokens,
+    repo: &RepoName,
+    host: Option<&HostName>,
+    until: tokio::time::Instant,
+) -> Result<Ready, String> {
     loop {
         match hosts.rating_host_on(repo, host) {
             RatingHost::Ready {
@@ -295,13 +313,11 @@ async fn commit_and_commands(
         return Ok((ChecksResult::Uncommitted { head, dirty }, None));
     }
     // `-z`: a path with a sign git quotes comes as it is.
-    let diff = [
-        "diff",
-        "-z",
-        "--name-only",
-        "--no-renames",
-        "origin/HEAD...HEAD",
-    ];
+    let range = match &order.base {
+        Some(base) => format!("refs/remotes/origin/{base}...HEAD"),
+        None => "origin/HEAD...HEAD".to_owned(),
+    };
+    let diff = ["diff", "-z", "--name-only", "--no-renames", range.as_str()];
     let commands = match read(ready, worktree, &diff).await? {
         Ok(paths) => {
             let changed: Vec<String> = paths

@@ -12,6 +12,7 @@ import { NARROW_ONLY, WIDE_ONLY } from "./shown";
 const STATE_CLASSES = {
   "START?": "cell-start",
   QUESTION: "cell-question",
+  "REVIEW?": "cell-review",
   PERMISSION: "cell-permission",
   PLAN: "cell-plan",
   REPORT: "cell-report",
@@ -59,6 +60,7 @@ const EPIC: readonly Part[] = ["ring", "inner"];
 const PARTS: Record<(typeof STATE_CLASSES)[CellWord], readonly Part[]> = {
   "cell-start": ASK,
   "cell-question": ASK,
+  "cell-review": ASK,
   "cell-permission": ASK,
   "cell-plan": ASK,
   "cell-report": ASK,

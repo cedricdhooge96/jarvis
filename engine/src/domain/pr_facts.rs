@@ -33,6 +33,10 @@
 //! reads with zero checks tell "CI did not start" from "no CI"; `PrFacts::ci_on_reopen` names
 //! those of them a reopen runs, so Jarvis starts CI by a close and reopen only where it helps
 //! (`domain::ci_start`).
+//!
+//! The Review desk: the user's own latest review of the PR (`PrFacts::my_review`, [`MyReview`]),
+//! read from the same latest reviews by the token's login, is what a review item takes as its
+//! verdict and its approved head (`review_items::take_my_review`).
 
 use std::collections::BTreeMap;
 
@@ -390,6 +394,18 @@ pub struct Review {
     pub body: String,
 }
 
+/// The user's own latest review of a PR, as read: its state (a `Pending` or `Dismissed` one too),
+/// the full oid it is on and when it was submitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyReview {
+    /// What it says.
+    pub state: ReviewState,
+    /// The full oid of the commit it reviewed.
+    pub commit: String,
+    /// When it was submitted; none while pending.
+    pub submitted_at: Option<Timestamp>,
+}
+
 /// A commit by its oid.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Oid {
@@ -590,7 +606,8 @@ impl PrRead {
 }
 
 /// The checks of the head per `gh pr checks` bucket.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct CheckCounts {
     /// Passed.
     pub pass: u32,
@@ -729,6 +746,9 @@ pub struct PrFacts {
     /// The head branch.
     #[serde(skip)]
     pub head_ref_name: String,
+    /// The PR's description: a take over's Worker reads it as data (Review desk Task 18a).
+    #[serde(skip)]
+    pub body: String,
     /// The issues it closes on its merge.
     #[serde(skip)]
     pub closes: Vec<IssueKey>,
@@ -759,6 +779,14 @@ pub struct PrFacts {
     /// and then the follow sends no fix (Global Constraints: `NO_LOGIN`).
     #[serde(skip)]
     pub me: Option<String>,
+    /// The user's own latest review (the Review desk); none with no review of `me`, or no login.
+    #[serde(skip)]
+    pub my_review: Option<MyReview>,
+    /// When the work layer asked GitHub for this read (its clock, before the call); none from
+    /// a read nobody stamped. A lost review send is decided "not found" only from a read
+    /// fetched long enough after the send left: an earlier one may not show it yet.
+    #[serde(skip)]
+    pub fetched_at: Option<Timestamp>,
     /// The branch the PR goes onto: a conflict round merges it in (P1 Task 11).
     #[serde(skip)]
     pub base: String,
@@ -942,6 +970,15 @@ fn unique(list: impl IntoIterator<Item = String>) -> Vec<String> {
     seen
 }
 
+/// `read` stamped with when it was fetched ([`PrFacts::fetched_at`]).
+#[must_use]
+pub(crate) fn fetched_at(mut read: PrRead, at: Timestamp) -> PrRead {
+    if let PrRead::Open(facts) = &mut read {
+        facts.fetched_at = Some(at);
+    }
+    read
+}
+
 /// The facts of one pull request; `me` is the token's login (none: no thread reads as answered,
 /// no comment is the user's).
 #[must_use]
@@ -1013,6 +1050,12 @@ fn failing_of(check: &CheckNode) -> FailingCheck {
             log: None,
         },
     }
+}
+
+/// The checks of `head` per bucket, as a PR's facts count them (the quick read's input).
+#[must_use]
+pub(crate) fn check_counts(head: Option<&Commit>) -> CheckCounts {
+    checks_of(head).counts
 }
 
 fn checks_of(head: Option<&Commit>) -> Checks {
@@ -1533,6 +1576,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         additions: node.additions,
         deletions: node.deletions,
         head_ref_name: node.head_ref_name.clone(),
+        body: node.body.clone(),
         closes: closes_of(node),
         merge_methods: MergeMethods {
             squash: node.repository.squash_merge_allowed,
@@ -1561,7 +1605,26 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         failing_checks: checks.failing,
         last_comments: threads.last_comments,
         bots_not_reviewed: bots_not_reviewed(node),
+        my_review: my_review_of(node, me),
+        fetched_at: None,
     }
+}
+
+/// The latest review of `me` on the PR. A review GitHub names no commit of reads as none: a
+/// verdict and an approval must name the exact commit they hold at.
+fn my_review_of(node: &PullRequestNode, me: Option<&str>) -> Option<MyReview> {
+    let me = me?;
+    let review = node.latest_reviews.nodes.iter().find(|review| {
+        review
+            .author
+            .as_ref()
+            .is_some_and(|author| author.login == me)
+    })?;
+    Some(MyReview {
+        state: review.state,
+        commit: review.commit.as_ref()?.oid.clone(),
+        submitted_at: review.submitted_at.clone(),
+    })
 }
 
 /// The bots' `COMMENTED` reviews with a text that opened no thread (fact F5: a bot that could
@@ -1972,6 +2035,10 @@ mod tests {
                 "headRepo": facts.head_repo.as_ref().map(RepoName::as_str),
                 "newestReviewAt": facts.newest_review_at,
                 "reviewByBotsOnly": facts.review_by_bots_only,
+                "myReview": facts.my_review.as_ref().map(|mine| json!({
+                    "state": format!("{:?}", mine.state),
+                    "commit": mine.commit,
+                })),
             }),
             PrRead::Merged { merged_at, closes } => {
                 json!({"closes": keys(closes), "mergedAt": merged_at})

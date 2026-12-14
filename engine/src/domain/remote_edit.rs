@@ -13,7 +13,8 @@
 //! prompts, the plan reviewer's prompt, step 9's settings and the own steps, My defaults (its
 //! flows, permission mode, allow list and highest model), and ALWAYS ALLOW on a permission
 //! card. Everything else stays the desktop's whatever the switch says: a flow added or deleted,
-//! a raise of step 2's rater, a flow file's import or accept, the usage limits, and the hosts,
+//! a raise of step 2's rater, a step of the Review request flow that writes what others see put
+//! on Automatic (`flow::REVIEW_WRITES`), a flow file's import or accept, the usage limits, and the hosts,
 //! the gateway, pairing and tool installs (`Request::remote_refusal`).
 //!
 //! [`judge`] is the one rule: the actor asks it of each remote doc before it is stored, with the
@@ -211,15 +212,23 @@ pub enum Undo {
 /// once its take adds the entry); a `flows` or `myDefaults` doc that adds or deletes a flow or
 /// raises step 2's rater is still refused.
 ///
+/// Either way, a doc that puts a step of the Review request flow that writes what others see on
+/// Automatic is refused (`flow::sets_a_review_write_to_automatic`).
+///
 /// # Errors
 /// The refusal's sentence: `COMMANDS_AT_THE_DESKTOP`, `TIE_AT_THE_DESKTOP`,
-/// `RAISED_AT_THE_DESKTOP` or `ALWAYS_AT_THE_DESKTOP`.
+/// `RAISED_AT_THE_DESKTOP`, `ALWAYS_AT_THE_DESKTOP` or `flow::AUTOMATIC_AT_THE_DESKTOP`.
 pub fn judge(
     devices_change_what_runs: bool,
     state: &HudState,
     doc: &InboxDoc,
     inbox: &BTreeMap<InboxId, InboxDoc>,
 ) -> Result<WhatRuns, &'static str> {
+    // Anti-goal 4: a review write on Automatic sends what others see with no card, so the
+    // switch that lets a device change commands does not reach it.
+    if flow::sets_a_review_write_to_automatic(state, doc, inbox) {
+        return Err(flow::AUTOMATIC_AT_THE_DESKTOP);
+    }
     if let InboxDoc::Approval {
         always: Some(_), ..
     } = doc
@@ -1296,5 +1305,49 @@ mod tests {
         let revocation = revocation(&inbox, &[], &pixel(), &now());
         assert_eq!(revocation, Revocation::default());
         assert_eq!(revocation.title(&pixel().name), "Pixel revoked");
+    }
+
+    fn review_write(step: &str, decides: &str) -> InboxDoc {
+        flows_doc(&json!({"flows": {
+            "feature": {"steps": {"implement": {"instructions": "Small."}}},
+            "review-request": {"steps": {step: {"decides": decides}}}}}))
+    }
+
+    /// The Review request flow's Send review on Automatic is the desktop's, whatever the
+    /// desktop's switch says.
+    #[test]
+    fn a_paired_device_may_not_set_send_review_to_automatic() {
+        for on in [false, true] {
+            assert_eq!(
+                judged(on, &review_write("sendReview", "automatic")),
+                Err(flow::AUTOMATIC_AT_THE_DESKTOP),
+                "switch {on}"
+            );
+            assert_eq!(
+                judged(on, &review_write("sendReview", "askMe")),
+                Ok(WhatRuns::default()),
+                "switch {on}"
+            );
+        }
+    }
+
+    /// The switch on: still the desktop's. A device that sends back the Automatic the desktop
+    /// set changes nothing and passes.
+    #[test]
+    fn a_paired_device_may_not_set_the_review_request_merge_to_automatic() {
+        let automatic = review_write("merge", "automatic");
+        assert_eq!(
+            judged(true, &automatic),
+            Err(flow::AUTOMATIC_AT_THE_DESKTOP)
+        );
+        let mut inbox = desk();
+        inbox.insert(
+            InboxId::new("1796000000001-flows-b").unwrap(),
+            automatic.clone(),
+        );
+        assert_eq!(
+            judge(true, &HudState::default(), &automatic, &inbox),
+            Ok(WhatRuns::default())
+        );
     }
 }

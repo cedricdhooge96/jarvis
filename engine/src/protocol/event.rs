@@ -7,6 +7,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::domain::batch_report::BatchReport;
+use crate::domain::fast_lane::LaneHold;
 use crate::domain::flow::{MyDefaultsView, RepoFlows};
 use crate::domain::remote_edit::RemoteChange;
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
@@ -150,6 +151,80 @@ pub struct ItemView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pr_read: Option<PrReadView>,
+    /// A review item's facts the HUD draws (the Review desk, Task 11), each derived on each
+    /// snapshot, never stored. Absent for an Item that is no review item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review: Option<ReviewItemView>,
+}
+
+/// What the snapshot derives for one review item (the Review desk): the states its row and its
+/// Review card draw as fields, never a `next` string the HUD compares.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the wire's view: four derived facts the HUD draws, each its own yes or no"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ReviewItemView {
+    /// Start listed it at its head and request round (`review_start::opened`): the desk puts a
+    /// row Start did not list in no part of it.
+    pub opened: bool,
+    /// The user answered the round Start opened it at (`review_start::round_answered`): its
+    /// Review card, or a review on GitHub. The desk's ANSWERED part reads it; absent while not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub answered: bool,
+    /// Its quick read runs now (`quick_read::reading`): the HUD's `TODO · READING`.
+    pub reading: bool,
+    /// The login whose move it waits on after the user asked for changes, until the author
+    /// asks for a review again (`review_card::waits_for`): the HUD's WAITING FOR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waits_for: Option<String>,
+    /// Its deep review's draft is of an older head than the PR's now
+    /// (`deep_review::stale`): the card says so, and the draft goes at the commit it
+    /// reviewed.
+    pub draft_stale: bool,
+    /// Its head is in a fork, or the read did not say: it runs no code of the PR (no Run QA).
+    pub head_in_fork: bool,
+    /// Where it stands with the fast lane (`fast_lane::lane`); absent for a row Start did not
+    /// open at its head, or one that ended: such a row is on no part of the desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lane: Option<LaneView>,
+}
+
+/// Where a review item Start opened stands with the fast lane (the Review desk, Task 13): FAST
+/// LANE, or ONE AT A TIME with its reason or none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct LaneView {
+    /// It is in the fast lane: APPROVE n approves it, and it has no Review card.
+    pub in_lane: bool,
+    /// Why it is not, from the design's closed list; absent in the lane, and for a row out of
+    /// it with no reason, which its card or its state says: its quick read is still to come,
+    /// an earlier change request or comment of the user, a draft PR, a PR taken over, a round
+    /// the user answered, or a review of the user still sending or not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hold: Option<LaneHold>,
+    /// The Send review step approves it by itself, with no APPROVE n and no confirm card
+    /// (`fast_lane::approves_by_itself`).
+    pub approves_by_itself: bool,
+    /// A lane approval of it is on its way (a Confirm's or Automatic's): APPROVE n counts the
+    /// rows in the lane that are not sending and do not approve by themselves, the rows its
+    /// confirm card would list (`lane_approval::rows`).
+    pub sending: bool,
+    /// Why its newest lane approval at its head failed (GitHub's refusal, the commit GitHub
+    /// put it on, a lost answer, the write guard), in the words of its history line
+    /// (`lane_approval::failure`): such a row stays in the lane, and the desk says why under
+    /// it (board R.7). Absent after any other end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failed: Option<String>,
 }
 
 /// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.
@@ -171,7 +246,8 @@ pub struct PrReadView {
 #[ts(export, rename_all = "camelCase")]
 pub struct BatchView {
     /// Every Item of a growing source's open batch ended, with nothing of it in flight: "all
-    /// done for now" (P3 Task 6, `batch_report::all_done_for_now`).
+    /// done for now" (P3 Task 6, `batch_report::all_done_for_now`); for the Reviews batch, its
+    /// newest round ended.
     pub all_done: bool,
     /// Its Items, the epic's own left out (the chip's second number, Ruling R41).
     pub items: u32,
@@ -180,6 +256,26 @@ pub struct BatchView {
     pub ended: u32,
     /// Its Items left blocked (the user's "Leave it blocked" on the end card).
     pub left_blocked: u32,
+    /// The Reviews batch's newest round (the Review desk, `review_round`); absent for any other
+    /// batch and before its first Start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub round: Option<RoundView>,
+}
+
+/// A Reviews batch's newest round: from its Start until nothing of it waits on the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct RoundView {
+    /// When its Start was pressed.
+    pub started_at: Timestamp,
+    /// Nothing of it waits on the user any more: the batch is all done for now.
+    pub ended: bool,
+    /// Its review items.
+    pub count: u32,
+    /// Those that came to an outcome: a verdict sent, taken over, or ended before one.
+    pub ended_count: u32,
 }
 
 /// One open issue `issues.list` found.
@@ -220,6 +316,35 @@ pub struct SourcePreview {
     pub repo: Option<String>,
     /// Why it does not read.
     pub error: Option<String>,
+    /// The Reviews source's: how many repositories the PRs it counts are in (board R.1's "in 4
+    /// repositories"); absent for any other source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repos: Option<u32>,
+    /// The Reviews source's: how many draft PRs request the review; they are not counted and get
+    /// no row until they are marked ready. Absent for any other source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drafts: Option<u32>,
+    /// The Reviews source's first PRs, no draft, in GitHub's order (board R.1); absent for any
+    /// other source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ReviewRequestRow>>")]
+    pub rows: Vec<ReviewRequestRow>,
+}
+
+/// One PR of the Reviews source's preview (board R.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewRequestRow {
+    /// Its repository, `owner/name`.
+    pub repo: String,
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// Its author's login; a bot's ends in `[bot]`.
+    pub author: String,
 }
 
 /// One connected repository as the snapshot shows it: where its Setup stands, the Setup itself

@@ -3,6 +3,7 @@ import { rateCardOf, startCardOf, type StartFacts } from "../model/startCard";
 import { awaitsAnswer, type StoredItem, type StoredQuestion } from "../model/types";
 import { clockTime } from "../model/time";
 import { isQaCard, questionCard, roundWords } from "../model/questionCard";
+import { isLaneCard } from "../model/laneCard";
 import { mergeCard } from "../model/mergeCard";
 import { cleanUpCard } from "../model/cleanUpCard";
 import { disputeCard } from "../model/disputeCard";
@@ -29,11 +30,13 @@ import { SplitFacts } from "./SplitFacts";
 import { DraftCard } from "./DraftCard";
 import { FlowFileCard } from "./FlowFileCard";
 import { Links } from "./Links";
+import { LaneCard } from "./LaneCard";
 import { MergeCard } from "./MergeCard";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { AnsweredQaCard, QaCard } from "./QaCard";
 import { ReportCard } from "./ReportCard";
+import { ReviewCard } from "./ReviewCard";
 import type { Send } from "./send";
 import { SetupCard } from "./SetupCard";
 import type { SetupTarget } from "../model/setupCard";
@@ -88,6 +91,11 @@ export type QuestionCardProps = {
   now(): number;
   /** The reply went through. */
   onAnswered(): void;
+  /**
+   * Whether this page's own press asked the card, true once: APPROVE n's confirm card takes the focus only then, never
+   * when another tab or device asked it, or when it shows again. None: it never takes the focus.
+   */
+  claimFocus?: () => boolean;
   /** "I need to clarify" went through: the card stays, waiting for the user. */
   onClarified(): void;
   onNotice(text: string | null): void;
@@ -129,9 +137,16 @@ const WAITING_WORDS = "waiting for you";
  * (issue #31) is the plain gold card with the disputed finding and the worker's reason over its options
  * (`DisputeFacts`), each option over its example, and the free answer; no "I need to clarify". A split card (issue #37)
  * is the plain gold card with the sub-issue its Yes makes (its title, who has it) and the text it copies over its options
- * (`SplitFacts`).
+ * (`SplitFacts`). A Review card (the Review desk, board R.5) is `ReviewCard`, APPROVE n's confirm card (board R.7)
+ * `LaneCard`.
  */
 export function QuestionCard(props: QuestionCardProps) {
+  if (props.question.kind === "review") {
+    return <ReviewCard {...props} question={props.question} />;
+  }
+  if (isLaneCard(props.question)) {
+    return <LaneCard {...props} question={props.question} />;
+  }
   if (props.question.kind === "draft") {
     return <DraftCard {...props} question={props.question} />;
   }

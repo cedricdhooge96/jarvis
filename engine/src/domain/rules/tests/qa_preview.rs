@@ -62,6 +62,7 @@ fn landed(
     let outcome = result(
         START,
         WorkOutcome::Qa {
+            target: crate::domain::qa_port::QaFor::Item,
             item: item_id(ITEM),
             url: URL.to_owned(),
             sha: SHA.to_owned(),

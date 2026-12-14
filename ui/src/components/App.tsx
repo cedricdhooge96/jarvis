@@ -18,7 +18,7 @@ import { reportView, type ReportView } from "../model/batchReport";
 import { AWAY, awayChips, awayItems, awaySummary, hasNews, underAway } from "../model/nextDay";
 import { sendCommand, sendWithNotice } from "./send";
 import { agentNameOf, canMessage } from "../model/messages";
-import { ALL, batchNameFor, shownChip, type ChipValue } from "../model/batches";
+import { ALL, batchNameFor, reviewsBatch, shownChip, type ChipValue } from "../model/batches";
 import { ratingLine, startRowHost } from "../model/ratingLine";
 import { fromStore } from "../model/fromStore";
 import { commandNote } from "../model/commands";
@@ -27,7 +27,7 @@ import { plannedFirst } from "../model/startCard";
 import type { Repos } from "../model/setups";
 import { permissionsEditTarget, setupEditTarget, type SetupTarget } from "../model/setupCard";
 import { needsYouRows, openAsks, questionLists, questionsFor } from "../model/questionColumn";
-import { focusOf, focusQueue, queueItems, questionsUnderChip } from "../model/questionQueue";
+import { focusOf, focusQueue, queueItems, onlyOnTheDesk, questionsUnderChip } from "../model/questionQueue";
 import { repoAndNumber } from "../model/items";
 import { requestCellId, shownRequests } from "../model/request";
 import { groupsUnderChip, isWritable, lineUnderChip, toViewModel } from "../model/hud";
@@ -40,7 +40,11 @@ import { hudStateOf, phoneMayLine, roleOf, type Role } from "../model/role";
 import { clonesOnOf, firstLaunchOf, mayContinueOf } from "../model/firstLaunch";
 import { settingsViewOf, type SettingsView } from "../model/settings/view";
 import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
+import { reviewsBatchOpen } from "../model/sources";
+import { desk, openCardsOn, type DeskRow } from "../model/desk";
 import type { BatchId } from "../protocol/generated/BatchId";
+import { laneCardBatch, lanePressRefused } from "../model/laneCard";
+import type { StoredQuestion } from "../model/types";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
@@ -64,10 +68,12 @@ import { Elsewhere } from "./Elsewhere";
 import { EngineStatus } from "./EngineStatus";
 import { FirstLaunch, SetUpOnTheDesktop } from "./FirstLaunch";
 import { Header } from "./Header";
+import { Desk } from "./Desk";
 import { Hive } from "./Hive";
 import { ItemPanel } from "./ItemPanel";
 import { MessageComposer } from "./MessageComposer";
 import { NextMove } from "./NextMove";
+import { OpenCardsOn } from "./OpenCardsOn";
 import { PairCards } from "./PairCard";
 import { RemoteChangeBanner } from "./RemoteChangeBanner";
 import { QuestionCard } from "./QuestionCard";
@@ -82,7 +88,7 @@ import { Button } from "./ui/Button";
 import { Label } from "./ui/Label";
 import { ScrollArea } from "./ui/ScrollArea";
 import { Stack } from "./ui/Stack";
-import { NARROW_ONLY, WIDE_QUERY } from "./ui/shown";
+import { NARROW_ONLY, WIDE_ONLY, WIDE_QUERY } from "./ui/shown";
 import { NeedsYouList } from "./ui/NeedsYouList";
 
 export type AppProps = {
@@ -239,6 +245,15 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const pause = usePause({ send: store.send, now: clock.now, onNotice: setNotice });
   // The answered Question whose row takes the focus once it shows.
   const focusRow = useRef<QuestionId | null>(null);
+  // The batch whose APPROVE n this page pressed, and when, until its confirm card claims the focus (`claimLaneFocus`) or
+  // the engine refuses the press with a note.
+  const lanePressed = useRef<{ batch: BatchId; at: number } | null>(null);
+  useEffect(() => {
+    const press = lanePressed.current;
+    if (press !== null && lanePressRefused(snapshot?.inbox ?? NO_INBOX, press.batch, press.at)) {
+      lanePressed.current = null;
+    }
+  });
   useEffect(() => {
     const id = focusRow.current;
     const toggle = id === null ? null : document.getElementById(`toggle-${id}`);
@@ -268,7 +283,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   });
 
   // The view model is built per snapshot, not per tick.
-  const { inputs, model, requests, now, repos, flows, addWorkFacts, batchList, reports, refusal } = useMemo(() => {
+  const { inputs, model, requests, now, repos, flows, addWorkFacts, batchList, reports, refusal, reviewsOpen } = useMemo(() => {
     const read = readSnapshot(snapshot);
     const at = clock.now();
     const connected = snapshot?.repos ?? NO_REPOS;
@@ -284,6 +299,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         }),
       ) as Partial<Record<BatchId, ReportView>>,
       refusal: refusedBatch(snapshot?.inbox ?? NO_INBOX),
+      reviewsOpen: reviewsBatchOpen(allBatches, snapshot?.inbox ?? NO_INBOX),
       // What Add work reads the pasted links against: the connected repositories, the board's Items and their flows.
       addWorkFacts: { repos: connected.map(({ repo }) => repo), items: read.items, flows: snapshot?.flows ?? NO_FLOWS },
       inputs: read,
@@ -334,6 +350,11 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // takes no focus.
   const openFromNotification = useCallback(
     ({ item, question }: { item: string | null; question: QuestionId }) => {
+      const asked = inputs.questions.find((each) => each.id === question);
+      const reviewsChip = reviewsBatch(inputs.workspace);
+      if (asked !== undefined && reviewsChip !== null && onlyOnTheDesk(asked)) {
+        chooseChip(reviewsChip);
+      }
       if (item !== null) {
         select(item);
       }
@@ -344,7 +365,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         showCard.current = { question, selected: item ?? selectedId };
       }
     },
-    [select, selectedId],
+    [select, selectedId, inputs, chooseChip],
   );
   useNotificationClicks(shell, snapshot ? inputs : null, openFromNotification);
 
@@ -392,9 +413,13 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
       commanding.finish(key);
     }
   }
-  const selectedRequest = requests.find((request) => requestCellId(request.id) === selectedId) ?? null;
+  // The Review desk (boards R.3, R.4): under the Reviews chip the desk takes the hive's and the reactor's place, and
+  // selects no cell: a row's press brings its card up.
+  const reviews = reviewsBatch(inputs.workspace);
+  const onDesk = reviews !== null && shownBatch === reviews;
+  const selectedRequest = onDesk ? null : (requests.find((request) => requestCellId(request.id) === selectedId) ?? null);
   // Issue #13: the shown chip's cells only; with none, nothing from another batch is selected.
-  const selected = selectedRequest ? null : (hiveHexes.find((hex) => hex.id === selectedId) ?? hiveHexes[0] ?? null);
+  const selected = selectedRequest || onDesk ? null : (hiveHexes.find((hex) => hex.id === selectedId) ?? hiveHexes[0] ?? null);
   const itemsById = new Map(inputs.items.map((item) => [item.id, item]));
   // A start card's batch, the model chip's words and bounds, the rows planned first (`startCardOf`).
   const batches = inputs.workspace?.batches ?? NO_BATCHES;
@@ -408,13 +433,17 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // Issue #13: the chip filters the Questions as it filters the hive; the rating Questions wait in one focus queue,
   // dispatch order, and the column shows one of them (the selected Item's first, else the queue's head).
   const board = new Set(model.hexes.map((hex) => hex.id));
-  const chipQuestions = questionsUnderChip(inputs.questions, { shown: shownBatch, cells: new Set(hiveHexes.map((hex) => hex.id)), board });
+  const reviewItems = new Set(model.reviewCells.keys());
+  const chipQuestions = questionsUnderChip(inputs.questions, { shown: shownBatch, cells: onDesk ? new Set() : new Set(hiveHexes.map((hex) => hex.id)), board, reviews, reviewItems });
   const queue = focusQueue(chipQuestions, inputs.items, skipped);
-  const focus = focusOf(queue, selected?.id ?? null);
+  const focus = focusOf(queue, onDesk ? (selectedId as ItemId | null) : (selected?.id ?? null));
   const queued = new Set(queue.filter((question) => question !== focus).map((question) => question.id));
   const columnQuestions = chipQuestions.filter((question) => !queued.has(question.id));
+  // On the desk every card under the chip is a review item's, or of no Item: a taken-over review item keeps a hive cell, but
+  // the desk selects none, so its cards show as every review item's do, and Needs you counts what the column shows.
+  const columnItems = onDesk ? new Set([...board].filter((id) => !reviewItems.has(id))) : board;
   const { shown, elsewhere } = questionsFor(columnQuestions, {
-    itemIds: board,
+    itemIds: columnItems,
     selectedItemId: selected?.id ?? null,
     batches,
     focusId: focus?.id ?? null,
@@ -423,6 +452,27 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // Board 7.6: a phone lists every open card first, whatever is selected; a row opens its card. The queue is its one row.
   const needsYou = needsYouRows(columnQuestions, itemsById);
   const asks = openAsks(open);
+  const deskView = onDesk ? desk(inputs.items, inputs.questions, reviews, model.reviewCells) : null;
+  const otherCards = openCardsOn(inputs.questions, { items: itemsById, batches, shown: shownBatch, reviews });
+  const otherCardsLink = otherCards.length > 0 ? <OpenCardsOn entries={otherCards} onSelect={chooseChip} /> : null;
+  /** A desk row's press: its Item's card is the one Needs you shows, brought into view. */
+  function pressDeskRow(row: DeskRow) {
+    if (row.question !== null) {
+      openFromNotification({ item: row.id, question: row.question });
+    }
+  }
+  /** A desk row's command (`skip`, `outOfLane`), one at a time per row and type, as the Item panel's. */
+  async function deskCommand(type: "skip" | "outOfLane", item: ItemId) {
+    const key = `${type}-${item}`;
+    if (!commanding.start(key)) {
+      return;
+    }
+    try {
+      await sendCommand(store.send, type, item, clock.now(), setNotice);
+    } finally {
+      commanding.finish(key);
+    }
+  }
   /** The focus queue's Skip for now: the card goes to the queue's end, and the next card's Item is selected. */
   function skip(id: QuestionId) {
     const after = [...skipped.filter((each) => each !== id), id];
@@ -436,6 +486,29 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const writable = isWritable(engine);
   // A batch's changes, from its menu over the hive or its report in the right column: one at a time per batch.
   const batchChanges = useBatchChange({ writable, send: store.send, now: clock.now, onNotice: setNotice, onSent: noted });
+  /** APPROVE n (board R.7): it asks its confirm card; while that card is open, the press brings it up and asks no other. */
+  function approveLane() {
+    if (deskView?.laneCard) {
+      openFromNotification({ item: null, question: deskView.laneCard });
+    } else if (reviews !== null && deskView !== null) {
+      const press = { batch: reviews, at: clock.now() };
+      lanePressed.current = press;
+      void batchChanges.change(press.batch, { approveLane: true }, `Approve ${deskView.approve}`).then((sent) => {
+        // A press that asked no card must not hand the focus to a card another device asks later.
+        if (!sent && lanePressed.current === press) {
+          lanePressed.current = null;
+        }
+      });
+    }
+  }
+  /** Whether this page's APPROVE n asked the lane card `question`: true once, so the card takes the focus only then. */
+  function claimLaneFocus(question: StoredQuestion): boolean {
+    const asked = lanePressed.current !== null && laneCardBatch(question) === lanePressed.current.batch;
+    if (asked) {
+      lanePressed.current = null;
+    }
+    return asked;
+  }
   // The batch whose menu shows under the chips: a live or done batch's (a closed batch's shows in the right column).
   const batchMenu = batchOpened?.part === "menu" ? (batchList.find((entry) => entry.id === batchOpened.batch && entry.word !== "closed") ?? null) : null;
   // P5-R39: Try again of a failed clone an Item waits for (its panel, its start-card row), the desktop's action.
@@ -617,40 +690,59 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                 </Stack>
               </div>
             ) : null}
-            <Hive
-              hexes={hiveHexes}
-              usage={model.usage}
-              requests={requests}
-              selectedId={selectedRequest ? selectedId : (selected?.id ?? null)}
-              flipping={moving.flipping}
-              arriving={moving.arriving}
-              onSelect={selectAndShow}
-              onAdd={openAddFromHive}
-              addRef={addRef}
-            />
-            {/* Board 7.6: under the hive, what a phone may do; a remote tab's only, on a phone's screen. */}
-            {role === "remote" ? (
-              <p className="text-sm/[inherit] text-fg-muted wide:hidden max-wide:order-5" data-part="may">
-                {phoneMayLine(snapshot?.gateway ?? null)}
-              </p>
-            ) : null}
-            <section
-              className="flex min-w-0 flex-col items-center gap-3 wide:min-h-0 wide:[container-type:size] max-wide:contents"
-              aria-label="Reactor"
-            >
-              <Reactor reactorState={model.reactorState} groups={groupsUnderChip(model.groups, hiveHexes, shownBatch)} line={lineUnderChip(model.line, hiveHexes, shownBatch)} agents={model.agents} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
-              {/* The slot stays when empty; a new Item's ring draws in afresh. */}
-              {/*
-                A width container: the PR view lays out by the reactor column's width (Ruling 2-R32) and fits unscrolled.
-                A rare PR taller than what the reactor leaves (long values and a long move, or a 1200 px window)
-                scrolls, so nothing is cut out of reach: plain overflow, no fade, nothing changed while it fits. No
-                scrollbar takes width (`scrollbar-none`, as the hive's and the Questions'), so a classic bar in a paired
-                browser cannot narrow the container under `--container-pr-view` and flip the layout.
-              */}
-              <div className="@container w-full max-w-pr-view scrollbar-none wide:min-h-0 wide:overflow-y-auto max-wide:order-7" data-part="gates">
-                {selectedItem ? <NextMove key={selectedItem.id} item={selectedItem} /> : null}
+            {deskView !== null ? (
+              // Boards R.3 and R.4: the desk over the hive's and the reactor's columns.
+              <div className="min-w-0 wide:col-span-2 wide:min-h-0 wide:overflow-y-auto wide:scrollbar-none">
+                <Desk
+                  view={deskView}
+                  focused={focus?.id ?? null}
+                  writable={writable}
+                  sending={commanding.has}
+                  onPressRow={pressDeskRow}
+                  onOutOfLane={(item) => void deskCommand("outOfLane", item)}
+                  onSkip={(item) => void deskCommand("skip", item)}
+                  onApprove={reviews !== null && !batchChanges.busy(reviews) ? approveLane : null}
+                  elsewhere={otherCardsLink}
+                />
               </div>
-            </section>
+            ) : (
+              <>
+                <Hive
+                  hexes={hiveHexes}
+                  usage={model.usage}
+                  requests={requests}
+                  selectedId={selectedRequest ? selectedId : (selected?.id ?? null)}
+                  flipping={moving.flipping}
+                  arriving={moving.arriving}
+                  onSelect={selectAndShow}
+                  onAdd={openAddFromHive}
+                  addRef={addRef}
+                />
+                {/* Board 7.6: under the hive, what a phone may do; a remote tab's only, on a phone's screen. */}
+                {role === "remote" ? (
+                  <p className="text-sm/[inherit] text-fg-muted wide:hidden max-wide:order-5" data-part="may">
+                    {phoneMayLine(snapshot?.gateway ?? null)}
+                  </p>
+                ) : null}
+                <section
+                  className="flex min-w-0 flex-col items-center gap-3 wide:min-h-0 wide:[container-type:size] max-wide:contents"
+                  aria-label="Reactor"
+                >
+                  <Reactor reactorState={model.reactorState} groups={groupsUnderChip(model.groups, hiveHexes, shownBatch)} line={lineUnderChip(model.line, hiveHexes, shownBatch)} agents={model.agents} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
+                  {/* The slot stays when empty; a new Item's ring draws in afresh. */}
+                  {/*
+                    A width container: the PR view lays out by the reactor column's width (Ruling 2-R32) and fits unscrolled.
+                    A rare PR taller than what the reactor leaves (long values and a long move, or a 1200 px window)
+                    scrolls, so nothing is cut out of reach: plain overflow, no fade, nothing changed while it fits. No
+                    scrollbar takes width (`scrollbar-none`, as the hive's and the Questions'), so a classic bar in a paired
+                    browser cannot narrow the container under `--container-pr-view` and flip the layout.
+                  */}
+                  <div className="@container w-full max-w-pr-view scrollbar-none wide:min-h-0 wide:overflow-y-auto max-wide:order-7" data-part="gates">
+                    {selectedItem ? <NextMove key={selectedItem.id} item={selectedItem} /> : null}
+                  </div>
+                </section>
+              </>
+            )}
             <section
               className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere] wide:min-h-0 max-wide:order-3"
               aria-label="Question"
@@ -736,6 +828,14 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                 <Stack gap="loose" data-part="question">
                   {/* Board 7.5, D4, D15: the PAIR cards above Needs you, on the desktop and on a paired device; never modal. */}
                   <PairCards gateway={snapshot?.gateway ?? null} clock={clock} send={store.send} writable={writable} role={role} />
+                  {/* The Review desk: under another chip, the Review cards it holds back ("Open cards on: Reviews · 3"). */}
+                  {onDesk ? null : otherCardsLink}
+                  {/* Board R.3: on the desk, the desktop's Needs you caption over its cards. */}
+                  {onDesk && open.length > 0 ? (
+                    <div className={WIDE_ONLY}>
+                      <Label tone="attention">{`Needs you (${needsYou.length + queued.size})`}</Label>
+                    </div>
+                  ) : null}
                   {open.length === 0 ? (
                     <p className="text-fg-muted">{elsewhere.length > 0 ? "No open question on this item." : "No open question."}</p>
                   ) : null}
@@ -779,6 +879,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                       send={store.send}
                       now={clock.now}
                       onAnswered={() => answered(question.id)}
+                      claimFocus={() => claimLaneFocus(question)}
                       onClarified={noted}
                       onNotice={setNotice}
                       onOpenSetup={openSetup}
@@ -870,6 +971,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
           now={clock.now}
           onNotice={setNotice}
           onSent={noted}
+          reviewsOpen={reviewsOpen}
         />
         <AddWork
           open={dialog === "add"}
