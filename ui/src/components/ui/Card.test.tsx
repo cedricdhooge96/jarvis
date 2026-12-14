@@ -407,6 +407,19 @@ test("Card.Ruled sets what follows under the kind's rule, with no label (board 5
   expect(getComputedStyle(ruled).borderTopWidth).toBe("1px");
 });
 
+// Board R.7: the rows a Confirm approves are 12px mono, so each stays on one line at 1440.
+test("Card.MonoLines small is 12px", () => {
+  render(
+    <Card kind="review" entering={false} waits data-testid="question-b7-approve-1">
+      <Card.Head label="Approve 2? · Reviews" time="fast lane" />
+      <Card.Title>Approve these 2 PRs?</Card.Title>
+      <Card.MonoLines data-part="lane-rows" size="small" lines={["acme/web-app #415 Bump vite from 7.1 to 7.2"]} />
+    </Card>,
+  );
+  const lines = screen.getByTestId("question-b7-approve-1").querySelector<HTMLElement>("[data-part=lane-rows]")!;
+  expect(getComputedStyle(lines).fontSize).toBe("12px");
+});
+
 // Board R.7: the rows a Confirm approves, ruled above and under in the gold card's edge (#3a2f14).
 test("Card.Ruled around rules its part above and under", () => {
   render(

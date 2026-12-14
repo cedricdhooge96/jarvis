@@ -45,7 +45,7 @@ export function LaneCard({ question, startFacts, isEntering, answering, writable
       <Card.Title>{card.title}</Card.Title>
       <Card.Note>{card.line}</Card.Note>
       <Card.Ruled look="around">
-        <Card.MonoLines lines={card.rows} data-part="lane-rows" />
+        <Card.MonoLines lines={card.rows} size="small" data-part="lane-rows" />
       </Card.Ruled>
       {isOpen ? (
         <>

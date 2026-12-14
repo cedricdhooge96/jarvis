@@ -332,10 +332,17 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+/** `small`: 12px, a line apart by less, so a list of PRs keeps each on one line (board R.7's rows). */
+const monoLines = recipe({
+  base: "flex flex-col font-mono [overflow-wrap:anywhere]",
+  variants: { size: { regular: "gap-1 text-sm max-wide:text-sm/[inherit]", small: "gap-0.5 text-xs" } },
+  defaults: { size: "regular" },
+});
+
 /** Lines of evidence inside a field (board 5.6's Evidence: a file and line, a command and its output): mono, a line each, no box. */
-function CardMonoLines({ lines, "data-part": part }: { lines: readonly string[]; "data-part"?: string }) {
+function CardMonoLines({ lines, size = "regular", "data-part": part }: { lines: readonly string[]; size?: "regular" | "small"; "data-part"?: string }) {
   return (
-    <div data-part={part} className="flex flex-col gap-1 font-mono text-sm [overflow-wrap:anywhere] max-wide:text-sm/[inherit]">
+    <div data-part={part} className={monoLines({ size })}>
       {lines.map((line, index) => (
         // A line may repeat, so its place is part of its key.
         <span key={`${index}:${line}`}>{line}</span>

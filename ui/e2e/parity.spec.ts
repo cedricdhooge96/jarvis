@@ -6530,13 +6530,32 @@ for (const viewport of PARITY_VIEWPORTS) {
       await back.press("Escape");
       await expect(card).toHaveCount(0);
       await expect(approve).toHaveAttribute("aria-pressed", "false");
-      // After a Confirm the engine writes the card's result, which the lane's line says in gold (desktop only).
-      await devHook(page, "apply", { questions: { "b7-approve-1": { lane: { result: "5 approved, 2 failed" } } } });
+      // After a Confirm: five approved rows leave the lane, two failed ones stay with their reason (`LaneView.failed`),
+      // and the lane's line says the card's result in gold (desktop only). R.7 draws red checks and a moved head, which
+      // the engine moves out of the lane; these two are failures the engine keeps there: a refusal and a lost answer.
+      const failed = new Map([
+        [490, "could not send the review: Something went wrong while executing your query. Please try again later."],
+        [90, "GitHub holds no review of the lost send: it was not sent"],
+      ]);
+      const approved = { verdict: { event: "approve", commit: REVIEW_HEAD }, approvedHead: REVIEW_HEAD };
+      await devHook(page, "apply", {
+        questions: { "b7-approve-1": { lane: { result: "5 approved, 2 failed" } } },
+        items: Object.fromEntries(LANE_ROWS.filter(({ n }) => !failed.has(n)).map(({ repo, n }) => [deskId(repo, n), { requestedReview: approved }])),
+      });
+      await devHook(page, "setReviewViews", {
+        ...board.views,
+        ...Object.fromEntries(
+          LANE_ROWS.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: failed.has(n), approvesByItself: false, sending: false, ...(failed.has(n) ? { failed: failed.get(n) } : {}) } }]),
+        ),
+      });
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText("Fast lane · 2");
+      const refused = desk.locator("[data-item=acme-api-490]").getByText("Could not send the review:", { exact: false }).filter({ visible: true });
+      await expect(refused).toHaveCSS("color", GOLD);
       if (!narrow) {
         await expect(desk.getByText("5 approved, 2 failed.")).toHaveCSS("color", GOLD);
-        await calm(page);
-        await checkAndSave(page, "the lane after a confirm", `${shots}lane-after-confirm.png`, { part: desk });
       }
+      await calm(page);
+      await checkAndSave(page, "the lane after a confirm", `${shots}lane-after-confirm.png`, { part: desk });
     });
   });
 }

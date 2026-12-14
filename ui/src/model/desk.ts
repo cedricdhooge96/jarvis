@@ -39,9 +39,12 @@ export type DeskRow = {
   title: string;
   /** "web-app #415": the repository's short name and the PR's number. */
   place: string;
-  /** The desktop's facts line: "dependabot · Bump, lock file only · checks green · read by rule", or the author and " · " before a hold. */
+  /**
+   * The desktop's facts line: "dependabot · Bump, lock file only · checks green · read by rule", or the author and " · "
+   * before a hold (a lane row whose approval failed too).
+   */
   line: string;
-  /** Why the row is not in the lane (the closed list), in gold; null for none. */
+  /** Why the row is not in the lane (the closed list), or why its lane approval failed (board R.7), in gold; null for none. */
   hold: string | null;
   /** The words after the hold: the proposal, "Jarvis reads it now.", a running deep review, a take over; null for none. */
   proposed: string | null;
@@ -155,6 +158,12 @@ function readWords(read: RequestedReview["read"]): string | null {
   return first === "" ? null : `read: ${first.charAt(0).toLowerCase()}${first.slice(1)}`;
 }
 
+/** The engine's line as a sentence: its first letter a capital, a full stop at its end. */
+function sentence(line: string): string {
+  const capital = `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
 /** Whether the user answered the row's round: taken over, waiting for its author, or the user's review of its head. */
 function isAnswered(requested: RequestedReview, view: ReviewItemView | undefined): boolean {
   return requested.takenOver !== undefined || view?.waitsFor !== undefined || requested.verdict?.commit === requested.head || requested.approvedHead === requested.head;
@@ -201,6 +210,12 @@ function rowOf(item: DeskItem, requested: RequestedReview, part: "lane" | "oneAt
   const author = authorOf(requested);
   const place = `${item.repo.split("/").at(-1)} #${item.n}`;
   const base = { id: item.id, title: item.title, place, question: card?.id ?? null, skip: item.class !== "done" && requested.takenOver === undefined };
+  const failed = part === "lane" ? view?.lane?.failed : undefined;
+  if (failed !== undefined) {
+    // Board R.7's after-Confirm desk: a row whose approval failed stays in the lane and says why, in gold.
+    const why = sentence(failed);
+    return { ...base, line: `${author} · `, hold: why, proposed: null, phoneLine: [place, author, why].join(" · "), phoneHold: true, word: null, outOfLane: true };
+  }
   if (part === "lane") {
     const change = changeWords(requested.changes);
     return {

@@ -84,6 +84,20 @@ describe("desk", () => {
     expect(desk(items, [lane("b2-approve-1", "open")], "b7", new Map())).toMatchObject({ laneCard: null, result: null });
   });
 
+  // Board R.7's after-Confirm desk: a failed row stays in the lane and says why, in the engine's words.
+  it("a lane row whose approval failed says why", () => {
+    const failed = item(1, bump(), inLane({ failed: "could not send the review: Review Can not approve your own pull request" }));
+    const [row] = desk([failed], [], "b7", new Map()).lane;
+    expect(row).toMatchObject({
+      line: "dependabot · ",
+      hold: "Could not send the review: Review Can not approve your own pull request.",
+      proposed: null,
+      phoneLine: "web-app #1 · dependabot · Could not send the review: Review Can not approve your own pull request.",
+      phoneHold: true,
+      outOfLane: true,
+    });
+  });
+
   it("approve n counts only the ask me rows", () => {
     const items = [item(1, bump(), inLane()), item(2, bump(), inLane({ approvesByItself: true })), item(3, bump(), inLane({ sending: true })), item(4, bump(), inLane())];
     const shown = desk(items, [], "b7", new Map());
