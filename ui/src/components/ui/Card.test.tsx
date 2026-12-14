@@ -51,6 +51,7 @@ const GOLD_TINT = "rgb(23, 19, 10)";
 const KINDS: { kind: AskKind; name: string; border: string; style: string; ground: string; glow: string }[] = [
   { kind: "start", name: "a start card is gold on its tint", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
   { kind: "question", name: "a question card is gold on its tint", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
+  { kind: "review", name: "a Review card is gold on its tint (board R.5)", border: GOLD, style: "solid", ground: GOLD_TINT, glow: "2.4s" },
   { kind: "permission", name: "a permission card is dashed gold on its tint", border: GOLD, style: "dashed", ground: GOLD_TINT, glow: "1.2s" },
   { kind: "plan", name: "a plan card is violet on its tint", border: "rgb(195, 155, 255)", style: "solid", ground: "rgb(26, 19, 48)", glow: "2.4s" },
   { kind: "qa", name: "a QA card is orange on its tint", border: "rgb(255, 140, 66)", style: "solid", ground: "rgb(31, 16, 8)", glow: "2.4s" },
@@ -404,4 +405,33 @@ test("Card.Ruled sets what follows under the kind's rule, with no label (board 5
   // The design card's violet edge (`k-pl`'s rule, #3a2f5c), as the plan card's.
   expect(getComputedStyle(ruled).borderTopColor).toBe("rgb(58, 47, 92)");
   expect(getComputedStyle(ruled).borderTopWidth).toBe("1px");
+});
+
+// The Review desk Task 12 (board R.5): the Review card's answers two abreast, stacked on the phone's More answers, and the
+// two skips at the row's ends.
+test("Card.Answers puts its answers two abreast, or one under the other; Card.Spread puts two controls at the row's ends", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Bump spring-boot from 3.4 to 3.5</Card.Title>
+      <Card.Answers>
+        <Button>Approve</Button>
+        <Button>Comment</Button>
+      </Card.Answers>
+      <Card.Answers look="stack">
+        <Button>Take over</Button>
+        <Button>Request changes</Button>
+      </Card.Answers>
+      <Card.Spread>
+        <Button>Skip for now</Button>
+        <Button>Skip</Button>
+      </Card.Spread>
+    </Card>,
+  );
+  const box = (name: string) => screen.getByRole("button", { name }).getBoundingClientRect();
+  expect(box("Approve").top).toBe(box("Comment").top);
+  expect(box("Approve").width).toBe(box("Comment").width);
+  expect(box("Request changes").top).toBeGreaterThan(box("Take over").bottom - 1);
+  const card = screen.getByRole("article").getBoundingClientRect();
+  expect(card.right - box("Skip").right).toBeLessThan(card.right - box("Skip for now").right);
+  expect(box("Skip").right).toBeGreaterThan(card.right - 30);
 });

@@ -40,9 +40,23 @@ function chippedBatches(workspace: Pick<Workspace, "batches"> | null | undefined
     .toSorted((left, right) => left.beganAt - right.beganAt);
 }
 
-/** Whether an Item is in the hive: not one a closed batch keeps (its Items all ended; the engine keeps them until their logs are purged). */
-export function inHive(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch">) => boolean {
+/** Whether an Item counts under the chips: not one a closed batch keeps (its Items all ended; the engine keeps them until their logs are purged). */
+function inLiveBatch(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch">) => boolean {
   return (item) => item.batch === undefined || workspace?.batches[item.batch]?.state !== "closed";
+}
+
+/**
+ * Whether an Item has a hive cell: one a closed batch keeps has none, and neither has a review item that is not taken over
+ * (board R.0: its words show on its desk row; a taken-over one runs a Worker, so it has a cell under All).
+ */
+export function inHive(workspace: Pick<Workspace, "batches"> | null | undefined): (item: Pick<Item, "batch" | "requestedReview">) => boolean {
+  const live = inLiveBatch(workspace);
+  return (item) => live(item) && (item.requestedReview === undefined || item.requestedReview.takenOver !== undefined);
+}
+
+/** The open Reviews batch's id (the Review desk: one at a time); null when there is none or it closed. */
+export function reviewsBatch(workspace: Pick<Workspace, "batches"> | null | undefined): BatchId | null {
+  return chippedBatches(workspace).find((batch) => batch.source.type === "reviews")?.id ?? null;
 }
 
 /** The chip an Item is under: its batch's, or the loose chip when its batch has none. */
@@ -65,7 +79,7 @@ export function batchChips(
     return [];
   }
   const chipped = new Set(batches.map((batch) => batch.id));
-  const hive = items.filter(inHive(workspace));
+  const hive = items.filter(inLiveBatch(workspace));
   const under = (value: ChipValue) => hive.filter((item) => chipOf(item, chipped) === value);
   const chips = batches.map((batch): BatchChip => {
     const own = under(batch.id);

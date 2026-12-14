@@ -16,12 +16,14 @@ import type { Timestamp } from "../protocol/generated/Timestamp";
 import type { PlanVerdictOfUser } from "../protocol/generated/PlanVerdictOfUser";
 import type { Source } from "../protocol/generated/Source";
 import type { PlanQuestion } from "./planCard";
+import type { ReviewAnswer } from "../protocol/generated/ReviewAnswer";
+import type { ReviewThread } from "../protocol/generated/ReviewThread";
 import type { QuestionKind } from "./question";
 import type { QuestionDoc } from "./types";
 import { requestKind, namedRepo } from "./request";
 
 /** Question kinds the user answers outside the free answer: `permission` with Allow or Deny, `plan` on its Plan card. */
-const NO_TEXT_KINDS = new Set<QuestionKind>(["permission", "plan"]);
+const NO_TEXT_KINDS = new Set<QuestionKind>(["permission", "plan", "review"]);
 
 type Stamped = "at" | "doneAt" | "note";
 
@@ -144,6 +146,26 @@ export function inboxPlanAnswer(
     },
     now,
   );
+}
+
+/**
+ * The inbox doc of the user's answer to a Review card (board R.5). A change request and a comment say something, as the
+ * engine requires; an approval may carry text; a take over carries none. `threads`: the review's line comments, a send
+ * that was not sent kept them.
+ */
+export function inboxReviewAnswer(
+  doc: Pick<QuestionDoc, "id" | "kind" | "askedAt">,
+  { answer, body = "", threads = [] }: { answer: ReviewAnswer; body?: string; threads?: readonly ReviewThread[] },
+  now: number = Date.now(),
+): Of<"reviewAnswer"> {
+  if (doc.kind !== "review") {
+    throw new TypeError(`only a review question takes a review answer: "${doc.id}"`);
+  }
+  const said = answer === "takeOver" ? "" : body.trim();
+  if ((answer === "requestChanges" || answer === "comment") && said === "") {
+    throw new TypeError("a change request or a comment says something");
+  }
+  return inboxDoc<Of<"reviewAnswer">>({ kind: "reviewAnswer", question: doc.id, questionAskedAt: doc.askedAt, answer, body: said === "" ? null : said, threads: [...threads] }, now);
 }
 
 /** The inbox doc of a command for one item, or for the workspace when `item` is null. */

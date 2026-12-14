@@ -17,6 +17,7 @@ const card = recipe({
     kind: {
       start: `${QUESTION_FRAME.start} bg-state-start-tint`,
       question: `${QUESTION_FRAME.question} bg-state-question-tint`,
+      review: `${QUESTION_FRAME.review} bg-state-review-tint`,
       permission: `${QUESTION_FRAME.permission} bg-state-permission-tint`,
       plan: `${QUESTION_FRAME.plan} bg-state-plan-tint`,
       report: `${QUESTION_FRAME.report} bg-state-report-tint`,
@@ -248,7 +249,7 @@ function CardSize({ children }: { children: ReactNode }) {
 
 /** A row of links under the card's facts (board 6.1's Open the PR and See the diff), wrapping on a narrow card. */
 function CardLinks({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap gap-x-4">{children}</div>;
+  return <div className="flex flex-wrap items-center gap-x-4">{children}</div>;
 }
 
 export type CardCommandProps = { "aria-label": string; children: ReactNode };
@@ -293,6 +294,23 @@ function CardActions({ children, "data-part": part }: { children: ReactNode; "da
       {children}
     </div>
   );
+}
+
+/** A Review card's answers (board R.5's `.opt`): two abreast, or stacked under the phone's More answers. */
+const answers = recipe({
+  base: "grid gap-2",
+  variants: { look: { pair: "grid-cols-2", stack: "grid-cols-1" } },
+  defaults: { look: "pair" },
+});
+
+/** `.opt`: a card's answers as equal buttons, `pair` two abreast (default) or `stack` one under the other. */
+function CardAnswers({ look = "pair", children }: { look?: "pair" | "stack"; children: ReactNode }) {
+  return <div className={answers({ look })}>{children}</div>;
+}
+
+/** A row whose last control sits at its end (board R.5's Skip for now and Skip), also when it is the only one. */
+function CardSpread({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-3 *:last:ms-auto">{children}</div>;
 }
 
 /** A field of a card with a label over its words, a list or a sentence (the Plan card's six, board 5.2). */
@@ -440,6 +458,8 @@ export const Card = Object.assign(CardRoot, {
   Decision: CardDecision,
   Command: CardCommand,
   Actions: CardActions,
+  Answers: CardAnswers,
+  Spread: CardSpread,
   Field: CardField,
   List: CardList,
   MonoLines: CardMonoLines,

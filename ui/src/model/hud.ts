@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `disputeCard`, `splitCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`, `agents`, `usageLimit`); this module
+ * `recommended`, `questionQueue`, `reviewCard`, `territory`, `flower`, `workerChoice`, `agents`, `usageLimit`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -31,7 +31,7 @@ import { type QuestionCard, questionCard } from "./questionCard";
 import { type StoredCommand, type HudItem, type StoredQuestion, awaitsAnswer } from "./types";
 import { doneToday, isPaused, type AnyHistory } from "./workspace";
 import { waitsOf } from "./held";
-import { ratingInFlight, sessionOf, startInFlight } from "./starting";
+import { ratingInFlight, reviewOf, sessionOf, startInFlight } from "./starting";
 import { agentsLine, lineCounts, type AgentsLine, type LineCounts } from "./agents";
 import { usageLimitOf, type UsageLimitView } from "./usageLimit";
 import { umbrellaPlaceFor } from "./territory";
@@ -171,7 +171,7 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
     .filter(inHive(workspace))
     .map((item) => {
       const id = itemId(item);
-      const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id), ...sessionOf(itemViews, id) }, sources);
+      const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id), ...sessionOf(itemViews, id), ...reviewOf(itemViews, id) }, sources);
       return hexFor(item, facts, { chip: chip(item), mark: batchMark(itemViews?.[id]), ...umbrellaPlace(item) });
     })
     .toSorted(byActionability({ openQuestions }));

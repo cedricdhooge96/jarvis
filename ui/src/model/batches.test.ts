@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import batchJson from "../../../fixtures/samples/batch.json";
 import type { Batch } from "../protocol/generated/Batch";
 import type { Class } from "../protocol/generated/Class";
-import { ALL, LOOSE, batchChips, batchMark, batchNameFor, chipFor, inHive, shownChip, underChip } from "./batches";
+import { ALL, LOOSE, batchChips, batchMark, batchNameFor, chipFor, inHive, reviewsBatch, shownChip, underChip } from "./batches";
 
 const sample = batchJson as unknown as Batch;
 
@@ -123,5 +123,28 @@ describe("batchMark", () => {
     expect(batchMark({ batchMark: null })).toBe("LOOSE");
     // No view of the Item in the snapshot: no mark line.
     expect(batchMark(undefined)).toBeNull();
+  });
+});
+
+// The Review desk (board R.0): a review item's words show on its desk row, never in a hive cell; a taken-over one has a cell.
+describe("a review item in the hive", () => {
+  const reviews = { batches: { b7: batch("b7", "Reviews", 4, "open", { source: { type: "reviews" }, iteration: null }) } };
+  const requested = { author: "dependabot[bot]", authorIsBot: true, createdAt: "2026-12-01T09:00:00Z", head: "a".repeat(40), base: "main", draft: false };
+
+  test("a review item has no hive cell", () => {
+    expect(inHive(reviews)({ batch: "b7", requestedReview: requested })).toBe(false);
+    expect(inHive(reviews)({ batch: "b7", requestedReview: { ...requested, takenOver: { at: "2026-12-01T10:00:00Z", head: "a".repeat(40) } } })).toBe(true);
+    expect(inHive(reviews)({ batch: "b7" })).toBe(true);
+  });
+
+  test("the Reviews chip still counts its review items", () => {
+    const three = [0, 1, 2].map(() => ({ batch: "b7", class: "in-review" as Class, requestedReview: requested }));
+    expect(batchChips(reviews, three, undefined)[1]?.label).toBe("Reviews · 0/3");
+  });
+
+  test("reviewsBatch names the open Reviews batch", () => {
+    expect(reviewsBatch(reviews)).toBe("b7");
+    expect(reviewsBatch(workspace)).toBeNull();
+    expect(reviewsBatch({ batches: { b7: { ...reviews.batches.b7, state: "closed" } } })).toBeNull();
   });
 });

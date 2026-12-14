@@ -164,3 +164,12 @@ describe("relayingInFrame", () => {
     expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }, [dismiss]))).toEqual(new Set());
   });
 });
+
+// The Review desk (Task 11's carry): a `reviewAnswer` closes its Review card, so the card shows as answered.
+describe("a Review card's answer", () => {
+  test("a reviewAnswer for the same asking closes it", () => {
+    const answer: InboxEntry = { id: "r", kind: "reviewAnswer", question: "q", questionAskedAt: ASKED, answer: "approve", body: null, threads: [], ...reply };
+    expect(openQuestions(frame({ q: question }, [answer])).size).toBe(0);
+    expect(replyTo(replyIndex([answer]), "q", ASKED)?.id).toBe("r");
+  });
+});

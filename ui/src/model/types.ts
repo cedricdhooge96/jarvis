@@ -14,6 +14,7 @@ import type { RequestType } from "../protocol/generated/RequestType";
 import type { RowChoice } from "../protocol/generated/RowChoice";
 import type { SessionActivity } from "../protocol/generated/SessionActivity";
 import type { PrReadView } from "../protocol/generated/PrReadView";
+import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
 import type { StartWait } from "../protocol/generated/StartWait";
 import type { Source } from "../protocol/generated/Source";
 import type { Timestamp } from "../protocol/generated/Timestamp";
@@ -29,6 +30,7 @@ import type { AskedAgain, RefusedAnswer } from "./reasked";
 export type Tone =
   | "start"
   | "question"
+  | "review"
   | "permission"
   | "plan"
   | "report"
@@ -52,7 +54,7 @@ export type MoveTone = Extract<Tone, "danger" | "progress" | "attention" | "merg
 export type GateWords = [GateWord, GateWord, GateWord, GateWord];
 
 /** An Item as the cell rules read it: the Item's own fields, with its key in the state doc when known. */
-export type HudItem = Pick<Item, "n" | "repo" | "title" | "class" | "worker" | "pr" | "next" | "step" | "batch" | "parent"> & {
+export type HudItem = Pick<Item, "n" | "repo" | "title" | "class" | "worker" | "pr" | "next" | "step" | "batch" | "parent" | "requestedReview"> & {
   id?: ItemId;
 };
 
@@ -80,6 +82,8 @@ export type StoredItem = Omit<Item, "links" | "next" | "history"> & {
   session?: SessionActivity;
   /** The newest read of its PR: the engine's `itemViews[id].prRead` (issue #128, `prReadOf`); absent before one. */
   prRead?: PrReadView;
+  /** A review item's derived facts: the engine's `itemViews[id].review` (the Review desk, `reviewOf`); absent for any other Item. */
+  review?: ReviewItemView;
 };
 
 /**

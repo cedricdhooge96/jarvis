@@ -1080,6 +1080,11 @@ describe("nextText", () => {
     expect(derived({ worker: null, class: "todo", pr: null })).toBe("waits for a free worker");
     expect(derived({ worker: null, class: "unheard-of" })).toBe("");
   });
+
+  // The Review desk (board R.5): an Item whose Review card is open waits on the user's review, not on a reviewer.
+  test("an open Review card's line is your review", () => {
+    expect(nextText(itemWith({ next: "", worker: null }), "review")).toBe("waits for your review");
+  });
 });
 
 describe("countsOf", () => {

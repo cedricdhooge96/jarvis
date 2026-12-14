@@ -16,6 +16,7 @@ type Line2 = "pr" | "repo" | "port" | "token";
 const LINE2: Record<CellWord, Line2> = {
   "START?": "repo",
   QUESTION: "repo",
+  "REVIEW?": "repo",
   PERMISSION: "repo",
   PLAN: "repo",
   REPORT: "repo",
@@ -67,6 +68,7 @@ function line2For(item: HudItem, word: CellWord): string {
 const CELL_TONES: Record<CellWord, Tone> = {
   "START?": "start",
   QUESTION: "question",
+  "REVIEW?": "review",
   PERMISSION: "permission",
   PLAN: "plan",
   REPORT: "report",

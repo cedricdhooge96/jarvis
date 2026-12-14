@@ -115,3 +115,34 @@ describe("the reactor under a chip (issue #13)", () => {
     expect(groupsUnderChip(all, [{ label: "QUESTION" }, { label: "WORKING" }], "b2")).toMatchObject({ "needs-you": 1, working: 1 });
   });
 });
+
+// The Review desk (board R.5): the Review cards wait one at a time in the focus queue, under the Reviews chip only.
+describe("the Review cards (the Review desk)", () => {
+  const reviews = "b7" as BatchId;
+  const review = (item: string, askedAt: string) => ask(`review-${item}-4f1c2a9b7e3d`, item, { kind: "review", askedAt: askedAt as Timestamp });
+  const reviewItems = [
+    { id: "acme-api-482" as ItemId, worker: null },
+    { id: "acme-api-497" as ItemId, worker: null },
+  ];
+
+  test("a review card is in the focus queue", () => {
+    const questions = [review("acme-api-497", "2026-12-01T09:00:00Z"), review("acme-api-482", "2026-12-01T09:05:00Z"), ask("acme-api-482-1", "acme-api-482", { kind: "confirm" })];
+    expect(focusQueue(questions, reviewItems, []).map((question) => question.id)).toEqual(["review-acme-api-482-4f1c2a9b7e3d", "review-acme-api-497-4f1c2a9b7e3d"]);
+    expect(focusQueue([review("acme-api-482", "2026-12-01T09:00:00Z")].map((question) => ({ ...question, status: "answered" as const })), reviewItems, [])).toEqual([]);
+  });
+
+  const questions = [review("acme-api-482", "2026-12-01T09:00:00Z"), ask("acme-demo-2-1", "acme-demo-2")];
+  const board = new Set(["acme-demo-2"] as ItemId[]);
+
+  test("a review card passes the Reviews chip", () => {
+    expect(questionsUnderChip(questions, { shown: reviews, cells: new Set(), board, reviews }).map((question) => question.id)).toEqual(["review-acme-api-482-4f1c2a9b7e3d"]);
+  });
+
+  test("a review card does not pass the Sprint chip", () => {
+    expect(questionsUnderChip(questions, { shown: "b2", cells: board, board, reviews }).map((question) => question.id)).toEqual(["acme-demo-2-1"]);
+  });
+
+  test("a review card does not pass the All chip", () => {
+    expect(questionsUnderChip(questions, { shown: ALL, cells: board, board, reviews }).map((question) => question.id)).toEqual(["acme-demo-2-1"]);
+  });
+});

@@ -18,7 +18,7 @@ import { reportView, type ReportView } from "../model/batchReport";
 import { AWAY, awayChips, awayItems, awaySummary, hasNews, underAway } from "../model/nextDay";
 import { sendCommand, sendWithNotice } from "./send";
 import { agentNameOf, canMessage } from "../model/messages";
-import { ALL, batchNameFor, shownChip, type ChipValue } from "../model/batches";
+import { ALL, batchNameFor, reviewsBatch, shownChip, type ChipValue } from "../model/batches";
 import { ratingLine, startRowHost } from "../model/ratingLine";
 import { fromStore } from "../model/fromStore";
 import { commandNote } from "../model/commands";
@@ -410,7 +410,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // Issue #13: the chip filters the Questions as it filters the hive; the rating Questions wait in one focus queue,
   // dispatch order, and the column shows one of them (the selected Item's first, else the queue's head).
   const board = new Set(model.hexes.map((hex) => hex.id));
-  const chipQuestions = questionsUnderChip(inputs.questions, { shown: shownBatch, cells: new Set(hiveHexes.map((hex) => hex.id)), board });
+  const chipQuestions = questionsUnderChip(inputs.questions, { shown: shownBatch, cells: new Set(hiveHexes.map((hex) => hex.id)), board, reviews: reviewsBatch(inputs.workspace) });
   const queue = focusQueue(chipQuestions, inputs.items, skipped);
   const focus = focusOf(queue, selected?.id ?? null);
   const queued = new Set(queue.filter((question) => question !== focus).map((question) => question.id));

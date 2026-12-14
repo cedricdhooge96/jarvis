@@ -14,10 +14,10 @@ export type QuestionKind = Question["kind"];
 export type OpenQuestion = { kind: QuestionKind; item: ItemId | null };
 
 /** An inbox doc that answers a Question: an answer, a dismiss, an approval or a Plan card's answer. */
-export type Reply = Extract<InboxEntry, { kind: "answer" | "dismiss" | "approval" | "planAnswer" }>;
+export type Reply = Extract<InboxEntry, { kind: "answer" | "dismiss" | "approval" | "planAnswer" | "reviewAnswer" }>;
 
 function isReply(entry: InboxEntry): entry is Reply {
-  return entry.kind === "answer" || entry.kind === "dismiss" || entry.kind === "approval" || entry.kind === "planAnswer";
+  return entry.kind === "answer" || entry.kind === "dismiss" || entry.kind === "approval" || entry.kind === "planAnswer" || entry.kind === "reviewAnswer";
 }
 
 /** The replies of an inbox by the Question they name, each list oldest first (`at`, then id). */

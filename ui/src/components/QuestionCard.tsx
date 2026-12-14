@@ -34,6 +34,7 @@ import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { AnsweredQaCard, QaCard } from "./QaCard";
 import { ReportCard } from "./ReportCard";
+import { ReviewCard } from "./ReviewCard";
 import type { Send } from "./send";
 import { SetupCard } from "./SetupCard";
 import type { SetupTarget } from "../model/setupCard";
@@ -129,9 +130,12 @@ const WAITING_WORDS = "waiting for you";
  * (issue #31) is the plain gold card with the disputed finding and the worker's reason over its options
  * (`DisputeFacts`), each option over its example, and the free answer; no "I need to clarify". A split card (issue #37)
  * is the plain gold card with the sub-issue its Yes makes (its title, who has it) and the text it copies over its options
- * (`SplitFacts`).
+ * (`SplitFacts`). A Review card (the Review desk, board R.5) is `ReviewCard`.
  */
 export function QuestionCard(props: QuestionCardProps) {
+  if (props.question.kind === "review") {
+    return <ReviewCard {...props} question={props.question} />;
+  }
   if (props.question.kind === "draft") {
     return <DraftCard {...props} question={props.question} />;
   }

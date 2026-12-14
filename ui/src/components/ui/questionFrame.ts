@@ -10,6 +10,7 @@ import type { AskKind } from "../../model/ask";
 export const QUESTION_FRAME: Record<AskKind, string> = {
   start: "border-state-start",
   question: "border-state-question",
+  review: "border-state-review",
   permission: "border-dashed border-state-permission",
   plan: "border-state-plan",
   report: "border-state-report",
@@ -27,6 +28,7 @@ export const QUESTION_FRAME: Record<AskKind, string> = {
 export const QUESTION_RULE: Record<AskKind, string> = {
   start: "border-state-start-edge",
   question: "border-edge",
+  review: "border-state-review-edge",
   permission: "border-edge",
   plan: "border-state-plan-edge",
   report: "border-edge",
@@ -44,6 +46,7 @@ export const QUESTION_RULE: Record<AskKind, string> = {
 export const QUESTION_GLOW: Record<AskKind, string> = {
   start: "animate-card-glow [--card-glow:var(--color-state-start)]",
   question: "animate-card-glow [--card-glow:var(--color-state-question)]",
+  review: "animate-card-glow [--card-glow:var(--color-state-review)]",
   permission: "animate-card-glow-fast [--card-glow:var(--color-state-permission)]",
   plan: "animate-card-glow [--card-glow:var(--color-state-plan)]",
   report: "animate-card-glow [--card-glow:var(--color-state-report)]",
@@ -57,6 +60,7 @@ export const QUESTION_GLOW: Record<AskKind, string> = {
 export const QUESTION_INK: Record<AskKind, string> = {
   start: "text-state-start",
   question: "text-state-question",
+  review: "text-state-review",
   permission: "text-state-permission",
   plan: "text-state-plan",
   report: "text-state-report",

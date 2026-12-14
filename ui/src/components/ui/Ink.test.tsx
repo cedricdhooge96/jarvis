@@ -26,6 +26,7 @@ const COLOURS: Record<Tone, string> = {
   design: VIOLET,
   merge: GREEN,
   question: GOLD,
+  review: GOLD,
   qa: ORANGE,
   permission: GOLD,
   blocked: RED,

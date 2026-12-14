@@ -43,7 +43,7 @@ import { useQuestionMemory } from "../hooks/useQuestionMemory";
 import type { StoredItem, StoredQuestion } from "../model/types";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import { App, MESSAGE_OPEN_KEY, SELECTED_KEY } from "./App";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, type QuestionCardProps } from "./QuestionCard";
 import { HIVE_OPEN_KEY } from "./Hive";
 import { HISTORY_COLLAPSED_KEY } from "./History";
 import { REFUSAL_SEEN_KEY, REPORTS_SHOWN_KEY } from "../model/batchMenu";
@@ -486,7 +486,7 @@ export function storedItem(id: string, fields: Partial<Item> = {}): StoredItem {
  * cards (the drafts and the memory). Every write is taken (`ok`). Returns the card and, as they come, the docs it wrote
  * and the texts it put on the clipboard.
  */
-export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number) {
+export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number, more: Pick<QuestionCardProps, "queue"> = {}) {
   const docs: InboxDoc[] = [];
   const copied: string[] = [];
   const send = (request: Request): Promise<Reply> => {
@@ -531,6 +531,7 @@ export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem
         onClarified={() => {}}
         onNotice={() => {}}
         copy={(text) => (copied.push(text), Promise.resolve())}
+        {...more}
       />
     ) : null;
   }

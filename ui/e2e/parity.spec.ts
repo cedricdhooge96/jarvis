@@ -6111,3 +6111,138 @@ for (const viewport of VIEWPORTS) {
     });
   });
 }
+
+/** A Review card's head: the full oid the card is of, and its first twelve in the card's id. */
+const REVIEW_HEAD = "4f1c2a9b7e3d4f1c2a9b7e3d4f1c2a9b7e3d4f1c";
+
+/** Board R.5's three cards: the bump whose checks fail (Take over proposed), a teammate's PR (Approve), and a failed read. */
+const REVIEW_CARDS = [
+  {
+    repo: "acme/api",
+    n: 482,
+    title: "Bump spring-boot from 3.4 to 3.5",
+    author: "dependabot[bot]",
+    size: { files: 6, additions: 41, deletions: 12 },
+    checks: { pass: 10, fail: 2, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "A minor bump. Two tests fail because 3.5 removes a deprecated mapper option. The fix is small, but the bot cannot make it.", risk: "medium", proposed: "approve" },
+    answers: ["approve", "requestChanges", "comment", "takeOver"],
+    proposed: "takeOver",
+  },
+  {
+    repo: "acme/engine-core",
+    n: 324,
+    title: "Add a timeout to the example runner",
+    author: "teammate-a",
+    size: { files: 4, additions: 64, deletions: 8 },
+    checks: { pass: 6, fail: 0, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "Adds a timeout option. The default keeps today's behaviour.", risk: "low", proposed: "approve", draft: "Please stop the child process when the timeout ends, and add a test for the timeout path." },
+    answers: ["approve", "requestChanges", "comment"],
+    proposed: "approve",
+  },
+  {
+    repo: "acme/api",
+    n: 497,
+    title: "Validate the import header",
+    author: "teammate-a",
+    size: { files: 7, additions: 120, deletions: 30 },
+    checks: { pass: 8, fail: 0, pending: 0, skipping: 0, cancel: 0 },
+    read: { summary: "", risk: "medium", error: "the model call timed out" },
+    answers: ["approve", "requestChanges", "comment"],
+    proposed: null,
+  },
+] as const;
+
+const reviewCardId = (repo: string, n: number) => `review-${repo.replace("/", "-")}-${n}-${REVIEW_HEAD.slice(0, 12)}`;
+
+/** The Reviews batch `b7` with board R.5's three review items, each with its open Review card. */
+const reviewCardsPatch = () => ({
+  workspace: { batches: { b7: REVIEWS_BATCH } },
+  items: Object.fromEntries(
+    REVIEW_CARDS.map(({ repo, n, title, author }) => [`${repo.replace("/", "-")}-${n}`, { ...reviewItem(repo, n, title, author), requestedReview: { ...reviewItem(repo, n, title, author).requestedReview, head: REVIEW_HEAD } }]),
+  ),
+  questions: Object.fromEntries(
+    REVIEW_CARDS.map(({ repo, n, author, size, checks, read, answers, proposed }) => [
+      reviewCardId(repo, n),
+      { kind: "review", item: `${repo.replace("/", "-")}-${n}`, repo, head: REVIEW_HEAD, author, size, checks, read: { head: REVIEW_HEAD, at: START_ASKED, ...read }, answers, proposed, askedAt: START_ASKED },
+    ]),
+  ),
+});
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 12: board R.5.
+  test.describe(`the Review card of board R.5 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the Review card under the Reviews chip: the proposed answer gold, the text field, a failed read", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", reviewCardsPatch());
+      const [bump, teammate, failed] = REVIEW_CARDS.map(({ repo, n }) => page.getByTestId(`question-${reviewCardId(repo, n)}`));
+      // A Review card shows only under the Reviews chip.
+      await expect(bump!).toHaveCount(0);
+      await page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ }).click();
+      await showCard(page, reviewCardId("acme/api", 482));
+      // One card at a time: the focus queue holds the other two.
+      await expect(teammate!).toHaveCount(0);
+      await expect(bump!.locator("> div").first()).toHaveText(`REVIEW? 1 of 3 · PR #482api`);
+      await expect(bump!).toHaveCSS("border-top-color", GOLD);
+      await expect(bump!.getByRole("heading", { name: "Bump spring-boot from 3.4 to 3.5" })).toBeVisible();
+      await expect(bump!.getByText("dependabot · +41 −12 · 6 files ·")).toBeVisible();
+      await expect(bump!.getByText("2 checks fail")).toHaveCSS("color", RED);
+      await expect(bump!.getByText("Risk medium · Proposed: take over")).toHaveCSS("color", GOLD);
+      const takeOver = bump!.getByRole("button", { name: "Take over" });
+      await expect(takeOver).toHaveCSS("background-color", GOLD);
+      if (narrow) {
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Take over"]);
+        await expect(bump!.getByRole("button", { name: "More answers" })).toBeVisible();
+        await expect(bump!.getByRole("link", { name: "Open the PR" })).toHaveCount(0);
+      } else {
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Approve", "Request changes", "Comment", "Take over"]);
+        await expect(bump!.getByRole("button", { name: "Approve" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(bump!.getByRole("link", { name: "Open the PR" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482");
+      }
+      await expect(bump!.getByRole("link", { name: "See the diff" })).toHaveAttribute("href", "https://github.com/acme/api/pull/482/files");
+      await expect(bump!.getByText("Skip ends the item. It writes nothing to GitHub.")).toBeVisible();
+      await calm(page);
+      await checkAndSave(page, "the Review card", `${shots}review-card.png`, { part: bump! });
+      await checkAndSave(page, "the Review card over the HUD", `${shots}review-card-screen.png`);
+      if (narrow) {
+        await bump!.getByRole("button", { name: "More answers" }).click();
+        await expect(bump!.locator("[data-action=answer]")).toHaveText(["Take over", "Approve", "Request changes", "Comment"]);
+        await calm(page);
+        await checkAndSave(page, "the Review card, More answers open", `${shots}review-card-more-answers.png`, { part: bump! });
+      }
+
+      // Skip for now: the next card, and nothing sent.
+      await bump!.getByRole("button", { name: "Skip for now" }).click();
+      await showCard(page, reviewCardId("acme/engine-core", 324));
+      await teammate!.getByRole("button", { name: narrow ? "More answers" : "Request changes" }).click();
+      if (narrow) {
+        await teammate!.getByRole("button", { name: "Request changes" }).click();
+      }
+      await expect(teammate!.getByRole("textbox", { name: "Request changes · the read's draft, edit it" })).toHaveValue("Please stop the child process when the timeout ends, and add a test for the timeout path.");
+      await expect(teammate!.getByRole("button", { name: "Send request changes" })).toBeVisible();
+      await calm(page);
+      await checkAndSave(page, "the Review card, Request changes pressed", `${shots}review-card-request-changes.png`, { part: teammate! });
+
+      await teammate!.getByRole("button", { name: "Skip for now" }).click();
+      await showCard(page, reviewCardId("acme/api", 497));
+      await expect(failed!.getByText("The read failed: the model call timed out.")).toHaveCSS("color", GOLD);
+      await expect(failed!.getByText("Risk unknown · No proposal")).toHaveCSS("color", MUTED);
+      await expect(failed!.getByRole("button", { name: "Take over" })).toHaveCount(0);
+      if (!narrow) {
+        for (const name of ["Approve", "Request changes", "Comment"]) {
+          await expect(failed!.getByRole("button", { name })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        }
+      }
+      await calm(page);
+      await checkAndSave(page, "the Review card of a failed read", `${shots}review-card-failed-read.png`, { part: failed! });
+    });
+  });
+}

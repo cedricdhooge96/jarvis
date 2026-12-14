@@ -8,11 +8,12 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import { isRateCard, isStartCard } from "./startCard";
 
 /**
- * What an ask asks: start a start card's Items (or rate a source's, the "Rate these N Items?" card), answer, allow, take a plan, run a QA plan, merge, or confirm how Jarvis
+ * What an ask asks: start a start card's Items (or rate a source's, the "Rate these N Items?" card), answer, review a PR
+ * (the Review card, board R.5), allow, take a plan, run a QA plan, merge, or confirm how Jarvis
  * works in a repository (its setup card, board P1-A); read a Research Item's report (board 5.6) or approve a Brainstorm
  * Item's design (board 5.7), user-flow P4.
  */
-export type AskKind = "start" | "question" | "permission" | "plan" | "report" | "design" | "qa" | "merge" | "setup";
+export type AskKind = "start" | "question" | "review" | "permission" | "plan" | "report" | "design" | "qa" | "merge" | "setup";
 
 /** The asks an Item's cell can wear: the setup card is a repository's, never an Item's (its Items are HELD · SETUP). */
 export type ItemAskKind = Exclude<AskKind, "setup">;
@@ -49,6 +50,9 @@ export function askKind(question: AskedQuestion): AskKind {
   if (question.kind === "qa") {
     return Array.isArray(question.tests) && question.tests.some(isUsableTest) ? "qa" : "question";
   }
+  if (question.kind === "review") {
+    return "review";
+  }
   if (question.kind === "plan") {
     return "plan";
   }
@@ -68,7 +72,7 @@ export function askKind(question: AskedQuestion): AskKind {
 }
 
 /** The word of an ask: its cell's word (board 0.1) and the first word of its card's head (board 0.2 c, R17). */
-export type AskWord = "START?" | "QUESTION" | "PERMISSION" | "PLAN" | "REPORT" | "DESIGN" | "QA" | "MERGE?" | "SETUP?";
+export type AskWord = "START?" | "QUESTION" | "REVIEW?" | "PERMISSION" | "PLAN" | "REPORT" | "DESIGN" | "QA" | "MERGE?" | "SETUP?";
 
 /**
  * Each ask's word, the one source for the cell and the card head, so the two cannot drift. Each word is its own
@@ -77,6 +81,7 @@ export type AskWord = "START?" | "QUESTION" | "PERMISSION" | "PLAN" | "REPORT" |
 export const ASK_WORDS = {
   start: "START?",
   question: "QUESTION",
+  review: "REVIEW?",
   permission: "PERMISSION",
   plan: "PLAN",
   report: "REPORT",
@@ -90,7 +95,7 @@ export const ASK_WORDS = {
  * R7: the asks of an Item, the most urgent first. The setup card is a repository's and marks no Item's cell
  * (`ItemAskKind`), so it has no place here: an entry nothing read.
  */
-const URGENCY: readonly ItemAskKind[] = ["permission", "question", "plan", "design", "report", "qa", "merge", "start"];
+const URGENCY: readonly ItemAskKind[] = ["permission", "question", "review", "plan", "design", "report", "qa", "merge", "start"];
 
 /** R7: the most urgent of `asks`; null with none. */
 export function firstAsk(asks: readonly ItemAskKind[]): ItemAskKind | null {

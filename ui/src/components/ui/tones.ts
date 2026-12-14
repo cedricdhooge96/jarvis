@@ -24,6 +24,10 @@ export const TONES: Record<Tone, ToneLook> = {
     text: "text-state-question",
     chip: "bg-state-question-tint text-state-question",
   },
+  review: {
+    text: "text-state-review",
+    chip: "bg-state-review-tint text-state-review",
+  },
   qa: {
     text: "text-state-qa",
     chip: "bg-state-qa-tint text-state-qa",

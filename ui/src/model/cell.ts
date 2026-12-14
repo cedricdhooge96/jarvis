@@ -6,6 +6,7 @@ import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
 import type { Class } from "../protocol/generated/Class";
 import type { HostView } from "../protocol/generated/HostView";
 import type { Item } from "../protocol/generated/Item";
+import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { Worker } from "../protocol/generated/Worker";
 import type { WorkerState } from "../protocol/generated/WorkerState";
@@ -19,6 +20,7 @@ import type { StoredItem } from "./types";
 export type CellWord =
   | "START?"
   | "QUESTION"
+  | "REVIEW?"
   | "PERMISSION"
   | "PLAN"
   | "REPORT"
@@ -47,7 +49,7 @@ export type CellWord =
   | "UNKNOWN";
 
 /** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN and RELAYING, issue #30), whose move a PR waits on (R8; the reviewer's login, `@<login>`, and READY TO MERGE, issue #128), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
-export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "RELAYING" | "REVIEWER" | `@${string}` | "READY TO MERGE" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
+export type CellSub = "READING" | "DEEP REVIEW" | "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "RELAYING" | "REVIEWER" | `@${string}` | "READY TO MERGE" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
 
 /** Who a cell's state asks to act (board 0.2): you, Jarvis, nobody yet, a problem, done; `none` counts nowhere. */
 export type CellGroup = "needs-you" | "working" | "waits" | "problem" | "done" | "none";
@@ -65,8 +67,20 @@ export type CellState = { word: CellWord; sub: CellSub | null; badge: "CP" | nul
  * `sessionIdle`: the engine read the Item's agent session and it runs no turn (issue #102, `itemViews[id].session`).
  * `relaying`: the user sent the Item's QA verdict (issue #30) or an answer to its Worker's question (issue #143) and the
  * engine has not relayed it to the Worker yet (`relayingItems`).
+ * `review`: a review item's facts the engine derives (the Review desk, `itemViews[id].review`): its quick read runs, and
+ * whose move it waits on after the user asked for changes; absent for an Item that is no review item.
  */
-export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean; sessionIdle: boolean; relaying: boolean };
+export type CellFacts = {
+  asks: readonly ItemAskKind[];
+  hostDown: boolean;
+  held: HeldReason | null;
+  paused: boolean;
+  startInFlight: boolean;
+  ratingInFlight: boolean;
+  sessionIdle: boolean;
+  relaying: boolean;
+  review?: Pick<ReviewItemView, "reading" | "waitsFor">;
+};
 
 /** Every Class the protocol has: a Record, so a new one is a compile error here, not a silent UNKNOWN. */
 const CLASSES: Record<Class, true> = {
@@ -160,6 +174,36 @@ function prState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step">):
 const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word, sub, badge: null });
 
 /**
+ * A review item's state (board R.0), for one that is not taken over: a taken-over one runs a Worker on the bot's branch
+ * and reads as any Item (WORKING · FIXING). Jarvis runs only the quick read and a deep review on it, never a fix, so its
+ * PR's checks are CI's wait whatever runs them: WAITING FOR · CI, never PR · CI nor ON OTHERS · CI. Null for an Item that
+ * is no review item, or a taken-over one.
+ */
+function reviewState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step" | "requestedReview">, review: CellFacts["review"]): CellState | null {
+  const requested = item.requestedReview;
+  if (requested === undefined || requested.takenOver !== undefined) {
+    return null;
+  }
+  if (requested.deep?.state === "running") {
+    return plain("WORKING", "DEEP REVIEW");
+  }
+  if (isEnded(item.class)) {
+    return plain(CLASS_WORDS[item.class]);
+  }
+  if (review?.reading === true) {
+    return plain("TODO", "READING");
+  }
+  if (review?.waitsFor !== undefined) {
+    return plain("WAITING FOR", `@${review.waitsFor}`);
+  }
+  if (requested.approvedHead === undefined || item.class !== "in-review") {
+    return plain("TODO");
+  }
+  const followed = prState(item);
+  return followed.word === "PR · CI" || (followed.word === "ON OTHERS" && followed.sub === "CI") ? plain("WAITING FOR", "CI") : plain(followed.word, followed.sub);
+}
+
+/**
  * The state of an Item's cell, the first rule that holds: (1) its most urgent ask (R7); (2) a class or a Worker
  * state the HUD does not know, UNKNOWN; (3) a Worker whose host is down, MACHINE DOWN (R12), also while Jarvis acts on
  * it (P2 Task 15: the checks and the publish run on that same host), with the sub-word STARTING while its start's row
@@ -180,12 +224,16 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * PAUSED while the pause holds its start or its next step (D6, its `next` the engine's `paused: ` lead); (7) by class, a PR's by R8 and a
  * todo's HELD by R11, or HELD · PAUSED while the workspace is paused (D6), else TODO, with RATING… while the engine's
  * rating runs for it (`ratingInFlight`) and RATED once it has a Tier (board 4.5, Ruling R48). A cherry-pick adds the CP
- * badge to rules 4, 6 and 7 (R9).
+ * badge to rules 4, 6 and 7 (R9). A review item that is not taken over reads its own words after its asks (`reviewState`).
  */
-export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step" | "tier">, facts: CellFacts): CellState {
+export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step" | "tier" | "requestedReview">, facts: CellFacts): CellState {
   const ask = firstAsk(facts.asks);
   if (ask !== null) {
     return plain(ASK_WORDS[ask]);
+  }
+  const review = reviewState(item, facts.review);
+  if (review !== null) {
+    return review;
   }
   const worker = item.worker ?? null;
   if (!KNOWN_CLASSES.has(item.class) || (worker !== null && !KNOWN_WORKER_STATES.has(worker.state))) {
@@ -263,6 +311,7 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
 const GROUPS: Record<CellWord, CellGroup> = {
   "START?": "needs-you",
   QUESTION: "needs-you",
+  "REVIEW?": "needs-you",
   PERMISSION: "needs-you",
   PLAN: "needs-you",
   REPORT: "needs-you",
@@ -363,9 +412,14 @@ export type FactSources = {
 };
 
 /** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6), the engine's start and rating in flight, its session's turn (issue #102) and its QA verdict's relay (issue #30). */
-export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits" | "session">, sources: FactSources): CellFacts {
+export function cellFacts(
+  item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits" | "session" | "review">,
+  sources: FactSources,
+): CellFacts {
   const relaying = sources.relaying.has(item.id);
+  const review = item.review === undefined ? {} : { review: { reading: item.review.reading, ...(item.review.waitsFor === undefined ? {} : { waitsFor: item.review.waitsFor }) } };
   return {
+    ...review,
     asks: sources.asks.get(item.id) ?? [],
     // The relay runs on the Worker's machine, as the checks and the publish do.
     hostDown: isHostDown(item.worker, sources.hosts, { jarvisActs: relaying || jarvisActs(item) !== null }),
