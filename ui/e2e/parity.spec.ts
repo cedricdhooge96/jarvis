@@ -1595,7 +1595,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       await section.getByRole("tab", { name: "Flows" }).click();
       const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
       await expect(flows).toBeVisible();
-      await expect(flows.locator("[data-flow-tab]")).toHaveText(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Docs only"]);
+      await expect(flows.locator("[data-flow-tab]")).toHaveText(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Review request", "Docs only"]);
       await expect(flows.getByRole("button", { name: "+ New flow" })).toBeVisible();
       // Task 13's six values, and Task 14's own step (7a) and step 9's Your instructions set here.
       await expect(flows.locator("[data-part=changed-here]")).toHaveText("Changed here: 8");
@@ -1644,6 +1644,51 @@ for (const viewport of PARITY_VIEWPORTS) {
             break;
           }
         }
+      }
+    });
+
+    test("acme/site's Review request tab reads as board R.9", async ({ page, hud }) => {
+      await openParity(page, hud, false);
+      await openSettings(page, "repositories");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const section = dialog.locator("[data-part=repositories]");
+      await section.locator('[data-repo-tab="acme/site"]').click();
+      await section.getByRole("tab", { name: "Flows" }).click();
+      const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
+      await flows.locator('[data-flow-tab="review-request"]').click();
+      // Board R.9: V1 and V2 first, then the take-over steps, Ship and Finish, each group with when its steps run.
+      await expect(flows.locator("[data-part=group-label]")).toHaveText(["Read", "Take over", "Ship", "Finish"]);
+      await expect(flows.locator("[data-part=group-note]")).toHaveText(["Always", "Runs only on a take-over", "After your approval or a take-over"]);
+      await expect(flows.locator("[data-part=step-number]")).toHaveText(["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "15"]);
+      const card = (step: string) => flows.locator(`[data-step-card="${step}"]`);
+      // Board 0.1: V2, 11, 12 and 13 wait on you (gold `You`); V1 and the take-over work go on by themselves.
+      await expect(card("sendReview").locator("[data-part=decides]")).toHaveText("You");
+      await expect(card("sendReview").locator("[data-part=decides]")).toHaveCSS("color", GOLD);
+      await expect(card("quickRead").locator("[data-part=decides]")).toHaveText("Auto");
+      await expect(flows.locator("[data-part=your-step]")).toHaveCount(0);
+      await expect(flows.getByRole("button", { name: "+ New flow" })).toHaveCount(0);
+      if (narrow) {
+        // The phone: the folded cards first, then V2's sheet.
+        await calm(page);
+        await scrollOn(dialog, true);
+        for (let screenful = 1; screenful <= 3; screenful += 1) {
+          await checkAndSave(page, `Review request tab ${screenful}`, `${shots}settings-flows-review-${screenful}.png`, { view: true });
+          if (!(await scrollOn(dialog, false))) {
+            break;
+          }
+        }
+      }
+      await card("sendReview").locator("[data-action=open-step]").click();
+      const panel = narrow ? page.locator("dialog[data-part=step-sheet] [data-part=step-panel]") : flows.locator("[data-part=step-panel]");
+      await expect(panel).toHaveAttribute("data-step", "sendReview");
+      await expect(panel.getByRole("radiogroup", { name: "Who decides" }).getByRole("radio", { name: /Automatic/ })).toBeEnabled();
+      await expect(panel).toContainText("Automatic is set only here: on the desktop, in this repository's layer.");
+      await calm(page);
+      if (narrow) {
+        await checkAndSave(page, "V2's sheet", `${shots}settings-flows-review-sheet.png`, { view: true });
+      } else {
+        await scrollOn(dialog, true);
+        await checkAndSave(page, "Review request tab", `${shots}settings-flows-review.png`, { view: true });
       }
     });
 

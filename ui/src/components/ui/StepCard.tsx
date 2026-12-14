@@ -151,17 +151,31 @@ function StepCardAddSlot({ "data-point": point, ...button }: StepCardAddSlotProp
 export type StepCardGroupProps = DivProps<"div"> & {
   /** The group's caption: Intake, Plan, Build, Ship, Finish (board 3.6). */
   label: string;
+  /** When the group's steps run, after the caption (board R.9: "Runs only on a take-over"); none where the caption says it. */
+  note?: string;
   children: ReactNode;
 };
 
-/** A group of the step list: its caption over its cards, a named list. */
-function StepCardGroup({ label, children, ...section }: StepCardGroupProps) {
+/** A group of the step list: its caption (and its note) over its cards, a named list. */
+function StepCardGroup({ label, note, children, ...section }: StepCardGroupProps) {
   const id = useId();
+  const caption = (
+    <h4 id={id} data-part="group-label" className="font-mono text-xs tracking-widest text-accent uppercase">
+      {label}
+    </h4>
+  );
   return (
     <div role="group" data-part="step-group" aria-labelledby={id} {...section} className="flex min-w-0 flex-col gap-1">
-      <h4 id={id} data-part="group-label" className="font-mono text-xs tracking-widest text-accent uppercase">
-        {label}
-      </h4>
+      {note === undefined ? (
+        caption
+      ) : (
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          {caption}
+          <span data-part="group-note" className="text-sm text-fg-muted">
+            {note}
+          </span>
+        </div>
+      )}
       <ul className="flex min-w-0 flex-col gap-1">{children}</ul>
     </div>
   );

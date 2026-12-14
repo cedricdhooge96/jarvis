@@ -1,5 +1,5 @@
 /**
- * The flow layers (user-flow P4, D1, D2; the engine's `domain::flow` restated): the five built-in flows of
+ * The flow layers (user-flow P4, D1, D2; the engine's `domain::flow` restated): the six built-in flows of
  * `fixtures/flows.json`, then My defaults' layer (the newest taken `myDefaults` doc), then a repository's (its newest
  * taken `flows` doc), each value from the highest layer that sets it. A newest doc is a whole layer, never a patch on the
  * one before: the HUD writes the whole layer back (`model/settings/flows.ts`). The snapshot's form of a flow
@@ -24,6 +24,7 @@ import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { OwnPoint } from "../protocol/generated/OwnPoint";
 import type { OwnStep } from "../protocol/generated/OwnStep";
 import type { OwnStepKind } from "../protocol/generated/OwnStepKind";
+import type { RunWhen } from "../protocol/generated/RunWhen";
 import type { StepKey } from "../protocol/generated/StepKey";
 import type { StepPatch } from "../protocol/generated/StepPatch";
 import type { StepSettings } from "../protocol/generated/StepSettings";
@@ -31,11 +32,11 @@ import type { StepSources } from "../protocol/generated/StepSources";
 import { byTaking } from "./question";
 import { STEPS } from "./strip";
 
-/** The five built-in flows, as `fixtures/flows.json` holds them. */
+/** The six built-in flows, as `fixtures/flows.json` holds them. */
 const BUILT_IN = (flowsJson as unknown as { flows: Flow[] }).flows;
 
 /** The built-in flows' ids, in the engine's order (`FlowId::BUILT_IN`). */
-export const BUILT_IN_FLOWS: readonly FlowId[] = ["feature", "quick-fix", "quick-task", "research", "brainstorm"];
+export const BUILT_IN_FLOWS: readonly FlowId[] = ["feature", "quick-fix", "quick-task", "research", "brainstorm", "review-request"];
 
 /** Each kind's steps in their order (the engine's `flow::steps`). */
 export const KIND_STEPS: Readonly<Record<FlowKind, readonly BuiltInStep[]>> = {
@@ -59,12 +60,13 @@ export function isRequired(kind: FlowKind, step: BuiltInStep): boolean {
 }
 
 /**
- * "Who decides" where it is not the user's to change (the engine's `flow::fixed_decides`, Ruling R7): steps 1 and 2
- * Automatic; steps 3, 4b, 10, R2, B1 to B3 Ask me (their own card is the step). Only for a step the flow's kind has.
+ * "Who decides" where it is not the user's to change (the engine's `flow::fixed_decides`, Ruling R7): steps 1, 2 and
+ * V1 Automatic; steps 3, 4b, 10, R2, B1 to B3 Ask me (their own card is the step). Only for a step the flow's kind has.
  */
 const FIXED_DECIDES: Readonly<Partial<Record<BuiltInStep, Decides>>> = {
   issue: "automatic",
   rate: "automatic",
+  quickRead: "automatic",
   start: "askMe",
   design: "askMe",
   qa: "askMe",
@@ -82,9 +84,48 @@ export function fixedDecides(kind: FlowKind, step: BuiltInStep): Decides | null 
 /** The steps with a failure path after their fix rounds and escalation (the engine's `flow::takes_if_fails`, Ruling R8). */
 const TAKES_IF_FAILS: readonly BuiltInStep[] = ["implement", "checks", "review", "publish", "follow"];
 
-/** Whether `step` of a flow of `kind` takes If it fails: steps 7, 8, 9, 11 and 12 of a code flow; every other step stops. */
+/**
+ * Whether `step` of a flow of `kind` takes If it fails: steps 7, 8, 9, 11 and 12 of a code flow, and those the Review
+ * request flow has (no 9); every other step stops.
+ */
 export function takesIfFails(kind: FlowKind, step: BuiltInStep): boolean {
-  return kind === "code" && TAKES_IF_FAILS.includes(step);
+  return (kind === "code" || kind === "reviewRequest") && KIND_STEPS[kind].includes(step) && TAKES_IF_FAILS.includes(step);
+}
+
+/**
+ * The Run when a Review request flow's take-over steps keep (the engine's `flow::fixed_run_when`): the engine refuses a
+ * layer that changes it, so the builder shows it read only. Null where the user sets it.
+ */
+export function fixedRunWhen(kind: FlowKind, step: BuiltInStep): RunWhen | null {
+  if (kind !== "reviewRequest") {
+    return null;
+  }
+  switch (step) {
+    case "issue":
+    case "workspace":
+    case "implement":
+    case "checks":
+    case "publish":
+      return { kind: "takenOver" };
+    case "follow":
+    case "merge":
+      return { kind: "approvedOrTakenOver" };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The Review request flow's steps that write what others see (the engine's `flow::REVIEW_WRITES`): a review, a push, a
+ * fix round's push on a taken-over PR, a merge. The engine takes Automatic on them only from the desktop and only in a
+ * repository's own layer (anti-goal 4: My defaults sets every repository at once, and a paired device is refused
+ * whatever the desktop's switch says).
+ */
+const REVIEW_WRITES: readonly BuiltInStep[] = ["sendReview", "publish", "follow", "merge"];
+
+/** Whether `step` of a flow of `kind` is one of the Review request flow's writes others see. */
+export function reviewWrite(kind: FlowKind, step: BuiltInStep): boolean {
+  return kind === "reviewRequest" && REVIEW_WRITES.includes(step);
 }
 
 /** The steps each step needs on (the engine's `flow::needs`): 12, 13 need 11; 14 needs 13; 8, 9, 10 need 7. */

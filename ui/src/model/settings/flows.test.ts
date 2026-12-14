@@ -22,8 +22,11 @@ import {
   repoLayerWith,
   scopeFlows,
   stepGroups,
+  stepSummary,
   textLimits,
+  AUTOMATIC_ELSEWHERE,
 } from "./flows";
+import type { BuiltInStep } from "../../protocol/generated/BuiltInStep";
 import { gatewayOf, viewOf } from "./test-support";
 import { STEP_FIELDS, whatRunsLocked } from "./flows";
 import { unsendable } from "./rows";
@@ -84,6 +87,85 @@ describe("the step list", () => {
     const feature = scopeFlows(viewWith([flowsDoc(SET_HERE)]), REPO)[0]!;
     expect(changedHere(feature, REPO)).toBe(1);
     expect(changedHere(feature, MY_DEFAULTS)).toBe(0);
+  });
+});
+
+describe("the Review request flow (board R.9)", () => {
+  const review = (view = viewWith(), scope = REPO) => scopeFlows(view, scope).find((flow) => flow.id === "review-request")!;
+  const decidesOf = (settings: ReturnType<typeof flowSettingsOf>, scope: string, step: string) => settings.find((setting) => setting.key === `flow:${scope}:review-request:${step}:decides`)!;
+
+  test("the Review request flow lists V1 and V2 first", () => {
+    const groups = stepGroups(review());
+    expect(groups.map((group) => [group.label, group.note ?? null, group.steps.map((step) => step.number)])).toEqual([
+      ["Read", "Always", ["V1", "V2"]],
+      ["Take over", "Runs only on a take-over", ["1", "6", "7", "8", "11"]],
+      ["Ship", "After your approval or a take-over", ["12", "13"]],
+      ["Finish", null, ["15"]],
+    ]);
+  });
+
+  test("each step's line says what it does for a review item", () => {
+    const flow = review();
+    const line = (key: string) => {
+      const step = flow.steps.find((each) => each.key === key)!;
+      return stepSummary(step.key as BuiltInStep, step.settings, flow.kind);
+    };
+    expect(line("quickRead")).toBe("A short read: summary, risk, proposed answer. Kept per head commit.");
+    expect(line("sendReview")).toBe("Sends your answer to GitHub, tied to the commit that was read.");
+    expect(line("issue")).toBe("No issue.");
+    expect(line("publish")).toBe("Push to the bot's branch. No new PR.");
+    expect(line("merge")).toBe("Squash. A taken-over PR always asks MERGE?.");
+  });
+
+  test("the take-over steps' Run when is fixed, V1 is Automatic, and 7, 8, 11 and 12 take If it fails", () => {
+    const settings = flowSettingsOf(viewWith(), REPO);
+    const of = (step: string, field: string) => settings.find((setting) => setting.key === `flow:${REPO}:review-request:${step}:${field}`);
+    expect(of("implement", "runWhen")?.fixed).toBe("Fixed for this step");
+    expect(of("implement", "runWhen")?.live).toBe(canonicalJson({ kind: "takenOver" }));
+    expect(of("merge", "runWhen")?.live).toBe(canonicalJson({ kind: "approvedOrTakenOver" }));
+    expect(of("quickRead", "decides")?.fixed).toBe("Fixed for this step");
+    for (const step of ["implement", "checks", "publish", "follow"]) {
+      expect(of(step, "ifFails")?.fixed).toBeUndefined();
+    }
+    expect(of("merge", "ifFails")?.fixed).toBe("Fixed for this step");
+  });
+
+  test("Send review, Publish and Merge offer Automatic only at the desktop in the repository's layer", () => {
+    const writes = ["sendReview", "publish", "follow", "merge"];
+    // The desktop, a repository's layer: both values, and the line that says where Automatic is set.
+    const desktop = flowSettingsOf(viewWith(), REPO);
+    for (const step of writes) {
+      expect(decidesOf(desktop, REPO, step).offer).toBeUndefined();
+      expect(decidesOf(desktop, REPO, step).note).toMatch(/^Automatic is set only here: on the desktop, in this repository's layer\./);
+    }
+    expect(decidesOf(desktop, REPO, "checks").note).toBeUndefined();
+    // My defaults: the engine refuses Automatic there (`flow::refusal`), on the desktop too.
+    const mine = flowSettingsOf(viewWith(), MY_DEFAULTS);
+    const askMe = canonicalJson("askMe");
+    for (const step of writes) {
+      expect(decidesOf(mine, MY_DEFAULTS, step).offer).toEqual({ values: [askMe], useDefault: true });
+      expect(decidesOf(mine, MY_DEFAULTS, step).note).toBe(AUTOMATIC_ELSEWHERE);
+    }
+    expect(flowRefusal(decidesOf(mine, MY_DEFAULTS, "sendReview"), stagedSetup("automatic"))).toBe(AUTOMATIC_ELSEWHERE);
+    expect(flowRefusal(decidesOf(mine, MY_DEFAULTS, "sendReview"), stagedSetup("askMe"))).toBeNull();
+    // A paired device: refused whatever the desktop's switch says (`remote_edit::judge`).
+    const remote = flowSettingsOf({ ...viewWith(), role: "remote" as const, gateway: gatewayOf({ devicesChangeWhatRuns: true }) }, REPO);
+    expect(decidesOf(remote, REPO, "merge").offer).toEqual({ values: [askMe], useDefault: true });
+    expect(flowRefusal(decidesOf(remote, REPO, "merge"), stagedSetup("automatic"))).toBe(AUTOMATIC_ELSEWHERE);
+    // A step that writes nothing others see is the remote tab's as before.
+    expect(decidesOf(remote, REPO, "checks").offer).toBeUndefined();
+  });
+
+  test("a paired device keeps an Automatic the desktop set: it may leave it as it is", () => {
+    // The engine's view of a layer whose Send review the desktop set to Automatic (no flow-views case holds one).
+    const view = viewWith();
+    const send = review(view).steps.find((step) => step.key === "sendReview")!;
+    send.settings.decides = "automatic";
+    send.sources.decides = "setHere";
+    const remote = flowSettingsOf({ ...view, role: "remote" as const }, REPO);
+    const setting = decidesOf(remote, REPO, "sendReview");
+    expect(setting.offer?.values).toEqual([canonicalJson("askMe"), canonicalJson("automatic")]);
+    expect(flowRefusal(setting, stagedSetup("automatic"))).toBeNull();
   });
 });
 

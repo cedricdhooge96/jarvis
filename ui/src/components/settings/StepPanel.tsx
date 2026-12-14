@@ -3,6 +3,7 @@ import { bytesOf, MAX_INSTRUCTIONS } from "../../model/flowLayers";
 import {
   FIELD_HELP,
   fieldLabel,
+  SEND_REVIEW_LINE,
   SHARED_LINE,
   STEP_HELP,
   START_LINE,
@@ -106,6 +107,7 @@ export function StepPanel({ step, shown, here, neededBy, maySkip, workspace, onO
     <StepPanelFrame step={key} number={`Step ${step.number}`} name={step.name} head={head} help={STEP_HELP[key]} chips={here === null ? null : <MonoChip.Here>{here}</MonoChip.Here>}>
       {key === "rate" ? <StepLine>{SHARED_LINE}</StepLine> : null}
       {key === "start" ? <StepLine>{START_LINE}</StepLine> : null}
+      {key === "sendReview" ? <StepLine>{SEND_REVIEW_LINE}</StepLine> : null}
       {key === "workspace" && workspace !== null ? (
         <Pane.Note tone="plain" data-part="workspace-facts">
           {`${WORKSPACE_LINE} Install: ${workspace.install ?? "none"}. Files to copy: ${workspace.filesToCopy.length === 0 ? "none" : workspace.filesToCopy.join(", ")}.`}
@@ -182,7 +184,7 @@ function FullPromptRow({ shown, onOpen, remote }: { shown: ShownSetting | undefi
   );
 }
 
-/** A line under the heading that says where a step's value lives (steps 2 and 3). */
+/** A line under the heading that says where a step's value lives (steps 2 and 3), or what a step never does (V2). */
 function StepLine({ children }: { children: ReactNode }) {
   return (
     <p data-part="step-line" className="text-sm text-fg-muted">
@@ -246,8 +248,12 @@ function FieldRow({ field, label, shown, step, neededBy, maySkip, classes, tools
             ) : null}
           </Stack>
         );
-      case "decides":
-        return <Segmented label={label} labelLook="hidden" tone={tone} value={value === "askMe" ? "askMe" : "automatic"} options={DECIDES} onValueChange={stage} />;
+      case "decides": {
+        // A Review request flow's write outside the desktop's repository layer: the values the engine takes stay, the rest show disabled.
+        const { offer } = setting;
+        const options = offer === undefined ? DECIDES : DECIDES.map((each) => ({ ...each, disabled: !offer.values.includes(stagedSetup(each.value)) }));
+        return <Segmented label={label} labelLook="hidden" tone={tone} value={value === "askMe" ? "askMe" : "automatic"} options={options} onValueChange={stage} />;
+      }
       case "model":
         return <ModelField label={label} value={value} classes={classes} stage={stage} onReset={() => onStage(setting.key, null)} />;
       case "instructions":
@@ -266,7 +272,7 @@ function FieldRow({ field, label, shown, step, neededBy, maySkip, classes, tools
   })();
 
   return (
-    <ShownSettingRow shown={shown} label={label} place={field === "instructions" || field === "options" ? "under" : "end"} {...(readOnly ? { note: setting.fixed ?? READ_ONLY_REPO_NOTE } : {})} {...reset}>
+    <ShownSettingRow shown={shown} label={label} place={field === "instructions" || field === "options" ? "under" : "end"} {...(readOnly ? { note: setting.fixed ?? READ_ONLY_REPO_NOTE } : setting.note === undefined ? {} : { note: setting.note })} {...reset}>
       {control}
     </ShownSettingRow>
   );
