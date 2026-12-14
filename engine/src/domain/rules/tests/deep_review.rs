@@ -7,8 +7,7 @@ use super::*;
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::clean_up::Base;
 use crate::domain::deep_review::{
-    DeepChecks, DeepRun, DiffLines, ENDED_FIRST, FORK_LINE, NOT_RUN_ENDED, RESTARTED,
-    UNREAD_FORK_LINE, WOULD_RUN, diff_lines,
+    DeepChecks, DeepRun, DiffLines, ENDED_FIRST, NOT_RUN_ENDED, RESTARTED, WOULD_RUN, diff_lines,
 };
 use crate::domain::item::Item;
 use crate::domain::pr_facts::PrRead;
@@ -783,10 +782,11 @@ fn close_doc() -> InboxDoc {
     .unwrap()
 }
 
-/// A head whose fork state was not read says so in the draft, whatever the outcome says of
-/// the checks: such a head runs no code.
+/// A head whose fork state was not read ran no checks, whatever the outcome says of them: the
+/// draft says so in its `checks` field, and its summary, the review's body that GitHub gets,
+/// carries no Jarvis run note.
 #[test]
-fn an_unread_fork_states_summary_says_no_checks_ran() {
+fn an_unread_fork_states_draft_says_no_checks_ran() {
     let (mut state, inbox) = opened(&[claude()]);
     review_mut(&mut state).head_in_fork = None;
     let running = ask(&state, &inbox).state.unwrap();
@@ -799,11 +799,8 @@ fn an_unread_fork_states_summary_says_no_checks_ran() {
         .unwrap()
         .draft
         .unwrap();
-    assert!(
-        draft.summary.contains(UNREAD_FORK_LINE),
-        "{}",
-        draft.summary
-    );
+    assert_eq!(draft.checks, Some(DraftChecks::NotRun));
+    assert!(!draft.summary.contains("fork"), "{}", draft.summary);
     assert!(!draft.summary.contains("passed"), "{}", draft.summary);
 }
 
@@ -923,9 +920,10 @@ fn a_head_whose_fork_state_is_not_read_runs_no_code() {
     }
 }
 
-/// A fork head's draft says what did not run.
+/// A fork head's draft says what did not run in its `checks` field, not in the summary that
+/// goes to GitHub as the review's body: the HUD draws the fork note from that field.
 #[test]
-fn a_fork_heads_summary_says_no_checks_ran() {
+fn a_fork_heads_draft_says_no_checks_ran() {
     let (mut state, inbox) = opened(&[claude()]);
     review_mut(&mut state).head_in_fork = Some(true);
     let running = ask(&state, &inbox).state.unwrap();
@@ -949,11 +947,7 @@ fn a_fork_heads_summary_says_no_checks_ran() {
         .unwrap()
         .draft
         .unwrap();
-    assert!(draft.summary.contains(FORK_LINE), "{}", draft.summary);
-    assert_eq!(
-        FORK_LINE,
-        "Head in a fork: no install, no checks, no QA ran."
-    );
+    assert_eq!(draft.summary, "No findings.");
     assert_eq!(draft.proposed, ReviewEvent::Approve);
     assert_eq!(draft.checks, Some(DraftChecks::NotRun));
 }

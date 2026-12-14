@@ -8,7 +8,8 @@
 //!   never a PR bot, and on a head that [`runs_code`] false only the Claude reviewer. The work
 //!   layer runs exactly what the order names. Under the write guard it is a [`WOULD_RUN`] line.
 //! - [`landed`] takes what the run came to: its findings become the draft ([`draft_of`]) with
-//!   its proposal ([`proposed`]) and the checks' line, never a fix round, a Worker or a push;
+//!   its proposal ([`proposed`]), what ran ([`checks_of`]: the checks' line where they ran, none
+//!   on a head that ran no code), never a fix round, a Worker or a push;
 //!   the draft waits for the user's press on the Review card, Automatic or not.
 //! - The draft's send (Task 17c) is the Review card's, at the commit the deep review read
 //!   (`review_write::at_read`: a stale draft's Comment or Request changes still goes there, an
@@ -71,13 +72,6 @@ pub(crate) const NO_REVIEWER: &str =
 
 /// The line of a press under the write guard.
 pub(crate) const WOULD_RUN: &str = "would run a deep review";
-
-/// The draft's summary line of a head in a fork: what did not run on it.
-pub(crate) const FORK_LINE: &str = "Head in a fork: no install, no checks, no QA ran.";
-
-/// The draft's summary line of a head whose fork state was not read: it ran no code either.
-pub(crate) const UNREAD_FORK_LINE: &str =
-    "Head's fork state not read: no install, no checks, no QA ran.";
 
 /// The lead of the line of a deep review that failed.
 pub(crate) const FAILED: &str = "deep review failed: ";
@@ -622,16 +616,13 @@ pub(crate) fn landed(
     let line = match outcome {
         Ok(run) => {
             let mut draft = draft_of(&run.findings, &blocks);
-            draft.summary.push('\n');
-            draft
-                .summary
-                .push_str(&checks_line(&run.checks, fork.flatten()));
+            let (checks, line) = checks_of(&run.checks, fork.flatten());
+            if let Some(line) = line {
+                draft.summary.push('\n');
+                draft.summary.push_str(&line);
+            }
             draft.reviewers = Some(run.reviewers);
-            draft.checks = Some(match (fork.flatten(), &run.checks) {
-                (None | Some(true), _) | (_, DeepChecks::HeadInFork) => DraftChecks::NotRun,
-                (Some(false), DeepChecks::Passed) => DraftChecks::Passed,
-                (Some(false), DeepChecks::Failed(_)) => DraftChecks::Failed,
-            });
+            draft.checks = Some(checks);
             deep.draft = Some(draft);
             deep.diff_lines.clone_from(&run.lines);
             deep.machine.clone_from(&run.machine);
@@ -649,13 +640,21 @@ pub(crate) fn landed(
     Some((next, Vec::new()))
 }
 
-/// The draft's summary line of the checks' result on a head whose fork state is `fork`.
-fn checks_line(checks: &DeepChecks, fork: Option<bool>) -> String {
+/// What the checks of a head whose fork state is `fork` came to, and the summary's line of it.
+/// A head that ran no code (a fork, or a fork state not read) has no line: the summary is the
+/// review's body that GitHub gets, so a note of what Jarvis did not run stays out of it, and the
+/// HUD says it from `DraftChecks::NotRun` and the fork state. The fork rule is here once.
+fn checks_of(checks: &DeepChecks, fork: Option<bool>) -> (DraftChecks, Option<String>) {
     match (fork, checks) {
-        (None, _) => UNREAD_FORK_LINE.to_owned(),
-        (Some(true), _) | (_, DeepChecks::HeadInFork) => FORK_LINE.to_owned(),
-        (Some(false), DeepChecks::Passed) => "The install and the checks passed.".to_owned(),
-        (Some(false), DeepChecks::Failed(reason)) => format!("The checks failed: {reason}"),
+        (None | Some(true), _) | (_, DeepChecks::HeadInFork) => (DraftChecks::NotRun, None),
+        (Some(false), DeepChecks::Passed) => (
+            DraftChecks::Passed,
+            Some("The install and the checks passed.".to_owned()),
+        ),
+        (Some(false), DeepChecks::Failed(reason)) => (
+            DraftChecks::Failed,
+            Some(format!("The checks failed: {reason}")),
+        ),
     }
 }
 
