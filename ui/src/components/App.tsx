@@ -27,7 +27,7 @@ import { plannedFirst } from "../model/startCard";
 import type { Repos } from "../model/setups";
 import { permissionsEditTarget, setupEditTarget, type SetupTarget } from "../model/setupCard";
 import { needsYouRows, openAsks, questionLists, questionsFor } from "../model/questionColumn";
-import { focusOf, focusQueue, queueItems, questionsUnderChip } from "../model/questionQueue";
+import { focusOf, focusQueue, queueItems, onlyOnTheDesk, questionsUnderChip } from "../model/questionQueue";
 import { repoAndNumber } from "../model/items";
 import { requestCellId, shownRequests } from "../model/request";
 import { groupsUnderChip, isWritable, lineUnderChip, toViewModel } from "../model/hud";
@@ -43,6 +43,8 @@ import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
 import { reviewsBatchOpen } from "../model/sources";
 import { desk, openCardsOn, type DeskRow } from "../model/desk";
 import type { BatchId } from "../protocol/generated/BatchId";
+import { laneCardBatch } from "../model/laneCard";
+import type { StoredQuestion } from "../model/types";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
@@ -243,6 +245,8 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const pause = usePause({ send: store.send, now: clock.now, onNotice: setNotice });
   // The answered Question whose row takes the focus once it shows.
   const focusRow = useRef<QuestionId | null>(null);
+  // The batch whose APPROVE n this page pressed, until its confirm card claims the focus (`claimLaneFocus`).
+  const lanePressed = useRef<BatchId | null>(null);
   useEffect(() => {
     const id = focusRow.current;
     const toggle = id === null ? null : document.getElementById(`toggle-${id}`);
@@ -339,6 +343,11 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // takes no focus.
   const openFromNotification = useCallback(
     ({ item, question }: { item: string | null; question: QuestionId }) => {
+      const asked = inputs.questions.find((each) => each.id === question);
+      const reviewsChip = reviewsBatch(inputs.workspace);
+      if (asked !== undefined && reviewsChip !== null && onlyOnTheDesk(asked)) {
+        chooseChip(reviewsChip);
+      }
       if (item !== null) {
         select(item);
       }
@@ -349,7 +358,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         showCard.current = { question, selected: item ?? selectedId };
       }
     },
-    [select, selectedId],
+    [select, selectedId, inputs, chooseChip],
   );
   useNotificationClicks(shell, snapshot ? inputs : null, openFromNotification);
 
@@ -423,8 +432,11 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const focus = focusOf(queue, onDesk ? (selectedId as ItemId | null) : (selected?.id ?? null));
   const queued = new Set(queue.filter((question) => question !== focus).map((question) => question.id));
   const columnQuestions = chipQuestions.filter((question) => !queued.has(question.id));
+  // On the desk every card under the chip is a review item's, or of no Item: a taken-over review item keeps a hive cell, but
+  // the desk selects none, so its cards show as every review item's do, and Needs you counts what the column shows.
+  const columnItems = onDesk ? new Set([...board].filter((id) => !reviewItems.has(id))) : board;
   const { shown, elsewhere } = questionsFor(columnQuestions, {
-    itemIds: board,
+    itemIds: columnItems,
     selectedItemId: selected?.id ?? null,
     batches,
     focusId: focus?.id ?? null,
@@ -472,8 +484,23 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     if (deskView?.laneCard) {
       openFromNotification({ item: null, question: deskView.laneCard });
     } else if (reviews !== null && deskView !== null) {
-      void batchChanges.change(reviews, { approveLane: true }, `Approve ${deskView.approve}`);
+      const batch = reviews;
+      lanePressed.current = batch;
+      void batchChanges.change(batch, { approveLane: true }, `Approve ${deskView.approve}`).then((sent) => {
+        // A press that asked no card must not hand the focus to a card another device asks later.
+        if (!sent && lanePressed.current === batch) {
+          lanePressed.current = null;
+        }
+      });
     }
+  }
+  /** Whether this page's APPROVE n asked the lane card `question`: true once, so the card takes the focus only then. */
+  function claimLaneFocus(question: StoredQuestion): boolean {
+    const asked = lanePressed.current !== null && laneCardBatch(question) === lanePressed.current;
+    if (asked) {
+      lanePressed.current = null;
+    }
+    return asked;
   }
   // The batch whose menu shows under the chips: a live or done batch's (a closed batch's shows in the right column).
   const batchMenu = batchOpened?.part === "menu" ? (batchList.find((entry) => entry.id === batchOpened.batch && entry.word !== "closed") ?? null) : null;
@@ -845,6 +872,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                       send={store.send}
                       now={clock.now}
                       onAnswered={() => answered(question.id)}
+                      claimFocus={() => claimLaneFocus(question)}
                       onClarified={noted}
                       onNotice={setNotice}
                       onOpenSetup={openSetup}

@@ -6394,9 +6394,11 @@ function deskBoardR4() {
       ]),
     },
     views: <Record<string, Partial<ReviewItemView>>>{
-      ...Object.fromEntries([...answered, deep, router, ...rest].map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, approvesByItself: false, sending: false } }])),
+      ...Object.fromEntries([deep, router, ...rest].map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, approvesByItself: false, sending: false } }])),
+      // The engine's `answered`: the user answered each of these rows' rounds.
+      ...Object.fromEntries(answered.map(({ repo, n }) => [deskId(repo, n), { answered: true, lane: { inLane: false, approvesByItself: false, sending: false } }])),
       [deskId("acme/web-app", 507)]: { lane: { inLane: false, hold: "majorBump", approvesByItself: false, sending: false } },
-      [deskId("acme/engine-core", 324)]: { waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } },
+      [deskId("acme/engine-core", 324)]: { answered: true, waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } },
       ...Object.fromEntries(rest.map(({ repo, n }) => [deskId(repo, n), { lane: { inLane: false, hold: "notABumpOrDocsOrTests", approvesByItself: false, sending: false } }])),
     },
   };

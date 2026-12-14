@@ -486,7 +486,7 @@ export function storedItem(id: string, fields: Partial<Item> = {}): StoredItem {
  * cards (the drafts and the memory). Every write is taken (`ok`). Returns the card and, as they come, the docs it wrote
  * and the texts it put on the clipboard.
  */
-export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number, more: Pick<QuestionCardProps, "queue"> = {}) {
+export function renderQuestionCard(question: StoredQuestion, forItem: StoredItem | undefined, now: number, more: Pick<QuestionCardProps, "queue" | "claimFocus"> & Partial<Pick<QuestionCardProps, "onAnswered">> = {}) {
   const docs: InboxDoc[] = [];
   const copied: string[] = [];
   const send = (request: Request): Promise<Reply> => {

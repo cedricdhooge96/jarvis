@@ -9,7 +9,7 @@ import type { MotionStore } from "../store/motion";
 import type { PageEnvironment } from "../store/pump";
 import type { HudStore } from "../store/store";
 import { App } from "./App";
-import { FIXTURE_NAMES } from "../transport/fixture";
+import { FIXTURE_NAMES, loadFixture } from "../transport/fixture";
 import {
   fakeShell,
   manualClock,
@@ -278,6 +278,8 @@ describe("the desk", () => {
     const column = document.querySelector<HTMLElement>("[data-part=question]")!;
     const card = await within(column).findByTestId("question-b7-approve-1");
     expect(within(card).getByText("acme/api #482 Bump spring-boot from 3.4 to 3.5")).toBeTruthy();
+    // This page's press asked it: the focus opens on Back.
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Back · Esc" })));
     // A second press while the card is open brings it up and sends nothing. The fake engine keeps only the newest taken
     // `batchSettings` doc of a batch, as the engine's slice does, so the doc's id says whether a second one went.
     const approveDocs = () => app.transport.inbox().filter((entry) => entry.kind === "batchSettings" && entry.approveLane === true).map((entry) => entry.id);
@@ -288,6 +290,39 @@ describe("the desk", () => {
     fireEvent.keyDown(within(card).getByRole("button", { name: "Back · Esc" }), { key: "Escape" });
     await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "answer" && entry.question === "b7-approve-1" && entry.answer === "Back")).toBe(true));
     await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());
+  });
+
+  // Final review F9: a taken-over item keeps a hive cell, so its cards were hidden on the desk while Needs you counted them.
+  test("a taken-over item's open card shows on the desk and its row brings it up", async () => {
+    const fixture = loadFixture("reviews");
+    const taken = fixture.hud.items["acme-api-482"]!;
+    taken.requestedReview = { ...taken.requestedReview!, takenOver: { at: fixture.now, head: taken.requestedReview!.head } };
+    taken.worker = { state: "working", port: 3482 };
+    delete fixture.hud.questions["review-acme-api-482-4f1c2a9b7e3d"];
+    fixture.hud.questions["acme-api-482-1"] = { kind: "choice", item: "acme-api-482", question: "Which mapper option?", recommended: null, evidence: "", options: ["Keep", "Drop"], draft: null, askedAt: fixture.now };
+    mountApp({ fixture });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^Reviews/ }));
+    const desk = await screen.findByRole("region", { name: "Review desk" });
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-acme-api-482-1")).toBeTruthy());
+    fireEvent.click(within(desk).getByRole("button", { name: /^After your answer/ }));
+    // The row has a press of its own: its Worker's card.
+    fireEvent.click(within(desk).getByRole("button", { name: "Show the card of api #482" }));
+    expect(within(column).getByTestId("question-acme-api-482-1")).toBeTruthy();
+  });
+
+  // Final review F10: a Review card shows only under the Reviews chip, so its notification's click switches to it.
+  test("a Review card's notification click under All switches to the Reviews chip and opens the card", async () => {
+    const app = mountApp({ fixture: "reviews" });
+    await screen.findByTestId("hive");
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-part=batch-chips]")!).getByRole("radio", { name: /^All/ }));
+
+    act(() => app.shellFake.click("review-acme-api-497-4f1c2a9b7e3d"));
+
+    expect(await screen.findByRole("region", { name: "Review desk" })).toBeTruthy();
+    const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+    await waitFor(() => expect(within(column).getByTestId("question-review-acme-api-497-4f1c2a9b7e3d")).toBeTruthy());
   });
 
   test("under another chip, Open cards on names the Review cards it holds back", async () => {

@@ -259,6 +259,27 @@ test("run qa sends its command", async () => {
   });
 });
 
+// Final review F11: a command is no answer. Jarvis speaks no "Noted" for it, and the focus does not jump to the card's row later.
+test("deep review, run qa and skip are commands, not answers", async () => {
+  await atWindow(DESKTOP_WINDOW, async () => {
+    let answered = 0;
+    const { card, docs } = renderQuestionCard(question(), withDeep(READY), NOW, { onAnswered: () => (answered += 1) });
+    fireEvent.click(within(card).getByRole("button", { name: "Run QA" }));
+    await waitFor(() => expect(docs).toHaveLength(1));
+    fireEvent.click(within(card).getByRole("button", { name: /^Skip: ends the item/ }));
+    await waitFor(() => expect(docs).toHaveLength(2));
+    expect(answered).toBe(0);
+  });
+  await atWindow(DESKTOP_WINDOW, async () => {
+    unmountAll();
+    let answered = 0;
+    const { card, docs } = renderQuestionCard(question(), withDeep(undefined), NOW, { onAnswered: () => (answered += 1) });
+    fireEvent.click(within(card).getByRole("button", { name: "Deep review" }));
+    await waitFor(() => expect(docs).toHaveLength(1));
+    expect(answered).toBe(0);
+  });
+});
+
 test("a stale draft makes deep review the gold answer", async () => {
   await atWindow(DESKTOP_WINDOW, async () => {
     const { card, docs } = renderQuestionCard(question(), withDeep(READY, { stale: true, head: MOVED }), NOW);

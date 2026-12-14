@@ -115,8 +115,9 @@ export function ReviewCard(props: ReviewCardProps) {
     sendAnswer(view.answer, question.unsent?.event === view.answer ? question.unsent.body : "");
   }
 
-  const deepReview = () => void reply("Deep review", () => inboxCommand("deepReview", question.item, now()));
-  const runQa = () => void reply("Run QA", () => inboxCommand("deepReviewQa", question.item, now()));
+  // Commands, not answers (as QaCard's): no "Noted", and no focus moved to the card's row when the card closes later.
+  const deepReview = () => void reply("Deep review", () => inboxCommand("deepReview", question.item, now()), () => {});
+  const runQa = () => void reply("Run QA", () => inboxCommand("deepReviewQa", question.item, now()), () => {});
   function dropThread(index: number) {
     drafts.set(droppedKey(question), [...dropped, index].join(","));
     if (editingThread === index) {
@@ -350,7 +351,7 @@ export function ReviewCard(props: ReviewCardProps) {
               size="compact"
               aria-label="Skip: ends the item, writes nothing"
               disabled={isLocked || question.item === null}
-              onClick={() => void reply("Skip", () => inboxCommand("skip", question.item, now()))}
+              onClick={() => void reply("Skip", () => inboxCommand("skip", question.item, now()), () => {})}
             >
               Skip
             </Button>

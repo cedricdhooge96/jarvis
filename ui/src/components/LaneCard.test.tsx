@@ -46,9 +46,30 @@ test("the card lists every row", async () => {
   });
 });
 
+/** This HUD's APPROVE n press asked the card: it takes the focus once. */
+const pressedHere = { claimFocus: () => true };
+
+// Final review F12: another tab or a paired device asked the card, or the user came back to the Reviews chip. A text
+// field the user types in keeps the focus, so a Space or an Enter never answers a card the user did not read.
+test("a card this page's press did not ask leaves the focus where it is", async () => {
+  await atWindow(DESKTOP_WINDOW, async () => {
+    const typing = document.createElement("textarea");
+    document.body.append(typing);
+    try {
+      typing.focus();
+      const { card } = renderQuestionCard(question(), undefined, NOW, { claimFocus: () => false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(typing);
+      expect(within(card).getByRole("button", { name: "Back · Esc" })).toBeTruthy();
+    } finally {
+      typing.remove();
+    }
+  });
+});
+
 test("the focus opens on back", async () => {
   await atWindow(DESKTOP_WINDOW, async () => {
-    const { card } = renderQuestionCard(question(), undefined, NOW);
+    const { card } = renderQuestionCard(question(), undefined, NOW, pressedHere);
     await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Back · Esc" })));
     expect(within(card).getByRole("button", { name: "Confirm 3 · Enter" })).toBeTruthy();
   });
@@ -56,7 +77,7 @@ test("the focus opens on back", async () => {
 
 test("enter twice on open does not confirm", async () => {
   await atWindow(DESKTOP_WINDOW, async () => {
-    const { card, docs } = renderQuestionCard(question(), undefined, NOW);
+    const { card, docs } = renderQuestionCard(question(), undefined, NOW, pressedHere);
     await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Back · Esc" })));
     await userEvent.keyboard("{Enter}{Enter}");
     await waitFor(() => expect(docs.length).toBeGreaterThan(0));
@@ -66,7 +87,7 @@ test("enter twice on open does not confirm", async () => {
 
 test("escape presses back", async () => {
   await atWindow(DESKTOP_WINDOW, async () => {
-    const { card, docs } = renderQuestionCard(question(), undefined, NOW);
+    const { card, docs } = renderQuestionCard(question(), undefined, NOW, pressedHere);
     await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Back · Esc" })));
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(answersOf(docs)).toEqual(["Back"]));

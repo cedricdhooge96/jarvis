@@ -91,6 +91,11 @@ export type QuestionCardProps = {
   now(): number;
   /** The reply went through. */
   onAnswered(): void;
+  /**
+   * Whether this page's own press asked the card, true once: APPROVE n's confirm card takes the focus only then, never
+   * when another tab or device asked it, or when it shows again. None: it never takes the focus.
+   */
+  claimFocus?: () => boolean;
   /** "I need to clarify" went through: the card stays, waiting for the user. */
   onClarified(): void;
   onNotice(text: string | null): void;

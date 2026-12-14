@@ -16,7 +16,7 @@ export type LaneCardProps = QuestionCardProps & { question: StoredQuestion & Lan
  * never approve a set the user did not read. Each press answers with the engine's own option word for word; the card
  * takes no free answer and no clarify (the engine refuses both). Closed, it says the answer and how the confirm ended.
  */
-export function LaneCard({ question, startFacts, isEntering, answering, writable, send, now, onAnswered, onNotice }: LaneCardProps) {
+export function LaneCard({ question, startFacts, isEntering, answering, writable, send, now, onAnswered, onNotice, claimFocus }: LaneCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
   const batch = laneCardBatch(question);
   const card = laneCard(question, (batch === null ? undefined : startFacts?.batches?.[batch]?.name) ?? "Reviews");
@@ -25,11 +25,14 @@ export function LaneCard({ question, startFacts, isEntering, answering, writable
   const back = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
+    // Only after this page's APPROVE n press: a card another device asked, or one shown again, would take the focus from
+    // a field the user types in, and their next Space or Enter would answer a card they never read.
+    if (isOpen && claimFocus?.() === true) {
       // The card mostly opens from a mouse press of APPROVE n, after which a browser shows no ring on a focus by script:
       // the ring is what tells the user that Enter presses Back (board R.7).
       back.current?.focus({ focusVisible: true });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the press is claimed once, when the card opens
   }, [isOpen]);
 
   const answer = (words: string) => void reply(words, () => inboxAnswer(question, words, [], now()));

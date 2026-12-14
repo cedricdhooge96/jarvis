@@ -146,9 +146,9 @@ describe("desk", () => {
   it("an answered row shows its words (WAITING FOR · @login, WAITING FOR · CI, MERGE?, MERGED)", () => {
     const verdict = (event: "approve" | "requestChanges") => ({ event, commit: HEAD });
     const items = [
-      item(1, bump({ author: "teammate-a", verdict: verdict("requestChanges") }), view({ waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } })),
-      item(2, bump({ verdict: verdict("approve"), approvedHead: HEAD }), view()),
-      item(3, bump({ verdict: verdict("approve"), approvedHead: HEAD }), view()),
+      item(1, bump({ author: "teammate-a", verdict: verdict("requestChanges") }), view({ answered: true, waitsFor: "teammate-a", lane: { inLane: false, approvesByItself: false, sending: false } })),
+      item(2, bump({ verdict: verdict("approve"), approvedHead: HEAD }), view({ answered: true })),
+      item(3, bump({ verdict: verdict("approve"), approvedHead: HEAD }), view({ answered: true })),
       item(4, bump({ verdict: verdict("approve"), approvedHead: HEAD }), view({ lane: undefined }), { class: "done" }),
     ];
     const cells = cellsOf([
@@ -169,7 +169,7 @@ describe("desk", () => {
   });
 
   it("answered rows go by who acts: Jarvis, another, you, then the merged ones", () => {
-    const answered = (n: number) => item(n, bump({ verdict: { event: "approve", commit: HEAD }, approvedHead: HEAD, createdAt: `2026-12-0${n}T00:00:00Z` }), view());
+    const answered = (n: number) => item(n, bump({ verdict: { event: "approve", commit: HEAD }, approvedHead: HEAD, createdAt: `2026-12-0${n}T00:00:00Z` }), view({ answered: true }));
     const cells = cellsOf([
       [1, state("MERGED")],
       [2, state("MERGE?")],
@@ -177,6 +177,13 @@ describe("desk", () => {
       [4, state("WORKING", "FIXING")],
     ]);
     expect(desk([1, 2, 3, 4].map(answered), [], "b7", cells).answered.map((row) => row.word?.word)).toEqual(["WORKING", "WAITING FOR", "MERGE?", "MERGED"]);
+  });
+
+  it("a new request round at the same head is one at a time until the engine says it is answered", () => {
+    // Final review F6: the author asked again with no push. The verdict still names the head, but the engine asks a new card.
+    const asked = bump({ verdict: { event: "requestChanges", commit: HEAD } });
+    expect(desk([item(1, asked, view())], [card(1)], "b7", new Map()).oneAtATime).toHaveLength(1);
+    expect(desk([item(1, asked, view({ answered: true }))], [], "b7", new Map()).answered).toHaveLength(1);
   });
 
   it("a verdict of an older head does not answer the row Start opened again", () => {

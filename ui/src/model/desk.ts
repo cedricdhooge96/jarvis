@@ -167,11 +167,6 @@ function sentence(line: string): string {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
-/** Whether the user answered the row's round: taken over, waiting for its author, or the user's review of its head. */
-function isAnswered(requested: RequestedReview, view: ReviewItemView | undefined): boolean {
-  return requested.takenOver !== undefined || view?.waitsFor !== undefined || requested.verdict?.commit === requested.head || requested.approvedHead === requested.head;
-}
-
 /** The part a row is in, or null for none: an ended row only after the user's answer, a merged one; a skip ends it unseen. */
 function partOf(item: DeskItem, requested: RequestedReview): "lane" | "oneAtATime" | "answered" | null {
   const view = item.review;
@@ -190,7 +185,8 @@ function partOf(item: DeskItem, requested: RequestedReview): "lane" | "oneAtATim
   if (view.lane?.inLane === true) {
     return "lane";
   }
-  return isAnswered(requested, view) ? "answered" : "oneAtATime";
+  // The engine's round: a verdict of the head does not answer a new request round at that head.
+  return view.answered === true ? "answered" : "oneAtATime";
 }
 
 /** The words after a one-at-a-time or answered row's hold: what it waits on now. */
@@ -258,6 +254,8 @@ function rowOf(item: DeskItem, requested: RequestedReview, part: "lane" | "oneAt
  */
 export function desk(items: readonly DeskItem[], questions: readonly DeskQuestion[], batch: BatchId | null, cells: ReadonlyMap<ItemId, CellState>): DeskView {
   const cards = new Map(questions.filter((question) => question.kind === "review" && awaits(question) && question.item !== null).map((question) => [question.item as ItemId, question]));
+  // A taken-over row has no Review card: its Worker's QUESTION, PERMISSION or MERGE? is the card its press brings up.
+  const workerCards = new Map(questions.filter((question) => question.kind !== "review" && awaits(question) && question.item !== null).toReversed().map((question) => [question.item as ItemId, question]));
   const parts: Record<"lane" | "oneAtATime" | "answered", DeskRow[]> = { lane: [], oneAtATime: [], answered: [] };
   const rows = items
     .flatMap((item) => (item.batch === batch && item.requestedReview !== undefined ? [{ item, requested: item.requestedReview }] : []))
@@ -271,7 +269,8 @@ export function desk(items: readonly DeskItem[], questions: readonly DeskQuestio
     if (part !== "answered" && item.review?.reading === true) {
       reading += 1;
     }
-    parts[part].push(rowOf(item, requested, part, cards.get(item.id), cells.get(item.id)));
+    const card = requested.takenOver === undefined ? cards.get(item.id) : workerCards.get(item.id);
+    parts[part].push(rowOf(item, requested, part, card, cells.get(item.id)));
   }
   // Board R.4: the answered rows by who acts now, Jarvis first, then another person or CI, then you, then the merged ones.
   parts.answered.sort((left, right) => ANSWERED_ORDER.indexOf(left.word?.look ?? "idle") - ANSWERED_ORDER.indexOf(right.word?.look ?? "idle"));

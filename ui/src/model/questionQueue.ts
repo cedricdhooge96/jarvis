@@ -95,8 +95,7 @@ export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"
     reviewItems = NO_ITEMS,
   }: { shown: ChipValue; cells: ReadonlySet<ItemId>; board: ReadonlySet<ItemId>; reviews?: BatchId | null; reviewItems?: ReadonlySet<ItemId> },
 ): Q[] {
-  // Board R.7: APPROVE n's confirm card belongs to the desk, as a Review card does.
-  const ofDesk = (question: Q) => question.kind === "review" || laneCardBatch(question) !== null;
+  const ofDesk = (question: Q) => onlyOnTheDesk(question);
   const others = questions.filter((question) => !ofDesk(question));
   if (shown === ALL) {
     return others;
@@ -109,6 +108,14 @@ export function questionsUnderChip<Q extends Pick<Queued, "id" | "kind" | "item"
 }
 
 const NO_ITEMS: ReadonlySet<ItemId> = new Set();
+
+/**
+ * Whether `question` shows only under the Reviews chip: a Review card, or APPROVE n's confirm card (board R.7), which
+ * belongs to the desk as a Review card does. A click on its notification switches to that chip first.
+ */
+export function onlyOnTheDesk(question: Pick<Queued, "id" | "kind" | "item">): boolean {
+  return question.kind === "review" || laneCardBatch(question) !== null;
+}
 
 /** Whether a Question that is no Review card shows under a batch's chip. */
 function underBatch<Q extends Pick<Queued, "id" | "kind" | "item"> & { batch?: BatchId | null }>(

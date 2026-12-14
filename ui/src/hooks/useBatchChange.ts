@@ -10,7 +10,8 @@ export type BatchFields = { newItems?: NewItems; close?: boolean; dropQuestions?
 
 export type BatchChange = {
   /** Sends one `batchSettings` doc for `batch` (`what` names it in a failure's notice); one at a time per batch. */
-  change(batch: BatchId, fields: BatchFields, what: string): Promise<void>;
+  /** Sends the change; whether it went through. */
+  change(batch: BatchId, fields: BatchFields, what: string): Promise<boolean>;
   /** Whether a change of `batch` is on its way: its controls are locked. */
   busy(batch: BatchId): boolean;
 };
@@ -37,13 +38,14 @@ export function useBatchChange({
   const change = useCallback(
     async (batch: BatchId, fields: BatchFields, what: string) => {
       if (!writable || !lock.start(batch)) {
-        return;
+        return false;
       }
       const sent = await sendDoc(send, inboxBatchSettings(batch, fields, now()), what, onNotice);
       lock.finish(batch);
       if (sent) {
         onSent();
       }
+      return sent;
     },
     [writable, lock, send, now, onNotice, onSent],
   );
