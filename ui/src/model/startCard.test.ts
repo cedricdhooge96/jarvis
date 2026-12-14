@@ -388,3 +388,56 @@ describe("rateCardOf", () => {
     expect(rateCardOf({ ...rate, id: "b4-1" } as StoredQuestion, { batches: {} })).toBeNull();
   });
 });
+
+/** A review item's row on the Reviews start card, as the engine's `review_start::row` writes it. */
+const reviewRow = (n: number, title: string): StartRow => ({
+  ...row(n, { title, flows: [], tier: null, host: null, size: null, risk: null, startsNow: false }),
+  item: `acme-api-${n}`,
+  flow: "review-request",
+  review: true,
+});
+
+const reviewItem = (n: number, author: string): [ItemId, Item] => [
+  `acme-api-${n}`,
+  { ...item, repo: "acme/api", n, worker: null, pr: null, batch: "b7", requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: "2026-12-14T08:00:00Z", head: "a".repeat(40), base: "main", draft: false } } as Item,
+];
+
+const reviewsFacts = facts({
+  items: new Map([reviewItem(482, "dependabot[bot]"), reviewItem(497, "teammate-a")]),
+  batches: { b7: { ...batch, id: "b7", name: "Reviews", source: { type: "reviews" }, repos: ["acme/api"] } },
+});
+
+const reviewsCard = (note: string | null) =>
+  ({ ...sample, id: "b7-1", batch: "b7", item: null, rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5"), reviewRow(497, "Validate the import header")], note, status: "open" }) as StoredQuestion;
+
+describe("the Reviews start card (board R.2)", () => {
+  test("a review row counts as a read, not a start", () => {
+    const view = startCardOf(reviewsCard("2 new: 2 quick reads"), { ...reviewsFacts, plansFirst: new Set(["acme-api-482"]) })!;
+
+    expect(view).toMatchObject({ shape: "batch", reads: true, head: "START? · BATCH Reviews · 2 PRS", title: "Read these 2 PRs?", counted: 2 });
+    // Start reads each PR and starts no Worker: no planner either, and the footer counts reads, not starts or waits.
+    expect(view.rows.map((each) => each.plansFirst)).toEqual([false, false]);
+    expect(startFooter(view, reviewsFacts)).toBe("2 reads");
+    // Start selected leaves rows out as on any start card; no row carries a chip pick.
+    expect(startAnswer(reviewsCard(null), view, "start-selected", new Set(["acme-api-497"]), new Map(), 0)).toMatchObject({ answer: "Start", leftOut: ["acme-api-497"] });
+  });
+
+  test("a review row shows no tier and no machine", () => {
+    const [bump, header] = startCardOf(reviewsCard(null), reviewsFacts)!.rows;
+
+    // Board R.2: the PR by its repository's name and number, its author (a bot's without `[bot]`), no chip to change.
+    expect(bump).toMatchObject({ number: "api #482", author: "dependabot", review: true, tiers: [], hosts: [], flows: [], tierWords: null, sizeRisk: null });
+    expect(header).toMatchObject({ number: "api #497", author: "teammate-a" });
+  });
+
+  test("one PR reads in the singular", () => {
+    const view = startCardOf({ ...reviewsCard(null), rows: [reviewRow(482, "Bump")] } as StoredQuestion, reviewsFacts)!;
+
+    expect(view).toMatchObject({ head: "START? · BATCH Reviews · 1 PR", title: "Read this PR?" });
+    expect(startFooter(view, reviewsFacts)).toBe("1 read");
+  });
+
+  test("a batch's card of Items reads no PRs", () => {
+    expect(startCardOf(card([row(102)]), facts())).toMatchObject({ reads: false });
+  });
+});

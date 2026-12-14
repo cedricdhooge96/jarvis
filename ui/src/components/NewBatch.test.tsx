@@ -25,6 +25,7 @@ const SEED = seeded({
   repos: { "acme/demo": CONNECTED },
   issues: { "acme/demo": DEMO_ISSUES },
   boards: { "acme/6": { iteration: 12, items: 6, views: { "3": 4 } } },
+  reviewRequests: 27,
 });
 
 const dialog = () => document.querySelector<HTMLDialogElement>("[data-part=new-batch-dialog]")!;
@@ -46,7 +47,7 @@ async function openNewBatch() {
   await waitFor(() => expect(dialog().open).toBe(true));
 }
 
-test("five_sources_as_board_4_3", async () => {
+test("the six sources of boards 4.3 and R.1", async () => {
   mountApp({ fixture: SEED });
   await openNewBatch();
   expect(within(dialog()).getByRole("heading").textContent).toBe("New batch");
@@ -57,6 +58,7 @@ test("five_sources_as_board_4_3", async () => {
     "Label or milestoneOpen issues with a label or milestone",
     "Board viewA saved view, with a filter",
     "Hand-pickedA list of issues",
+    "PRs that request my reviewOpen PRs that ask you or your teams for a review",
   ]);
   // Board 4.3 opens on the epic: its field asks for one.
   expect(within(cards).getByRole("radio", { checked: true }).textContent).toContain("Epic, start to end");
@@ -69,6 +71,40 @@ test("five_sources_as_board_4_3", async () => {
   await userEvent.keyboard("{ArrowRight}");
   expect(within(cards).getByRole("radio", { checked: true }).textContent).toContain("Hand-picked");
   expect(sourceField().labels?.[0]?.textContent).toBe("Issues");
+});
+
+describe("the Reviews source card (board R.1)", () => {
+  test("the New batch lists PRs that request my review", async () => {
+    const app = mountApp({ fixture: SEED });
+    await openNewBatch();
+    await userEvent.click(within(dialog()).getByRole("radio", { name: /^PRs that request my review/ }));
+
+    // The search is the user's own requests: no line to type, and Jarvis reads it at once.
+    expect(within(dialog()).getAllByRole("textbox").map((field) => field.getAttribute("name"))).toEqual(["name"]);
+    await waitFor(() => expect(readBack().textContent).toBe("Understood27 PRs request your review"));
+    expect(previews(app.transport.sent)).toEqual([expect.objectContaining({ source: { type: "reviews" } })]);
+    expect(dialog().querySelector("[data-part=reviews-terms]")?.textContent).toBe(
+      "A draft PR gets no row until it is marked ready. GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.",
+    );
+    expect(nameField().value).toBe("Reviews");
+
+    await userEvent.click(create());
+    await waitFor(() => expect(newBatchDocs(app.transport.sent)).toHaveLength(1));
+    expect(newBatchDocs(app.transport.sent)[0]).toMatchObject({ source: { type: "reviews" }, name: "Reviews", newItems: "ask" });
+  });
+
+  test("the source card is gone while a Reviews batch is open", async () => {
+    const fixture = structuredClone(SEED);
+    fixture.hud.workspace.batches = {
+      b7: { id: "b7", name: "Reviews", mark: "R", source: { type: "reviews" }, iteration: null, state: "open", newItems: "ask", repos: [], beganAt: FIXED_NOW - 60_000 },
+    };
+    mountApp({ fixture });
+    await openNewBatch();
+
+    const cards = within(dialog()).getByRole("radiogroup", { name: "Source" });
+    expect(within(cards).getAllByRole("radio")).toHaveLength(5);
+    expect(within(cards).queryByRole("radio", { name: /^PRs that request my review/ })).toBeNull();
+  });
 });
 
 describe("the source's line", () => {

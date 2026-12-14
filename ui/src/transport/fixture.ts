@@ -122,6 +122,8 @@ export type StripFixture = Fixture & {
   strips?: Record<string, StepStrip>;
   issues?: Record<string, FixtureIssue[]>;
   boards?: Record<string, FixtureBoard>;
+  /** How many open PRs, not drafts, request the user's review: what the Reviews source's `source.preview` counts. */
+  reviewRequests?: number;
   reports?: Record<string, ReportFacts>;
   /** "What holds work now" (board 5.16): the engine derives it (`holds_now`, P3 Task 7); a fixture says which Items are held, and why. */
   holds?: HoldLine[];
@@ -411,6 +413,8 @@ export class FixtureTransport implements Transport {
   #issues: Record<string, FixtureIssue[]>;
   /** The project boards `source.preview` reads, by `owner/number`: the fixture's. */
   #boards: Record<string, FixtureBoard>;
+  /** How many open PRs request the user's review, for the Reviews source's preview: the fixture's, or a driver's. */
+  #reviewRequests: number;
   /** The facts of each batch's report the Items do not give, by batch: the fixture's (`reports`). */
   readonly #reportFacts: Record<string, ReportFacts>;
   /**
@@ -436,6 +440,7 @@ export class FixtureTransport implements Transport {
     this.#flows = structuredClone(fixture.flows ?? flowViewsOf(fixture.inbox));
     this.#issues = structuredClone(fixture.issues ?? {});
     this.#boards = structuredClone(fixture.boards ?? {});
+    this.#reviewRequests = fixture.reviewRequests ?? 0;
     this.#reportFacts = structuredClone(fixture.reports ?? {});
     this.#holds = fixture.holds === undefined ? null : structuredClone(fixture.holds);
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
@@ -611,6 +616,11 @@ export class FixtureTransport implements Transport {
   /** The project boards `source.preview` reads from now on, by `owner/number` (GitHub's, a read: nothing commits). */
   setBoards(boards: Record<string, FixtureBoard>): void {
     this.#boards = structuredClone(boards);
+  }
+
+  /** How many open PRs request the user's review from now on (GitHub's search, a read: nothing commits). */
+  setReviewRequests(count: number): void {
+    this.#reviewRequests = count;
   }
 
   /** Sets the Items whose start is in flight (a start's row showed: it leaves the set), as the engine says it, at a new rev. */
@@ -912,8 +922,8 @@ export class FixtureTransport implements Transport {
         return read(repo === null ? issues : `${issues} in ${repo}`, source.refs.length, repo);
       }
       case "reviews":
-        // The fake serves no review search until the engine reads one (Review desk Task 3c).
-        return read("0 PRs request your review", 0);
+        // The engine's `pick::reviews_words`.
+        return read(this.#reviewRequests === 1 ? "1 PR requests your review" : `${this.#reviewRequests} PRs request your review`, this.#reviewRequests);
     }
   }
 

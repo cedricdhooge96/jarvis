@@ -2499,6 +2499,17 @@ const EPIC_ISSUES = [
 const BOARDS = { "acme/6": { iteration: 12, items: 6, views: { "3": 4 } } };
 
 /** Each source card of board 4.3, a line for its field, and what Jarvis understood of it (the fake engine's preview). */
+/** The Review desk's Reviews batch `b7` (board R.1): the open PRs that request the user's review. */
+const REVIEWS_BATCH = {
+  ...state.workspace.batches["b2"]!,
+  id: "b7",
+  name: "Reviews",
+  mark: "R",
+  source: { type: "reviews" },
+  repos: ["acme/api", "acme/web-app", "acme/engine-core", "acme/docs-site"],
+  beganAt: Date.parse("2026-10-30T09:58:00.000Z"),
+};
+
 const SOURCES = [
   { kind: "iteration", card: "My iteration", field: "Board", line: "acme/6", understood: "iteration 12 · 6 Items", name: "my iteration" },
   { kind: "epic", card: "Epic, start to end", field: "Epic", line: "acme/demo#40", understood: "epic #40 · 9 sub-issues in acme/demo", name: "epic #40" },
@@ -2535,6 +2546,7 @@ for (const viewport of PARITY_VIEWPORTS) {
         "Label or milestoneOpen issues with a label or milestone",
         "Board viewA saved view, with a filter",
         "Hand-pickedA list of issues",
+        "PRs that request my reviewOpen PRs that ask you or your teams for a review",
       ]);
       // Two abreast on every width, the picked one on the accent edge.
       const [first, second] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()];
@@ -2568,6 +2580,40 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(dialog.getByRole("button", { name: "Create batch" })).toBeDisabled();
       await calm(page);
       await checkAndSave(page, "New batch, not a source", `${shots}new-batch-not-a-source.png`, { part: dialog });
+    });
+
+    // The Review desk, board R.1: the sixth card has no line; its preview counts the open requests, no draft.
+    test("the Reviews source card: no line, the count of the open requests, the name Reviews", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setReviewRequests", 27);
+      await page.getByTestId("new-batch").click();
+      const dialog = page.locator("[data-part=new-batch-dialog]");
+      await expect(dialog).toHaveJSProperty("open", true);
+      const card = dialog.getByRole("radiogroup", { name: "Source" }).getByRole("radio", { name: /^PRs that request my review/ });
+      await card.click();
+      await expect(card).toHaveAttribute("aria-checked", "true");
+      await expect(card).toHaveCSS("border-top-color", CYAN);
+      await expect(dialog.getByRole("textbox")).toHaveCount(1);
+      const read = dialog.locator("[data-part=source-read]");
+      await expect(read).toHaveText("Understood27 PRs request your review");
+      await expect(read.getByText("Understood", { exact: true })).toHaveCSS("color", GREEN);
+      await expect(dialog.locator("[data-part=reviews-terms]")).toHaveText(
+        "A draft PR gets no row until it is marked ready. GitHub search review-requested:@me. It costs no tokens. Nothing reads a PR before Start.",
+      );
+      await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Reviews");
+      await expect(dialog.getByRole("button", { name: "Create batch" })).toBeEnabled();
+      await calm(page);
+      await checkAndSave(page, "New batch, the Reviews source", `${shots}new-batch-reviews.png`, { part: dialog });
+    });
+
+    test("the Reviews source card is gone while a Reviews batch is open", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { workspace: { batches: { b7: REVIEWS_BATCH } } });
+      await page.getByTestId("new-batch").click();
+      const dialog = page.locator("[data-part=new-batch-dialog]");
+      await expect(dialog).toHaveJSProperty("open", true);
+      await expect(dialog.getByRole("radiogroup", { name: "Source" }).getByRole("radio")).toHaveCount(5);
+      await expect(dialog.getByRole("radio", { name: /^PRs that request my review/ })).toHaveCount(0);
     });
   });
 }
@@ -2875,6 +2921,99 @@ for (const viewport of PARITY_VIEWPORTS) {
       await closed.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "an answered start card", `${shots}start-card-answered.png`, { part: closed });
+    });
+  });
+}
+
+/** A review item of the Reviews batch `b7` (the Review desk): the PR `n` of `repo` by `author`, never started. */
+const reviewItem = (repo: string, n: number, title: string, author: string) => ({
+  ...state.items["acme-demo-109"]!,
+  repo,
+  n,
+  title,
+  tldr: `${title}.`,
+  class: "in-review",
+  worker: null,
+  pr: null,
+  next: "",
+  history: {},
+  batch: "b7",
+  requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: START_ASKED, head: "a".repeat(40), base: "main", draft: false },
+});
+
+/** Board R.2's rows: the PR, its title and author, as the engine's `review_start::row` writes a read. */
+const REVIEW_ROWS = [
+  ["acme/api", 482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]"],
+  ["acme/web-app", 415, "Bump vite from 7.1 to 7.2", "dependabot[bot]"],
+  ["acme/engine-core", 233, "Bump serde to 1.0.217", "dependabot[bot]"],
+  ["acme/docs-site", 88, "Fix two broken links in the setup guide", "teammate-b"],
+  ["acme/engine-core", 324, "Add a timeout to the example runner", "teammate-a"],
+  ["acme/api", 497, "Validate the import header", "teammate-a"],
+] as const;
+
+/** The Reviews start card `b7-1` over board R.2's six PRs, with the engine's note (`review_start::note`). */
+const REVIEWS_PATCH = {
+  workspace: { batches: { b7: REVIEWS_BATCH } },
+  items: Object.fromEntries(REVIEW_ROWS.map(([repo, n, title, author]) => [`${repo.replace("/", "-")}-${n}`, reviewItem(repo, n, title, author)])),
+  questions: {
+    "b7-1": {
+      kind: "start",
+      batch: "b7",
+      item: null,
+      rows: REVIEW_ROWS.map(([repo, n, title]) => ({
+        ...startRow(n, title, { flows: [], tier: null, host: null, size: null, risk: null, flow: "review-request", review: true }),
+        item: `${repo.replace("/", "-")}-${n}`,
+      })),
+      note: "6 new: 2 reads kept, 2 by rule, 2 quick reads",
+      askedAt: START_ASKED,
+    },
+  },
+};
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 6b: board R.2.
+  test.describe(`the Reviews start card of board R.2 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("Read these 6 PRs?: the note above the rows, a row per PR with no tier and no machine, the reads counted", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", REVIEWS_PATCH);
+      const card = page.getByTestId("question-b7-1");
+      const grew = await showCard(page, "b7-1");
+      await expect(card.locator("> div").first()).toHaveText("START? · BATCH Reviews · 6 PRSacme/api · acme/web-app · acme/engine-core · acme/docs-site");
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText("Read these 6 PRs?");
+      // The rows stay in the column on a desktop too: four columns fit it.
+      await expect(card.getByRole("button", { name: "Open" })).toHaveCount(0);
+      const rows = card.locator("li[data-item]");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.locator("[data-part=number]")).toHaveText(["api #482", "web-app #415", "engine-core #233", "docs-site #88", "engine-core #324", "api #497"]);
+      if (!narrow) {
+        await expect(rows.locator("[data-part=author]")).toHaveText(["dependabot", "dependabot", "dependabot", "teammate-b", "teammate-a", "teammate-a"]);
+      }
+      await expect(card.locator("[data-part=flow], [data-part=model], [data-part=machine], [data-part=size]")).toHaveCount(0);
+      await expect(card.getByRole("combobox")).toHaveCount(0);
+      await expect(card.getByRole("switch")).toHaveCount(6);
+      const note = card.getByText("6 new: 2 reads kept, 2 by rule, 2 quick reads");
+      expect((await note.boundingBox())!.y).toBeLessThan((await rows.first().boundingBox())!.y);
+      await expect(card.getByText("6 reads", { exact: true })).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button")).toHaveText(["Start 6", "Start selected", "Not now"]);
+      for (const name of ["Start 6", "Start selected", "Not now"]) {
+        await expectOneLine(card.getByRole("button", { name, exact: true }));
+      }
+      await calm(page);
+      await checkAndSave(page, "the Reviews start card", `${shots}start-card-reviews.png`, { part: card });
+      await checkAndSave(page, "the Reviews start card over the HUD", `${shots}start-card-reviews-screen.png`);
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
     });
   });
 }

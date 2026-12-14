@@ -399,6 +399,82 @@ describe("a loose Item's start card (P3-B A, D5)", () => {
   });
 });
 
+/** A review item of the batch `run`, whose PR asks the user's review (the Review desk). */
+const reviewed = (n: number, title: string, author: string): [string, Item] => [
+  `acme-api-${n}`,
+  { ...SAMPLES.item, repo: "acme/api", n, title, class: "in-review", worker: null, pr: null, requestedReview: { author, authorIsBot: author.endsWith("[bot]"), createdAt: ASKED, head: "a".repeat(40), base: "main", draft: false } },
+];
+
+/** A review item's row, as the engine's `review_start::row` writes it: a read, no Tier, machine or flow chip. */
+const reviewRow = (n: number, title: string): StartRow => ({
+  ...row(n, title, { flows: [], tier: null, host: null, size: null, risk: null }),
+  item: `acme-api-${n}`,
+  flow: "review-request",
+  review: true,
+});
+
+/** Board R.2's card: two PRs that request the user's review, and the engine's note of their reads. */
+const REVIEWS_CARD: Question = {
+  kind: "start",
+  batch: "run",
+  item: null,
+  rows: [reviewRow(482, "Bump spring-boot from 3.4 to 3.5"), reviewRow(497, "Validate the import header")],
+  note: "2 new: 1 by rule, 1 quick read",
+  askedAt: ASKED,
+};
+
+async function mountReviews(): Promise<{ app: Mounted; card: HTMLElement }> {
+  const app = mountApp({ fixture: seeded({ items: Object.fromEntries([reviewed(482, "Bump spring-boot from 3.4 to 3.5", "dependabot[bot]"), reviewed(497, "Validate the import header", "teammate-a")]), questions: { "run-1": REVIEWS_CARD } }) });
+  return { app, card: await screen.findByTestId("question-run-1") };
+}
+
+describe("the Reviews start card (board R.2)", () => {
+  test("a review row counts as a read, not a start", async () => {
+    const { app, card } = await mountReviews();
+
+    expect(within(card).getByRole("heading").textContent).toBe("Read these 2 PRs?");
+    expect(within(card).getByText("2 reads")).toBeTruthy();
+    expect(within(card).queryByText(/start now|wait/)).toBeNull();
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Start 2", "Start selected", "Not now"]);
+    await userEvent.click(within(card).getByRole("switch", { name: "Leave out api #497" }));
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Start selected" })));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-1", answer: "Start", leftOut: ["acme-api-497"] });
+    expect(adds(app)[0]?.doc).not.toHaveProperty("rows");
+  });
+
+  test("a review row shows no tier and no machine", async () => {
+    const { card } = await mountReviews();
+    const [bump, header] = rowsOf(card);
+
+    expect(bump?.querySelector("[data-part=number]")?.textContent).toBe("api #482");
+    expect(header?.querySelector("[data-part=title]")?.textContent).toBe("Validate the import header");
+    for (const part of ["flow", "model", "machine", "size"]) {
+      expect(card.querySelector(`[data-part=${part}]`)).toBeNull();
+    }
+    expect(within(card).queryByRole("combobox")).toBeNull();
+  });
+
+  test("on a desktop the rows stay in the column, each with its author", async () => {
+    await resizeWindow(DESKTOP_WINDOW);
+    try {
+      const { card } = await mountReviews();
+      // Four columns fit the column: no Open, no wide card.
+      expect(within(card).queryByRole("button", { name: "Open" })).toBeNull();
+      expect(rowsOf(card).map((each) => each.querySelector("[data-part=author]")?.textContent)).toEqual(["dependabot", "teammate-a"]);
+    } finally {
+      await resizeWindow(PHONE_WINDOW);
+    }
+  });
+
+  test("the note is shown above the rows", async () => {
+    const { card } = await mountReviews();
+    const note = within(card).getByText("2 new: 1 by rule, 1 quick read");
+    const rows = within(card).getByRole("list", { name: "Start rows" });
+
+    expect(note.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("the rate card (board 4.5)", () => {
   test("the_rate_card_asks_rate_these_n: its options are buttons, Rate 10 first in gold (issue #13)", async () => {
     const rate: Question = {

@@ -59,6 +59,8 @@ export type DevHook = {
   setIssues(issues: Record<string, FixtureIssue[]>): void;
   /** The project boards `source.preview` reads, by `owner/number` (`FixtureTransport.setBoards`): New batch's preview reads them. */
   setBoards(boards: Record<string, FixtureBoard>): void;
+  /** How many open PRs request the user's review (`FixtureTransport.setReviewRequests`): the Reviews source's preview counts them. */
+  setReviewRequests(count: number): void;
   /** What holds work now, as the engine's `holds_now` derives it (`FixtureTransport.setHolds`): board 5.16's list reads it. */
   setHolds(holds: HoldLine[]): void;
   /** What the sweep found on each machine (`FixtureTransport.setResources`, bounded resources): board 3.13's panel reads it; null leaves it out. */
@@ -176,6 +178,7 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     take: (entries) => transport.take(entries),
     setIssues: (issues) => transport.setIssues(issues),
     setBoards: (boards) => transport.setBoards(boards),
+    setReviewRequests: (count) => transport.setReviewRequests(count),
     setHolds: (holds) => transport.setHolds(holds),
     setResources: (resources) => transport.setResources(resources),
     setCallHolds: (holds) => transport.setCallHolds(holds),

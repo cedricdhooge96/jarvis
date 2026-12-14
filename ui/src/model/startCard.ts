@@ -7,6 +7,8 @@
  * It replaced the gate's rows (`gate.ts`). Each card is dated by its own batch: an answered one shows until that
  * batch begins again, whatever other batch is newer. How many rows start now is the engine's `StartRow.startsNow`
  * (Ruling R22), and why a row waits its `StartRow.waits` (Ruling R34): the HUD forecasts nothing. A row marks a followed PR (`follows`) and an Item planned first.
+ * The Reviews start card (the Review desk, board R.2) is a batch's card whose rows are review items (`StartRow.review`):
+ * Start reads each PR and starts no Worker, so its rows have no flow, model or machine, and it counts reads.
  * Pure: no React, no transport.
  */
 import type { Batch } from "../protocol/generated/Batch";
@@ -83,7 +85,7 @@ function sizeRiskOf(size: Size | null | undefined, risk: Risk | null | undefined
 }
 
 /** What a row reads of its Item: its number and repository; an old gate's row also its Tier and rating. */
-export type StartItem = Pick<Item, "repo" | "n" | "title"> & Partial<Pick<Item, "tier" | "rating">>;
+export type StartItem = Pick<Item, "repo" | "n" | "title"> & Partial<Pick<Item, "tier" | "rating" | "requestedReview">>;
 
 /** What a start card reads beyond its Question. */
 export type StartFacts = {
@@ -161,6 +163,10 @@ export type StartRowView = {
   plansFirst: boolean;
   /** Who has its issue when the user is not among them (issue #12): another person's issue; none otherwise. */
   assignedTo: string[];
+  /** A review item's row (the Review desk): Start reads its PR, no Worker starts. */
+  review: boolean;
+  /** A review row's PR author, a bot's login without `[bot]` (board R.2); null on any other row. */
+  author: string | null;
 };
 
 /** A start card, as the user reads it. */
@@ -189,11 +195,18 @@ export type StartCardView = {
   assignees: string | null;
   /** How many counted rows are other people's issues. */
   others: number;
+  /** The Reviews start card (board R.2): every row is a read of a PR, none a start. */
+  reads: boolean;
 };
 
 /** "#102", or the id of an Item the board does not hold. */
 function numberOf(id: ItemId, item: StartItem | undefined): string {
   return item ? `#${item.n}` : id;
+}
+
+/** Board R.2's "api #482": a review card lists PRs of many repositories, so each names its own. */
+function prOf(id: ItemId, item: StartItem | undefined): string {
+  return item ? `${item.repo.split("/").at(-1) ?? item.repo} #${item.n}` : id;
 }
 
 /** The model chip's choices for a row of `repo` on `tier`: its floor to its ceiling, `tier` first when outside them. */
@@ -219,10 +232,11 @@ function rowView(row: StartRow, facts: StartFacts): StartRowView {
   const item = facts.items.get(row.item);
   const repo = item?.repo ?? null;
   const counted = row.inBatch === null;
-  const starts = counted && row.follows === null && !row.resumes;
+  const review = row.review === true;
+  const starts = counted && row.follows === null && !row.resumes && !review;
   return {
     item: row.item,
-    number: numberOf(row.item, item),
+    number: review ? prOf(row.item, item) : numberOf(row.item, item),
     title: row.title,
     flow: row.flows.find(([id]) => id === row.flow)?.[1] ?? row.flow,
     flowId: row.flow,
@@ -244,6 +258,8 @@ function rowView(row: StartRow, facts: StartFacts): StartRowView {
     usageAbove: row.usageAbove ?? null,
     plansFirst: starts && facts.plansFirst.has(row.item),
     assignedTo: row.assignedTo ?? [],
+    review,
+    author: review ? (item?.requestedReview?.author.replace(/\[bot\]$/, "") ?? null) : null,
   };
 }
 
@@ -277,12 +293,19 @@ function legacyRowView(id: ItemId, item: StartItem, facts: StartFacts): StartRow
     usageAbove: null,
     plansFirst: false,
     assignedTo: [],
+    review: false,
+    author: null,
   };
 }
 
 /** "9 ITEMS", "1 ITEM". */
 function itemCount(count: number): string {
   return `${count} ${count === 1 ? "ITEM" : "ITEMS"}`;
+}
+
+/** "27 PRS", "1 PR". */
+function prCount(count: number): string {
+  return `${count} ${count === 1 ? "PR" : "PRS"}`;
 }
 
 /** "Filter: all assignees": whose issues a batch's board source takes (issue #12); null for another source or no batch. */
@@ -305,17 +328,20 @@ function batchCard(rows: StartRowView[], batchId: BatchId | null, legacy: boolea
   const batch = batchId === null ? null : (facts.batches[batchId] ?? null);
   const counted = rows.filter((row) => row.inBatch === null).length;
   const repos = batch?.repos ?? [...new Set(rows.flatMap((row) => facts.items.get(row.item)?.repo ?? []))];
+  const reads = rows.length > 0 && rows.every((row) => row.review);
+  const what = reads ? { count: prCount(counted), title: counted === 1 ? "Read this PR?" : `Read these ${counted} PRs?` } : { count: itemCount(counted), title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?` };
   return {
     shape: "batch",
     legacy,
-    head: `START? · BATCH ${batch?.name ?? batchId ?? ""} · ${itemCount(counted)}`,
+    head: `START? · BATCH ${batch?.name ?? batchId ?? ""} · ${what.count}`,
     place: repos.join(" · "),
-    title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?`,
+    title: what.title,
     rows,
     counted,
     note,
     plan,
     ...assigneesLine(batch, rows),
+    reads,
   };
 }
 
@@ -343,6 +369,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
       note: question.note,
       plan: null,
       ...assigneesLine(null, rows),
+      reads: false,
     };
   }
   if (question.kind !== "confirm" || !isStartCard(question)) {
@@ -383,11 +410,16 @@ function roomWaits(waiting: readonly Pick<StartRowView, "waits" | "host">[], roo
  * one), how many follow their PR (nothing starts for one), and the agents at once of the machines the starts and the
  * rows waiting for a free agent are on ("1 starts now · 1 waits for a free agent · agents at once: 2 on WSL Ubuntu").
  * It follows neither the switches nor the chips, as the button it describes does not: a second rule here would
- * disagree with the dispatch. Null on a loose Item's card and on an old gate, whose rows name no machine.
+ * disagree with the dispatch. The Reviews start card's counts its reads ("27 reads", board R.2). Null on a loose Item's
+ * card and on an old gate, whose rows name no machine.
  */
 export function startFooter(view: StartCardView, facts: Pick<StartFacts, "hosts">): string | null {
   if (view.shape !== "batch" || view.legacy) {
     return null;
+  }
+  if (view.reads) {
+    // Board R.2: a read takes no agent place and waits on no machine, so the starts' words would all be false.
+    return verb(view.counted, "read", "reads");
   }
   const counted = view.rows.filter((row) => row.inBatch === null);
   const starts = counted.filter((row) => row.follows === null && !row.resumes);

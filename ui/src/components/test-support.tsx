@@ -393,6 +393,7 @@ export function seeded({
   strips,
   issues,
   boards,
+  reviewRequests,
   paused = null,
   holds,
   startsInFlight,
@@ -411,6 +412,8 @@ export function seeded({
   issues?: Record<string, FixtureIssue[]>;
   /** The project boards the fake engine's `source.preview` reads, by `owner/number`; none by default. */
   boards?: Record<string, FixtureBoard>;
+  /** How many open PRs request the user's review: the Reviews source's preview counts them; none by default. */
+  reviewRequests?: number;
   /** The workspace's pause (`workspace.paused`); not paused by default. */
   paused?: Paused | null;
   /** What holds work now (the snapshot's `holds`, board 5.16); none by default. */
@@ -425,7 +428,7 @@ export function seeded({
   // An Item is in the seeded batch (user-flow P3: a batch's Items carry its id), unless it names its own or there is none.
   const placed = batch === null ? items : Object.fromEntries(Object.entries(items).map(([id, entry]) => [id, entry.batch === undefined ? { ...entry, batch: "run" } : entry]));
   const hud: HudState = { workspace: { ...workspaceOfBatch(batch), paused, ...(setupPassed !== null && { setupPassed }) }, items: placed, questions, ...(repos && { repos }) };
-  return { now: new Date(FIXED_NOW).toISOString(), hud, inbox, ...(strips && { strips }), ...(issues && { issues }), ...(boards && { boards }), ...(holds && { holds }), ...(startsInFlight && { startsInFlight }), ...(ratingsInFlight && { ratingsInFlight }) };
+  return { now: new Date(FIXED_NOW).toISOString(), hud, inbox, ...(strips && { strips }), ...(issues && { issues }), ...(boards && { boards }), ...(reviewRequests !== undefined && { reviewRequests }), ...(holds && { holds }), ...(startsInFlight && { startsInFlight }), ...(ratingsInFlight && { ratingsInFlight }) };
 }
 
 /** A second Item on the board, todo and idle: selecting it takes item 101's cards out of the column. */

@@ -40,6 +40,7 @@ import { hudStateOf, phoneMayLine, roleOf, type Role } from "../model/role";
 import { clonesOnOf, firstLaunchOf, mayContinueOf } from "../model/firstLaunch";
 import { settingsViewOf, type SettingsView } from "../model/settings/view";
 import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
+import { reviewsBatchOpen } from "../model/sources";
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { ItemId } from "../protocol/generated/ItemId";
@@ -268,7 +269,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   });
 
   // The view model is built per snapshot, not per tick.
-  const { inputs, model, requests, now, repos, flows, addWorkFacts, batchList, reports, refusal } = useMemo(() => {
+  const { inputs, model, requests, now, repos, flows, addWorkFacts, batchList, reports, refusal, reviewsOpen } = useMemo(() => {
     const read = readSnapshot(snapshot);
     const at = clock.now();
     const connected = snapshot?.repos ?? NO_REPOS;
@@ -284,6 +285,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         }),
       ) as Partial<Record<BatchId, ReportView>>,
       refusal: refusedBatch(snapshot?.inbox ?? NO_INBOX),
+      reviewsOpen: reviewsBatchOpen(allBatches, snapshot?.inbox ?? NO_INBOX),
       // What Add work reads the pasted links against: the connected repositories, the board's Items and their flows.
       addWorkFacts: { repos: connected.map(({ repo }) => repo), items: read.items, flows: snapshot?.flows ?? NO_FLOWS },
       inputs: read,
@@ -870,6 +872,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
           now={clock.now}
           onNotice={setNotice}
           onSent={noted}
+          reviewsOpen={reviewsOpen}
         />
         <AddWork
           open={dialog === "add"}
