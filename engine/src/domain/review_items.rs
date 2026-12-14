@@ -691,6 +691,20 @@ pub(crate) fn review_end(item: &Item, read: &PrRead) -> Option<ReviewEnd> {
     }
 }
 
+/// Whether ended review item `item` is read for a reopen: its PR was closed (not merged, not a
+/// withdrawn request) and the search still lists it. A reopened PR usually stays in the
+/// search, so a listing alone never brings the item back (`carry`): the read of its PR does,
+/// paced as every followed PR's read is (`probe::followed_prs`).
+#[must_use]
+pub(crate) fn may_reopen(item: &Item) -> bool {
+    item.class == Class::Skipped
+        && item.next.as_deref() != Some(WITHDRAWN)
+        && item
+            .requested_review
+            .as_ref()
+            .is_some_and(|review| review.pr_ended && !review.unlisted)
+}
+
 /// Marks review item `item` as no longer listed by the search; true when that is new, so its
 /// PR is read once. An ended item's PR is read no more; one that ended on GitHub keeps the
 /// mark, so only a listing after the search dropped it brings it back (`carry`), never a search

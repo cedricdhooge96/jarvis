@@ -470,13 +470,14 @@ pub(crate) fn reads_its_pr(item: &Item) -> bool {
 
 /// The PRs the Run follows in `state` (Plan 3A): the `pr` of each Item whose PR it reads
 /// ([`reads_its_pr`]), by Item, a request-born one (`req-<k>`) too: the PR reads need only its
-/// repository and number.
+/// repository and number. Also a closed review item's that the search still lists
+/// (`review_items::may_reopen`): only its read can tell a reopen.
 #[must_use]
 pub(crate) fn followed_prs(state: &HudState) -> BTreeMap<ItemId, PrKey> {
     state
         .items
         .iter()
-        .filter(|(_, item)| reads_its_pr(item))
+        .filter(|(_, item)| reads_its_pr(item) || super::review_items::may_reopen(item))
         .filter_map(|(id, item)| Some((id.clone(), item.pr_key(id)?)))
         .collect()
 }

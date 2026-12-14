@@ -445,7 +445,12 @@ fn back_from_its_end(was: &Item, mode: CarryMode) -> bool {
 /// ([`take_over::dropped`], with its line), a send confirmed or not sent and the lane's
 /// outcome, and the route a take over's Worker climbed. So nothing reads, sends or pushes
 /// before a new Start and a new answer of the user.
-fn review_listed_again(item: &mut Item, class: Class, next: Option<String>, now: &Timestamp) {
+pub(crate) fn review_listed_again(
+    item: &mut Item,
+    class: Class,
+    next: Option<String>,
+    now: &Timestamp,
+) {
     if item
         .requested_review
         .as_ref()

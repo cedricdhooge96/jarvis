@@ -4022,6 +4022,30 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// goes is its own close, dropped ([`ci_start_goes`]). A review item's read goes through its own
 /// rule first (`review_items::read`, the Review desk): the user's review on GitHub taken, and its
 /// end by its PR; the follow reads what stays.
+/// A read of closed review item `id`'s PR #`number` (`review_items::may_reopen`): open again,
+/// the item comes back as a fresh review item that waits for its Start card, by the same rule
+/// as a listing after its end (`carry::review_listed_again`). A read still closed or merged,
+/// or one that failed, changes nothing and writes no line: it comes at each move of the PR.
+fn reopened(
+    state: &HudState,
+    id: &ItemId,
+    number: u32,
+    read: &Result<PrRead, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let on_its_pr = state.items.get(id)?.pr.as_ref()?.number == number;
+    if !on_its_pr || !matches!(read, Ok(PrRead::Open(_))) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    super::carry::review_listed_again(item, Class::InReview, None, now);
+    Some(Patch {
+        state: Some(next),
+        ..Patch::default()
+    })
+}
+
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -4032,6 +4056,9 @@ fn pr_read(
 ) -> Option<Patch> {
     let now = ctx.wake.now;
     let was = state.items.get(id)?;
+    if super::review_items::may_reopen(was) {
+        return reopened(state, id, number, read, now);
+    }
     // A read of a PR the Item no longer follows is stale, failed or not: an Item now on
     // another PR gets no "could not read PR #<old>" line.
     let follows = reads_its_pr(was) && was.pr.as_ref().is_some_and(|pr| pr.number == number);

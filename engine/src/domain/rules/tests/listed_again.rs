@@ -297,3 +297,48 @@ fn a_held_send_does_not_outlive_its_items_end() {
     assert_eq!(review_of(&again).pending_send, None);
     assert_eq!(review_of(&again).unsent, None);
 }
+
+/// A reopened PR usually stays in the search, so a listing alone never brings its item back.
+/// The ended item's PR is read as a followed PR's is: a read that finds it open again makes it
+/// a fresh row; a read that finds it still closed changes nothing.
+#[test]
+fn a_pr_closed_and_reopened_while_it_stays_listed_comes_back() {
+    let (state, inbox) = started();
+    let ended = read_pr(&state, &inbox, PrRead::Closed).state.unwrap();
+    let polled = changed(&ended, &inbox, change(vec![review_row("acme/api", 1)]));
+    let listed = polled.state.unwrap_or(ended);
+    assert_eq!(item_of(&listed).class, Class::Skipped);
+    assert!(
+        crate::domain::probe::followed_prs(&listed).contains_key(&item_id(REVIEW)),
+        "its PR is read for a reopen"
+    );
+    let still_closed = WorkOutcome::PrRead {
+        item: item_id(REVIEW),
+        number: 1,
+        read: Ok(PrRead::Closed),
+    };
+    assert_eq!(
+        apply_at(&listed, &inbox, &result(START, still_closed)),
+        None
+    );
+
+    let again = read_pr(&listed, &inbox, open_read()).state.unwrap();
+
+    assert_eq!(item_of(&again).class, Class::InReview);
+    assert_eq!(review_of(&again).started, None);
+    assert!(!review_of(&again).pr_ended);
+    let card = settle(&again, &inbox).unwrap();
+    let [asked] = card.asked.as_slice() else {
+        panic!("one card: {:?}", card.asked);
+    };
+    assert_eq!(rows_of(&card.state.unwrap(), asked.as_str()), [REVIEW]);
+}
+
+/// A withdrawn request is no PR end: its PR is not read for a reopen, and only a listing after
+/// the search dropped it brings it back.
+#[test]
+fn a_withdrawn_items_pr_is_not_read_for_a_reopen() {
+    let (ended, _) = withdrawn();
+
+    assert!(!crate::domain::probe::followed_prs(&ended).contains_key(&item_id(REVIEW)));
+}
