@@ -206,6 +206,22 @@ describe("desk", () => {
     expect(row!.phoneLine).toBe("web-app #1 · taken over");
     expect(row!.skip).toBe(false);
   });
+
+  // Task 19b (board R.8): the same taken-over PR has a cell under All and, under the Reviews chip, a desk row.
+  it("a taken-over item is a desk row under the reviews chip", () => {
+    const taken = bump({ takenOver: { at: "2026-12-01T10:00:00Z", head: HEAD } });
+    const shown = desk([item(1, taken, view({ lane: undefined, opened: false }))], [], "b7", cellsOf([[1, state("WORKING", "FIXING")]]));
+    expect(shown.answered.map((row) => row.id)).toEqual(["acme-web-app-1"]);
+    expect([...shown.lane, ...shown.oneAtATime]).toEqual([]);
+  });
+
+  // Task 19b (board R.6): a ready draft's row counts its findings, all of them, the ones with no line too.
+  it("a ready draft's row says the deep review is done", () => {
+    const draft = { summary: "4 findings.", threads: [], proposed: "comment" as const, findings: 4 };
+    const ready = bump({ deep: { head: HEAD, state: "ready", worktree: "gh-1-deep", draft } });
+    const [row] = desk([item(1, ready, view())], [card(1, "comment")], "b7", cellsOf([[1, state("REVIEW?")]])).oneAtATime;
+    expect(row!.proposed).toBe("Deep review done: 4 findings. The draft waits on the card.");
+  });
 });
 
 describe("deskWords", () => {

@@ -84,6 +84,24 @@ describe("stripView", () => {
     expect(stripView(strips["acme-demo-102"]!, NOW).current).toEqual({ heading: "Step 5 · Plan", facts: "9 min on this step", mark: "yours", limit: "within" });
   });
 
+  // Task 19b (the 7b carry, board R.8): a taken-over PR's strip names its steps as board R.9's flow builder does.
+  test("a review item's strip names its steps as board R.9 does", () => {
+    const strip: StepStrip = {
+      marks: [
+        { key: "quickRead", number: "V1", mark: "done" },
+        { key: "issue", number: "1", mark: "skipped" },
+        { key: "workspace", number: "6", mark: "done" },
+        { key: "implement", number: "7", mark: "current" },
+        { key: "follow", number: "12", mark: "next" },
+      ],
+      current: { step: "implement", agent: "gh-482", model: "sonnet", machine: "This machine", since: parity.now },
+    };
+    const view = stripView(strip, NOW, undefined, "reviewRequest");
+    expect(view.marks.map(({ name }) => name)).toEqual(["Quick read", "Issue", "Workspace", "Implement", "Follow CI"]);
+    expect(view.current?.heading).toBe("Step 7 · Implement");
+    expect(stripView(strip, NOW).marks.map(({ name }) => name)[3]).toBe("Implement, tests first");
+  });
+
   test("counts whole minutes, never below none", () => {
     const strip = strips["acme-demo-12"]!;
     const at = (minutes: number) => stripView(strip, NOW - 14 * 60_000 + minutes * 60_000).current?.facts.split(" · ").at(-1);

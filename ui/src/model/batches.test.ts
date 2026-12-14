@@ -142,6 +142,20 @@ describe("a review item in the hive", () => {
     expect(batchChips(reviews, three, undefined)[1]?.label).toBe("Reviews · 0/3");
   });
 
+  // Task 19b (boards R.3 and R.6, "Reviews · 0/27"): the Reviews batch never ends, so its chip counts its newest round.
+  test("the chip counts the round not the batch life", () => {
+    const many = Array.from({ length: 40 }, () => ({ batch: "b7", class: "in-review" as Class, requestedReview: requested }));
+    const views = { b7: { ended: 31, items: 40, round: { startedAt: "2026-12-01T09:00:00Z", ended: false, count: 27, endedCount: 3 } } };
+    expect(batchChips(reviews, many, views)[1]?.label).toBe("Reviews · 3/27");
+  });
+
+  // Task 19b (board R.8): a taken-over PR runs a Worker, so it has a cell under All; under the Reviews chip it is a desk row.
+  test("a taken-over item has a cell in the hive under all", () => {
+    const taken = { batch: "b7", requestedReview: { ...requested, takenOver: { at: "2026-12-01T10:00:00Z", head: "a".repeat(40) } } };
+    expect(inHive(reviews)(taken)).toBe(true);
+    expect(underChip([{ chip: chipFor(reviews)(taken) }], ALL)).toHaveLength(1);
+  });
+
   test("reviewsBatch names the open Reviews batch", () => {
     expect(reviewsBatch(reviews)).toBe("b7");
     expect(reviewsBatch(workspace)).toBeNull();

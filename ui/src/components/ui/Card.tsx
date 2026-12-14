@@ -440,6 +440,31 @@ function CardRuled({ look = "above", children }: { look?: "above" | "around"; ch
 }
 
 /** A section's lines: each a term in the mono face and its words; on a phone the words go under their term. */
+export type CardThreadProps = {
+  /** "runner/exec.rs:88": the file and line it comments on. */
+  place: string;
+  /** A chip after the place (board R.6's Blocks); none for a thread that does not block. */
+  mark?: ReactNode;
+  /** Its controls at the row's end (board R.6's Edit and Drop). */
+  actions?: ReactNode;
+  /** Its words, or the field that edits them. */
+  children: ReactNode;
+};
+
+/** Board R.6's draft thread: its place in cyan mono, its mark and its controls on one row, its words under them, in the draft box. */
+function CardThread({ place, mark, actions, children }: CardThreadProps) {
+  return (
+    <div data-part="draft-thread" className={`${draftBox({ face: "body" })} flex flex-col gap-1`}>
+      <div className="flex flex-wrap items-center gap-2 whitespace-normal">
+        <span className="font-mono text-xs text-accent [overflow-wrap:anywhere]">{place}</span>
+        {mark}
+        <span className="ml-auto flex gap-1.5">{actions}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function CardPairs({ lines }: { lines: readonly (readonly [string, string])[] }) {
   return (
     <dl className="m-0 grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm max-wide:grid-cols-1 max-wide:gap-y-0">
@@ -488,4 +513,5 @@ export const Card = Object.assign(CardRoot, {
   Section: CardSection,
   Ruled: CardRuled,
   Pairs: CardPairs,
+  Thread: CardThread,
 });

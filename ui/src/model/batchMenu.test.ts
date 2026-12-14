@@ -131,3 +131,21 @@ describe("the Batches list and each batch's menu (Ruling R19)", () => {
     expect(removeWords(entries.at(-1) as never)).toBe("Jarvis deletes old, its 2 Items, their Questions and its report. GitHub keeps every issue and PR as they are.");
   });
 });
+
+// Task 19b (design §5.13): the Reviews batch never ends; its report is its newest round's, and opens once per round.
+describe("the Reviews batch's round", () => {
+  const reviews = { batches: { b7: batch({ id: "b7", name: "Reviews", source: { type: "reviews" }, beganAt: 4 }) } };
+  const round = (startedAt: string, ended: boolean) => ({ allDone: ended, items: 30, ended: 20, leftBlocked: 0, round: { startedAt, ended, count: 27, endedCount: ended ? 27 : 3 } });
+
+  test("the Reviews report opens at the round's end", () => {
+    const running = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-01T09:00:00Z", false) }, reports: {}, inbox: [] });
+    expect(running[0]).toMatchObject({ report: null });
+    const first = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-01T09:00:00Z", true) }, reports: { b7: {} as never }, inbox: [] });
+    expect(first[0]).toMatchObject({ report: "shown", reportKey: "b7@2026-12-01T09:00:00Z" });
+    expect(reportToOpen(first, new Set())).toBe("b7");
+    expect(reportToOpen(first, new Set(["b7@2026-12-01T09:00:00Z"]))).toBeNull();
+    // The next round's end opens its report again, once.
+    const next = batchEntries({ workspace: reviews, items: [], batchViews: { b7: round("2026-12-02T09:00:00Z", true) }, reports: { b7: {} as never }, inbox: [] });
+    expect(reportToOpen(next, new Set(["b7@2026-12-01T09:00:00Z"]))).toBe("b7");
+  });
+});

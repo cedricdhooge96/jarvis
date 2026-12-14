@@ -113,8 +113,8 @@ export type MonoChipOutcomeProps = Omit<SpanProps, "children"> & {
 };
 
 /**
- * The look of each outcome. A review round's outcomes borrow an existing look until the HUD task draws them against the
- * maintainer's board: no new colour before that board is approved.
+ * The look of each outcome. A review round's follow board R.0 (colour says who acts): an approval and a take over end
+ * at MERGE?, green; a change request waits on the author, cyan; a comment is nobody's move, muted.
  */
 const OUTCOME_LOOKS = {
   merged: "outcome-merged",
@@ -123,7 +123,7 @@ const OUTCOME_LOOKS = {
   closed: "outcome-closed",
   noPr: "outcome-noPr",
   approved: "outcome-merged",
-  changesAsked: "outcome-skipped",
+  changesAsked: "outcome-others",
   commented: "outcome-skipped",
   takenOver: "outcome-merged",
 } as const satisfies Record<ReportOutcome, string>;
@@ -137,6 +137,15 @@ function MonoChipOutcome({ outcome, ...span }: MonoChipOutcomeProps) {
   return (
     <span data-outcome={outcome} {...span} className={chipBox({ look: OUTCOME_LOOKS[outcome], size: "inline" })}>
       {outcomeWord(outcome)}
+    </span>
+  );
+}
+
+/** Board R.6's Blocks: a deep review's draft thread whose finding blocks, in the risk's orange. No touch target. */
+function MonoChipBlocks(span: Omit<SpanProps, "children">) {
+  return (
+    <span {...span} className={chipBox({ look: "blocks", size: "inline" })}>
+      Blocks
     </span>
   );
 }
@@ -211,4 +220,4 @@ function MonoChipWord({ look, word, sub = null, ...span }: MonoChipWordProps) {
   );
 }
 
-export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome, Word: MonoChipWord });
+export const MonoChip = Object.assign(MonoChipRoot, { Here: MonoChipHere, Own: MonoChipOwn, Owner: MonoChipOwner, State: MonoChipState, Done: MonoChipDone, Source: MonoChipSource, Waits: MonoChipWaits, Fact: MonoChipFact, Tag: MonoChipTag, Outcome: MonoChipOutcome, Blocks: MonoChipBlocks, Word: MonoChipWord });

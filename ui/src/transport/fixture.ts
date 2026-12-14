@@ -70,6 +70,7 @@ import type { Request } from "../protocol/generated/Request";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import type { Source } from "../protocol/generated/Source";
 import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
+import type { RoundView } from "../protocol/generated/RoundView";
 import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
@@ -446,6 +447,8 @@ export class FixtureTransport implements Transport {
   #sessions: Readonly<Record<string, SessionActivity>>;
   /** The review views a fixture or a driver set (`setReviewViews`), over the fake engine's own. */
   #reviewViews: Readonly<Record<string, Partial<ReviewItemView>>>;
+  /** Each Reviews batch's newest round a driver set (`setRounds`): this fake engine keeps no round of its own. */
+  #rounds: Readonly<Record<string, RoundView>> = {};
   /** What the sweep found: the fixture's, or a driver's (`setResources`); null leaves the snapshot's `resources` out. */
   #resources: MachineResources[] | null;
   /** The model calls that wait for a model place: the fixture's, or a driver's (`setCallHolds`); left out while none. */
@@ -658,6 +661,12 @@ export class FixtureTransport implements Transport {
   /** Sets review items' views as the engine derives them (the lane, a read that runs, whose move), at a new rev; the others keep the fake engine's own. */
   setReviewViews(views: Readonly<Record<string, Partial<ReviewItemView>>>): void {
     this.#reviewViews = structuredClone({ ...views });
+    this.#commit();
+  }
+
+  /** Sets each Reviews batch's newest round as the engine's `review_round` derives it, at a new rev: its chip counts it. */
+  setRounds(rounds: Readonly<Record<string, RoundView>>): void {
+    this.#rounds = structuredClone({ ...rounds });
     this.#commit();
   }
 
@@ -1267,8 +1276,10 @@ export class FixtureTransport implements Transport {
         const outcomes = this.#workOf(batch).map(([, item]) => outcomeOf(item, batch));
         const ended = outcomes.filter((outcome) => outcome !== null).length;
         const grows = ["iteration", "label", "view", "reviews"].includes(batch.source.type);
-        const allDone = batch.state === "open" && grows && outcomes.length > 0 && ended === outcomes.length;
-        return [[batch.id, { allDone, items: outcomes.length, ended, leftBlocked: outcomes.filter((outcome) => outcome === "blocked").length }]];
+        const round = this.#rounds[batch.id];
+        // The Reviews batch is all done for now when its newest round ended (the engine's `review_round`).
+        const allDone = batch.state === "open" && (round ? round.ended : grows && outcomes.length > 0 && ended === outcomes.length);
+        return [[batch.id, { allDone, items: outcomes.length, ended, leftBlocked: outcomes.filter((outcome) => outcome === "blocked").length, ...(round ? { round } : {}) }]];
       }),
     );
   }

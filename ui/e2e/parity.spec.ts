@@ -6161,7 +6161,7 @@ const reviewCardId = (repo: string, n: number) => `review-${repo.replace("/", "-
 const reviewCardsPatch = () => ({
   workspace: { batches: { b7: REVIEWS_BATCH } },
   items: Object.fromEntries(
-    REVIEW_CARDS.map(({ repo, n, title, author }) => [`${repo.replace("/", "-")}-${n}`, { ...reviewItem(repo, n, title, author), requestedReview: { ...reviewItem(repo, n, title, author).requestedReview, head: REVIEW_HEAD } }]),
+    REVIEW_CARDS.map(({ repo, n, title, author }) => [`${repo.replace("/", "-")}-${n}`, { ...reviewItem(repo, n, title, author), requestedReview: { ...reviewItem(repo, n, title, author).requestedReview, head: REVIEW_HEAD, headInFork: false } }]),
   ),
   questions: Object.fromEntries(
     REVIEW_CARDS.map(({ repo, n, author, size, checks, read, answers, proposed }) => [
@@ -6563,6 +6563,160 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
       await calm(page);
       await checkAndSave(page, "the lane after a confirm", `${shots}lane-after-confirm.png`, { part: desk });
+    });
+  });
+}
+
+/** Board R.6's draft of engine-core #324 at `REVIEW_HEAD`: three threads, the first one blocking. */
+const DEEP_DRAFT = {
+  summary: "The timeout works, but the runner does not stop its child process, and the new option has no test.",
+  threads: [
+    { path: "runner/exec.rs", line: 88, side: "right", body: "On timeout the child keeps running. Stop it before you return.", blocks: true },
+    { path: "runner/config.rs", line: 21, side: "right", body: "Name the unit in the option: timeout_secs." },
+    { path: "tests/runner.rs", line: 1, side: "right", body: "No test covers the timeout path." },
+  ],
+  proposed: "requestChanges",
+  findings: 3,
+  reviewers: 2,
+  checks: "passed",
+};
+
+/** A commit a push moved #324's PR to, past the draft's. */
+const MOVED_HEAD = "e4f5a6b7c8d9e4f5a6b7c8d9e4f5a6b7c8d9e4f5";
+
+/** The Reviews batch with #324 alone and its open Review card, its deep review `deep` at `REVIEW_HEAD` and its PR at `head`. */
+function deepPatch(deep: Record<string, unknown>, head = REVIEW_HEAD) {
+  const row = REVIEW_CARDS[1];
+  const id = deskId(row.repo, row.n);
+  const base = reviewItem(row.repo, row.n, row.title, row.author);
+  return {
+    workspace: { batches: { b7: REVIEWS_BATCH } },
+    items: { [id]: { ...base, requestedReview: { ...base.requestedReview, head, headInFork: false, deep: { head: REVIEW_HEAD, worktree: "gh-324-deep", ...deep } } } },
+    questions: {
+      [reviewCardId(row.repo, row.n)]: { kind: "review", item: id, repo: row.repo, head: REVIEW_HEAD, author: row.author, size: row.size, checks: row.checks, read: { head: REVIEW_HEAD, at: START_ASKED, ...row.read }, answers: row.answers, proposed: row.proposed, askedAt: START_ASKED },
+    },
+  };
+}
+
+/** Board R.8's taken-over api #482: its Worker fixes the checks on the bot's branch. */
+function takenOverPatch() {
+  const row = REVIEW_CARDS[0];
+  const base = reviewItem(row.repo, row.n, row.title, row.author);
+  return {
+    workspace: { batches: { b7: REVIEWS_BATCH } },
+    items: {
+      [deskId(row.repo, row.n)]: {
+        ...base,
+        flow: "review-request",
+        type: "Review request",
+        worker: { state: "working", port: 3482, host: LOCAL_HOST.name },
+        pr: { number: 482, review: null, gates: ["ok", "red", "wait", "na"] },
+        history: { "1793349600000": "Took over PR #482, Bump spring-boot from 3.4 to 3.5: it now runs Workspace on the bot's branch." },
+        requestedReview: { ...base.requestedReview, head: REVIEW_HEAD, takenOver: { at: START_ASKED, head: REVIEW_HEAD } },
+      },
+    },
+  };
+}
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  // The Review desk Task 19b: boards R.6 (the deep review's draft) and R.8 (the take-over), and the round's chip.
+  test.describe(`the deep review and the take-over of boards R.6 and R.8 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the deep review's draft on the Review card: ready, stale, and a head in a fork", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const id = deskId("acme/engine-core", 324);
+      const cardId = reviewCardId("acme/engine-core", 324);
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: DEEP_DRAFT }));
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: false } });
+      await devHook(page, "setRounds", { b7: { startedAt: START_ASKED, ended: false, count: 27, endedCount: 0 } });
+      const chip = page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ });
+      if (!narrow) {
+        // Boards R.3 and R.6: the chip counts the round, not the batch's life.
+        await expect(chip).toHaveAttribute("aria-label", "Reviews · 0/27");
+      }
+      await chip.click();
+      await showCard(page, cardId);
+      const card = page.getByTestId(`question-${cardId}`);
+      await expect(card.getByText("Deep review of 4f1c2a9: 2 reviewers and the checks ran. 3 findings. The draft waits here.")).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveValue(DEEP_DRAFT.summary);
+      await expect(card.getByText("Inline comments · 3")).toBeVisible();
+      await expect(card.getByText("Blocks", { exact: true })).toHaveCSS("color", ORANGE);
+      await expect(card.getByText("runner/exec.rs:88")).toHaveCSS("color", CYAN);
+      await expect(card.getByText("Proposed: request changes (a finding blocks)")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: "Request changes" })).toHaveCSS("background-color", GOLD);
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCSS("border-top-color", ORANGE);
+      if (narrow) {
+        // Board R.6's phone: two threads, then the rest folded.
+        await expect(card.getByRole("button", { name: "+ 1 more comment" })).toBeVisible();
+        await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes"]);
+      } else {
+        await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes", "Comment", "Approve"]);
+      }
+      await calm(page);
+      await checkAndSave(page, "the deep review's draft", `${shots}deep-review-draft.png`, { part: card });
+      await checkAndSave(page, "the deep review's draft over the HUD", `${shots}deep-review-draft-screen.png`);
+
+      // The draft goes stale: a push moved the head past the commit it reviewed.
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: DEEP_DRAFT }, MOVED_HEAD));
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: true, headInFork: false } });
+      await expect(card.getByText("Stale: this draft is for 4f1c2a9, an older commit. The head is now e4f5a6b.")).toHaveCSS("color", GOLD);
+      await expect(card.getByRole("button", { name: "Deep review again" })).toHaveCSS("background-color", GOLD);
+      await expect(card.getByText("Proposed: deep review again")).toBeVisible();
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
+      if (!narrow) {
+        await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+      }
+      await calm(page);
+      await checkAndSave(page, "the stale draft", `${shots}deep-review-stale.png`, { part: card });
+
+      // A head in a fork: only the reviewers read the code, so no Run QA.
+      await devHook(page, "apply", deepPatch({ state: "ready", draft: { ...DEEP_DRAFT, threads: [DEEP_DRAFT.threads[1]], proposed: "comment", findings: 1, reviewers: 1, checks: "notRun" } }));
+      await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: true } });
+      await expect(card.getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.")).toHaveCSS("color", GOLD);
+      await expect(card.getByText("Deep review of 4f1c2a9: 1 reviewer ran. 1 finding. The draft waits here.")).toBeVisible();
+      await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Comment" })).toHaveCSS("background-color", GOLD);
+      await calm(page);
+      await checkAndSave(page, "the draft of a head in a fork", `${shots}deep-review-fork.png`, { part: card });
+    });
+
+    test("a taken-over PR: its cell under All, its panel, and its desk row", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", takenOverPatch());
+      await devHook(page, "setRounds", { b7: { startedAt: START_ASKED, ended: false, count: 27, endedCount: 3 } });
+      const cell = page.getByTestId("hex-acme-api-482");
+      await expect(cell).toBeVisible();
+      await cell.click();
+      const panel = page.locator("[data-part=tldr]");
+      const warning = panel.locator("[data-part=recreate-warning]");
+      await expect(warning).toHaveText("@dependabot recreate would overwrite the fix. Jarvis never sends it on a taken-over PR.");
+      await expect(warning).toHaveCSS("border-top-color", GOLD);
+      await expect(panel.getByText("The item stays in the Reviews batch. It ends with a MERGE? card, never by the bot merge rule.")).toBeVisible();
+      await expect(panel.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "the taken-over PR's panel", `${shots}take-over-panel.png`, { part: panel });
+      await checkAndSave(page, "the taken-over PR under All", `${shots}take-over-screen.png`);
+
+      const chip = page.locator("[data-part=batch-chips]").getByRole("radio", { name: /^Reviews/ });
+      if (!narrow) {
+        await expect(chip).toHaveAttribute("aria-label", "Reviews · 3/27");
+      }
+      await chip.click();
+      const desk = page.getByRole("region", { name: "Review desk" });
+      await desk.getByRole("button", { name: /After your answer · 1/ }).click();
+      const row = desk.locator("[data-item=acme-api-482]");
+      await expect(row.locator("[data-part=desk-word]")).toHaveText("WORKING · FIXING");
+      await expect(row.getByRole("button", { name: "Skip" })).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "the taken-over PR's desk row", `${shots}take-over-desk-row.png`, { part: desk });
     });
   });
 }

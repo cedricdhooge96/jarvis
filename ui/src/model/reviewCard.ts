@@ -2,12 +2,18 @@
  * The Review card (the Review desk, board R.5): one PR the user reviews, from the engine's `review` Question. Its head
  * counts the desk's focus queue, its facts are the PR's author, size and checks, then the quick read's summary, risk and
  * proposal; its answers are the engine's, the proposed one primary. A failed read proposes nothing, so no answer is
- * primary. Pure: no React, no transport.
+ * primary. A deep review of the card's head (board R.6, `deepCard`) brings its draft: the summary and threads the user
+ * edits, its own proposal, Run QA where the head may run code, and, once a push made the draft stale, Deep review again.
+ * Pure: no React, no transport.
  */
+import type { DeepQa } from "../protocol/generated/DeepQa";
+import type { DraftThread } from "../protocol/generated/DraftThread";
 import type { Item } from "../protocol/generated/Item";
 import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { ReviewAnswer } from "../protocol/generated/ReviewAnswer";
+import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
+import type { ReviewThread } from "../protocol/generated/ReviewThread";
 
 /** A `review` Question with its id, as the card reads it. */
 export type ReviewQuestion = Extract<Question, { kind: "review" }> & { id: QuestionId };
@@ -111,4 +117,149 @@ export function reviewText(question: ReviewQuestion, answer: ReviewAnswer): stri
     return question.unsent.body;
   }
   return question.read?.draft ?? "";
+}
+
+/** "no findings", "1 finding", "3 findings": the engine's words for a deep review's count. */
+export function findingsWords(count: number): string {
+  return count === 0 ? "no findings" : count === 1 ? "1 finding" : `${count} findings`;
+}
+
+/** Board R.6's fork line: a head in a fork, or one whose fork state was not read, runs none of the PR's code. */
+export const FORK_LINE = "Head in a fork: only the reviewers read the code. No install, no checks, no QA.";
+
+/** A commit as the card names it: its first seven characters, as GitHub shows a commit. */
+const short = (oid: string) => oid.slice(0, 7);
+
+/** One thread of a draft as the card draws it: its place, its words, and whether its finding blocks. */
+export type DraftThreadView = { index: number; place: string; body: string; blocks: boolean };
+
+/** What the card shows of the item's deep review (board R.6). */
+export type DeepCardView =
+  /** None yet, or one of another head: Deep review starts one (`deepReview`). */
+  | { kind: "none" }
+  /** "Deep review runs.": no second one. */
+  | { kind: "running" }
+  /** It failed: Deep review runs it again. */
+  | { kind: "failed" }
+  /** Its draft of the card's head waits for the user's press. */
+  | {
+      kind: "draft";
+      /** "Deep review of a1b2c3d: 2 reviewers and the checks ran. 3 findings. The draft waits here." */
+      line: string;
+      proposed: ReviewAnswer;
+      /** "Proposed: request changes (a finding blocks)". */
+      proposal: string;
+      /** Run QA is offered: the head may run code. */
+      runQa: boolean;
+      /** Where its QA stands, in a line; null before any. */
+      qa: { line: string; busy: boolean; url: string | null } | null;
+    }
+  /** Its draft is of the card's head, and a push moved the PR past it (`draftStale`): Deep review again is proposed. */
+  | {
+      kind: "stale";
+      /** "Stale: this draft is for a1b2c3d, an older commit. The head is now e4f5a6b." */
+      banner: string;
+      proposal: string;
+      /** Why Approve is off and where the others go. */
+      note: string;
+    };
+
+/** "2 reviewers and the checks ran", "1 reviewer ran"; null for a draft of before Task 19b, which says neither. */
+function ranWords({ reviewers, checks }: { reviewers?: number; checks?: string }): string | null {
+  if (reviewers === undefined || checks === undefined) {
+    return null;
+  }
+  const who = reviewers === 1 ? "1 reviewer" : `${reviewers} reviewers`;
+  return checks === "notRun" ? `${who} ran` : `${who} and the checks ran`;
+}
+
+/** Where a deep review's QA stands, in the card's words; `busy` while it holds its port or runs. */
+function qaWords(qa: DeepQa): { line: string; busy: boolean; url: string | null } {
+  const url = qa.url ?? null;
+  switch (qa.state) {
+    case "waiting":
+      return { line: "QA waits for its port.", busy: true, url: null };
+    case "serving":
+      return { line: "QA: the server starts.", busy: true, url };
+    case "authoring":
+      return { line: "QA: the QA author writes the tests.", busy: true, url };
+    case "running":
+      return { line: "QA runs the tests.", busy: true, url };
+    case "failed":
+      return { line: `QA failed: ${(qa.error ?? "no reason given").replace(/\.$/, "")}.`, busy: false, url: null };
+    case "done": {
+      const passed = qa.verdicts.filter(([, verdict]) => verdict === "pass").length;
+      const failed = qa.verdicts.filter(([, verdict]) => verdict === "fail").length;
+      return { line: `QA done: ${passed} passed, ${failed} failed.`, busy: false, url: null };
+    }
+  }
+}
+
+/** The capitalised first word: "3 findings." stays, "no findings" reads "No findings". */
+const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+
+/**
+ * The deep review of the card's item as the card shows it. Its draft counts only while it is of the card's head (the
+ * engine sends a draft's answer at that commit, `review_card::take`): a draft of another head shows as none.
+ */
+export function deepCard(question: Pick<ReviewQuestion, "head" | "answers">, item: { requestedReview?: Item["requestedReview"]; review?: Pick<ReviewItemView, "draftStale" | "headInFork"> } | undefined): DeepCardView {
+  const requested = item?.requestedReview;
+  const deep = requested?.deep;
+  if (deep === undefined) {
+    return { kind: "none" };
+  }
+  if (deep.state === "running") {
+    return { kind: "running" };
+  }
+  if (deep.state === "failed" && deep.head === question.head) {
+    return { kind: "failed" };
+  }
+  const draft = deep.draft;
+  if (deep.state !== "ready" || draft === undefined || deep.head !== question.head) {
+    return { kind: "none" };
+  }
+  if (item?.review?.draftStale === true) {
+    return {
+      kind: "stale",
+      banner: `Stale: this draft is for ${short(deep.head)}, an older commit. The head is now ${short(requested!.head)}.`,
+      proposal: "Proposed: deep review again",
+      note: `Approve is refused on a stale draft. Request changes and Comment go to ${short(deep.head)}, the commit that was reviewed.`,
+    };
+  }
+  const ran = ranWords(draft);
+  const found = draft.findings === undefined ? null : `${capital(findingsWords(draft.findings))}.`;
+  const line = [`Deep review of ${short(deep.head)}${ran === null ? "." : `: ${ran}.`}`, found, "The draft waits here."].filter((part) => part !== null).join(" ");
+  const blocks = draft.proposed === "requestChanges" && draft.threads.some((thread) => thread.blocks === true);
+  return {
+    kind: "draft",
+    line,
+    proposed: draft.proposed,
+    proposal: `Proposed: ${proposalWords(draft.proposed)}${blocks ? " (a finding blocks)" : ""}`,
+    runQa: item?.review?.headInFork !== true,
+    qa: deep.qa === undefined ? null : qaWords(deep.qa),
+  };
+}
+
+/** A draft's answers (board R.6): the proposed one first, then Request changes, Comment, Approve; a draft is findings first. */
+const DRAFT_ORDER: readonly ReviewAnswer[] = ["requestChanges", "comment", "approve", "takeOver"];
+
+/** The card's answers in a draft's order, the draft's proposal primary. */
+export function draftAnswers(answers: readonly ReviewAnswer[], proposed: ReviewAnswer | null): ReviewAnswerView[] {
+  return answers
+    .toSorted((left, right) => DRAFT_ORDER.indexOf(left) - DRAFT_ORDER.indexOf(right))
+    .toSorted((left, right) => Number(right === proposed) - Number(left === proposed))
+    .map((answer) => ({ answer, label: REVIEW_ANSWER_WORDS[answer], primary: answer === proposed, opensText: false }));
+}
+
+/** The draft's threads the user kept (`dropped` names the others), each with the user's words (`edited`) or the draft's. */
+export function keptThreads(threads: readonly DraftThread[], dropped: ReadonlySet<number>, edited: (index: number) => string | undefined): DraftThreadView[] {
+  return threads.flatMap((thread, index) => (dropped.has(index) ? [] : [{ index, place: `${thread.path}:${thread.line}`, body: edited(index) ?? thread.body, blocks: thread.blocks === true }]));
+}
+
+/** The threads a draft's answer sends: each kept one as GitHub takes it, the engine's judgment left on the draft. */
+export function sentThreads(threads: readonly DraftThread[], kept: readonly DraftThreadView[]): ReviewThread[] {
+  return kept.map(({ index, body }) => {
+    const { path, line, side } = threads[index]!;
+    return { path, line, side, body };
+  });
 }

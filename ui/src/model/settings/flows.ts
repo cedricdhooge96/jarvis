@@ -70,9 +70,11 @@ import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import { mayChangeWhatRuns } from "../role";
 import { clockTime } from "../time";
 import type { SetupChip } from "../setupCard";
-import { STEPS as STEP_WORDS } from "../strip";
+import { stepName, STEPS as STEP_WORDS } from "../strip";
 import { tierWords } from "../tiers";
 import type { SectionId } from "./sections";
+// The step names live with the strip, which names a review item's steps the same way (board R.9).
+export { stepName } from "../strip";
 import type { Descriptor, Setting, SettingKey, SettingValue } from "./settings";
 import { canonicalJson, commandRefusal, setupValueOf } from "./setupRows";
 import type { SettingsView } from "./view";
@@ -312,22 +314,6 @@ export function builtInSteps(flow: Pick<FlowView, "steps" | "kind">): (StepView 
   return flow.steps.filter((step): step is StepView & { key: BuiltInStep } => isBuiltInKey(step.key)).map((step) => ({ ...step, name: stepName(flow.kind, step.key) }));
 }
 
-/**
- * Board R.9's names of the Review request flow's steps. The built-in steps are shared with the code flows, but here they
- * do less (no issue, no new PR, a follow that only watches), so the code flow's names would say what this flow never does.
- */
-const REVIEW_NAMES: Partial<Record<BuiltInStep, string>> = {
-  issue: "Issue",
-  workspace: "Workspace",
-  implement: "Implement",
-  publish: "Publish",
-  follow: "Follow CI",
-};
-
-/** A built-in step's name in a flow of `kind`: the Review request flow's own (board R.9), else the step's (`STEPS`). */
-export function stepName(kind: FlowKind, step: BuiltInStep): string {
-  return (kind === "reviewRequest" ? REVIEW_NAMES[step] : undefined) ?? STEP_WORDS[step].name;
-}
 
 /** Board R.9's short words of when a Review request flow's step runs (its Run when is fixed); null in any other flow. */
 export function runWhenLabel(kind: FlowKind, step: BuiltInStep): string | null {

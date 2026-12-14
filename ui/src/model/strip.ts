@@ -7,6 +7,7 @@
  * screen reader says for a mark.
  */
 import type { BuiltInStep } from "../protocol/generated/BuiltInStep";
+import type { FlowKind } from "../protocol/generated/FlowKind";
 import type { Mark } from "../protocol/generated/Mark";
 import type { StepStrip } from "../protocol/generated/StepStrip";
 
@@ -95,15 +96,35 @@ export type OwnNames = ReadonlyMap<string, string>;
 
 const NO_OWN_NAMES: OwnNames = new Map();
 
-/** A step's name: the table's for a built-in step, the flow's for an own step ("Your step" when the flow has it no more). */
-function nameOf(key: string, own: OwnNames): string {
-  return Object.hasOwn(STEPS, key) ? STEPS[key as BuiltInStep].name : (own.get(key) ?? "Your step");
+/**
+ * Board R.9's names of the Review request flow's steps. The built-in steps are shared with the code flows, but here they
+ * do less (no issue, no new PR, a follow that only watches), so the code flow's names would say what this flow never does.
+ */
+const REVIEW_NAMES: Partial<Record<BuiltInStep, string>> = {
+  issue: "Issue",
+  workspace: "Workspace",
+  implement: "Implement",
+  publish: "Publish",
+  follow: "Follow CI",
+};
+
+/** A built-in step's name in a flow of `kind`: the Review request flow's own (board R.9), else the step's (`STEPS`). */
+export function stepName(kind: FlowKind, step: BuiltInStep): string {
+  return (kind === "reviewRequest" ? REVIEW_NAMES[step] : undefined) ?? STEPS[step].name;
 }
 
-/** One Item's strip as the panel shows it, `now` the clock at the snapshot (the minutes on the step), `own` its flow's own steps' names. */
-export function stripView(strip: StepStrip, now: number, own: OwnNames = NO_OWN_NAMES): StripView {
+/** A step's name in a flow of `kind`: the built-in step's (`stepName`), the flow's for an own step ("Your step" when the flow has it no more). */
+function nameOf(key: string, own: OwnNames, kind: FlowKind): string {
+  return Object.hasOwn(STEPS, key) ? stepName(kind, key as BuiltInStep) : (own.get(key) ?? "Your step");
+}
+
+/**
+ * One Item's strip as the panel shows it, `now` the clock at the snapshot (the minutes on the step), `own` its flow's own
+ * steps' names, `kind` its flow's kind (the Review request flow names its steps as board R.9 does).
+ */
+export function stripView(strip: StepStrip, now: number, own: OwnNames = NO_OWN_NAMES, kind: FlowKind = "code"): StripView {
   const marks = strip.marks.map(({ key: step, number, mark }) => {
-    const name = nameOf(step, own);
+    const name = nameOf(step, own, kind);
     return { step, number, name, mark, own: !Object.hasOwn(STEPS, step), label: `step ${number} ${name} ${markWord(mark)}` };
   });
   const { current } = strip;
@@ -119,7 +140,7 @@ export function stripView(strip: StepStrip, now: number, own: OwnNames = NO_OWN_
     ],
     current: current
       ? {
-          heading: `Step ${shown?.number ?? STEPS[current.step].number} · ${shown?.name ?? STEPS[current.step].name}`,
+          heading: `Step ${shown?.number ?? STEPS[current.step].number} · ${shown?.name ?? stepName(kind, current.step)}`,
           facts: [current.agent, current.model, current.machine, `${Math.max(0, Math.floor((now - Date.parse(current.since)) / MINUTE_MS))} min on this step`].filter((part) => part !== null).join(" · "),
           mark: mark !== undefined && BOX_MARKS.includes(mark) ? (mark as StripBox["mark"]) : "current",
           limit: current.aboveLimit === true ? "above" : "within",

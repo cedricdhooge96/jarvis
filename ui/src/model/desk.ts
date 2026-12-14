@@ -16,7 +16,7 @@ import type { ReviewAnswer } from "../protocol/generated/ReviewAnswer";
 import type { ReviewItemView } from "../protocol/generated/ReviewItemView";
 import type { CellState, CellWord } from "./cell";
 import { laneCardBatch, laneResult, newestLaneCard } from "./laneCard";
-import { REVIEW_ANSWER_WORDS } from "./reviewCard";
+import { findingsWords, REVIEW_ANSWER_WORDS } from "./reviewCard";
 
 /** What the desk reads of an Item: its place, its class, its batch, its review and the engine's view of it. */
 export type DeskItem = Pick<Item, "repo" | "n" | "title" | "class" | "batch" | "requestedReview"> & { id: ItemId; review?: ReviewItemView };
@@ -200,6 +200,12 @@ function proposedWords(requested: RequestedReview, view: ReviewItemView | undefi
   }
   if (requested.deep?.state === "running") {
     return "Deep review runs.";
+  }
+  const draft = requested.deep?.state === "ready" ? requested.deep.draft : undefined;
+  if (draft !== undefined) {
+    // Board R.6. A draft of before the count came has none: it says no number rather than count the threads alone.
+    const found = draft.findings === undefined ? "" : `: ${findingsWords(draft.findings)}`;
+    return `Deep review done${found}. The draft waits on the card.`;
   }
   if (view?.reading === true) {
     return "Jarvis reads it now.";

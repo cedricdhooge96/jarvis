@@ -122,6 +122,35 @@ test("MonoChip.Outcome's noPr reads NO PR in green: an Item done without a PR (i
   expect([style.borderTopColor, style.color, style.textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
 });
 
+// Task 19b (board R.0, colour says who acts): an approval and a take over green as MERGE?, a change request cyan on the
+// cyan-dim ring as WAITING FOR (the author acts), a comment muted (nobody's move).
+test("MonoChip.Outcome draws a review round's outcomes by who acts", () => {
+  render(
+    <>
+      <MonoChip.Outcome outcome="approved" />
+      <MonoChip.Outcome outcome="takenOver" />
+      <MonoChip.Outcome outcome="changesAsked" />
+      <MonoChip.Outcome outcome="commented" />
+    </>,
+  );
+  const look = (text: string) => {
+    const style = getComputedStyle(screen.getByText(text));
+    return [style.borderTopColor, style.color];
+  };
+  const GREEN = "rgb(91, 227, 154)";
+  expect(look("approved")).toEqual([GREEN, GREEN]);
+  expect(look("taken over")).toEqual([GREEN, GREEN]);
+  expect(look("changes asked")).toEqual(["rgb(42, 143, 176)", "rgb(79, 216, 255)"]);
+  expect(look("commented")).toEqual(["rgb(30, 58, 82)", "rgb(143, 166, 186)"]);
+});
+
+// Board R.6: a deep review's thread whose finding blocks, in the risk's orange, at its line's height.
+test("MonoChip.Blocks marks a draft thread that blocks", () => {
+  render(<MonoChip.Blocks />);
+  const style = getComputedStyle(screen.getByText("Blocks"));
+  expect([style.borderTopColor, style.color, style.textTransform]).toEqual(["rgb(255, 140, 66)", "rgb(255, 140, 66)", "uppercase"]);
+});
+
 test("MonoChip.State says a machine's state in board 0.1's capitals: red when gone, gold when it waits for a tick", () => {
   render(
     <>

@@ -32,6 +32,8 @@ const button = recipe({
       plan: `border border-state-plan bg-transparent font-mono text-state-plan uppercase hover:not-disabled:not-aria-disabled:bg-state-plan-tint ${PRESSED.plan} ${FOCUS_RING} disabled:border-edge disabled:text-fg-muted aria-disabled:border-edge aria-disabled:text-fg-muted`,
       // `.mu` link (board 4.2's "Continue without an issue"): the body's words in the muted colour, underlined, at the
       // row's start; no box. A 44px hit area on the phone.
+      // `.btn.ora` (board R.6's Run QA): outlined in the QA orange, the QA card's colour; it fills orange when pressed.
+      qa: `border border-state-qa bg-transparent font-mono text-state-qa uppercase hover:not-disabled:not-aria-disabled:bg-state-qa-tint ${PRESSED.qa} ${FOCUS_RING} disabled:border-edge disabled:text-fg-muted aria-disabled:border-edge aria-disabled:text-fg-muted`,
       quiet: `min-h-7 max-wide:min-h-11 self-start border-0 bg-transparent p-0 text-left font-body text-sm/[normal] text-fg-muted underline underline-offset-2 hover:not-disabled:not-aria-disabled:text-fg ${PRESSED.accent} ${FOCUS_RING} disabled:cursor-not-allowed disabled:text-fg-muted/60 aria-disabled:text-fg-muted/60`,
       danger:
         `border border-danger bg-transparent font-mono text-danger uppercase hover:not-disabled:not-aria-disabled:bg-danger-tint ${PRESSED.danger} ${FOCUS_RING} disabled:border-edge disabled:text-fg-muted aria-disabled:border-edge aria-disabled:text-fg-muted`,
@@ -59,10 +61,10 @@ const padding = recipe({
 });
 
 /** The looks with a box whose side padding is `padding`'s. */
-const BOXED: ReadonlySet<ButtonProps["variant"]> = new Set(["primary", "secondary", "dim", "attention-primary", "attention-secondary", "plan", "danger"]);
+const BOXED: ReadonlySet<ButtonProps["variant"]> = new Set(["primary", "secondary", "dim", "attention-primary", "attention-secondary", "plan", "qa", "danger"]);
 
 export type ButtonProps = Omit<ComponentProps<"button">, "className" | "style"> & {
-  variant?: "primary" | "secondary" | "ghost" | "link" | "attention" | "attention-primary" | "attention-secondary" | "dim" | "danger" | "plan" | "quiet";
+  variant?: "primary" | "secondary" | "ghost" | "link" | "attention" | "attention-primary" | "attention-secondary" | "dim" | "danger" | "plan" | "qa" | "quiet";
   /** A boxed look's side padding: `regular` (default) or `compact` (a row of four in a narrow panel, board 5.14). */
   size?: "regular" | "compact";
 };

@@ -485,3 +485,22 @@ test("Card.Evidence aligns to the end, and Card.Size spaced puts its parts apart
   expect(proposal.top).toBe(risk.top);
   expect(proposal.left - risk.right).toBe(10);
 });
+
+// The Review desk Task 19b (board R.6): a deep review's thread, its place in cyan mono, its mark and controls on one row,
+// its words under them, in the draft box.
+test("Card.Thread draws a draft thread in the draft box", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Add a timeout to the example runner</Card.Title>
+      <Card.Thread place="runner/exec.rs:88" mark={<span>Blocks</span>} actions={<Button variant="dim">Drop</Button>}>
+        On timeout the child keeps running.
+      </Card.Thread>
+    </Card>,
+  );
+  const place = screen.getByText("runner/exec.rs:88");
+  expect(getComputedStyle(place).color).toBe("rgb(79, 216, 255)");
+  expect(getComputedStyle(place).fontFamily).toMatch(/Mono/);
+  const box = screen.getByText("On timeout the child keeps running.").closest("[data-part=draft-thread]")!;
+  expect(getComputedStyle(box).borderTopColor).toBe("rgb(30, 58, 82)");
+  expect(box.contains(screen.getByRole("button", { name: "Drop" }))).toBe(true);
+});
