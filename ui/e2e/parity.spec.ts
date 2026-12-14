@@ -181,6 +181,9 @@ for (const viewport of PARITY_VIEWPORTS) {
     });
 
     test("the hive and each Item's cell", async ({ page, hud }) => {
+      // It photographs every cell of the fixture, one by one: 16 to 20 s alone, against Playwright's 30 s, so a full run's
+      // load pushed it over the limit (Tasks 6b, 14 and 19b). Slow gives it three times the time, not a skipped cell.
+      test.slow();
       await openParity(page, hud, narrow);
       expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), "motion is reduced").toBe(true);
       const hive = page.getByTestId("hive");
