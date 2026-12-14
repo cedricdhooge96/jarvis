@@ -133,6 +133,28 @@ pub struct LaneOutcome {
     pub head: String,
     /// How it ended.
     pub end: LaneEnd,
+    /// Why a `failed` one failed, in the words of its history line (GitHub's refusal, the
+    /// commit GitHub put it on, the lost answer): the desk draws it under the row that stays
+    /// in the lane (board R.7). None for the other ends, and in a store from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Why a lane approval the write guard held failed: the guard writes only a "would" line.
+const GUARDED: &str = "the write guard held the approval: nothing was sent";
+
+/// Why `item`'s newest lane approval failed, while it is of the item's head: what the desk
+/// draws under a row that stays in the lane (board R.7). None after any other end, after a
+/// push, or before a lane approval.
+#[must_use]
+pub(crate) fn failure(item: &Item) -> Option<&str> {
+    let review = item.requested_review.as_ref()?;
+    review
+        .lane_outcome
+        .as_ref()
+        .filter(|outcome| outcome.end == LaneEnd::Failed && outcome.head == review.head)?
+        .reason
+        .as_deref()
 }
 
 /// The prefix of batch `batch`'s confirm card ids.
@@ -398,6 +420,15 @@ const ASK_ME_NOW: &str = "Send review is on Ask me now";
 /// has no text to keep, so one that did not go leaves no `unsent`, and the row stays in the
 /// lane for the next APPROVE n.
 fn ended(item: &mut Item, head: &str, end: LaneEnd) {
+    ended_with(item, head, end, None);
+}
+
+/// `item`'s newest lane approval, of `head`, failed for `reason`.
+fn failed(item: &mut Item, head: &str, reason: String) {
+    ended_with(item, head, LaneEnd::Failed, Some(reason));
+}
+
+fn ended_with(item: &mut Item, head: &str, end: LaneEnd, reason: Option<String>) {
     let Some(review) = item.requested_review.as_mut() else {
         return;
     };
@@ -407,6 +438,7 @@ fn ended(item: &mut Item, head: &str, end: LaneEnd) {
     review.lane_outcome = Some(LaneOutcome {
         head: head.to_owned(),
         end,
+        reason,
     });
     if end == LaneEnd::Approved {
         review_card::answered(item, head);
@@ -604,14 +636,13 @@ pub(crate) fn after_read(
         // A `Lost` send with no time it left was cut off before its request: a restart while
         // the pause held it. It never went, so it was not refused.
         let never_left = send.phase == SendPhase::Lost && send.left_at.is_none();
-        let end = if found {
-            LaneEnd::Approved
+        if found {
+            ended(item, &send.head, LaneEnd::Approved);
         } else if moved || never_left {
-            LaneEnd::NotApproved
+            ended(item, &send.head, LaneEnd::NotApproved);
         } else {
-            LaneEnd::Failed
-        };
-        ended(item, &send.head, end);
+            failed(item, &send.head, review_write::LOST_NOT_FOUND.to_owned());
+        }
     }
     work
 }
@@ -631,19 +662,22 @@ pub(crate) fn sent(
     });
     let work = review_write::sent(id, item, (commit, event), result, now);
     if lane {
-        let end = match result {
+        match result {
             Ok(SendOutcome::Sent { commit: put_on, .. })
                 if put_on == commit && event == ReviewEvent::Approve =>
             {
-                Some(LaneEnd::Approved)
+                ended(item, commit, LaneEnd::Approved);
             }
-            Ok(_) | Err(SendError::Refused(_)) => Some(LaneEnd::Failed),
-            Err(SendError::HeadMoved) => Some(LaneEnd::NotApproved),
+            Ok(SendOutcome::Sent { commit: put_on, .. }) => {
+                failed(item, commit, review_write::approval_elsewhere(put_on));
+            }
+            Ok(SendOutcome::Guarded) => failed(item, commit, GUARDED.to_owned()),
+            Err(SendError::Refused(reason)) => {
+                failed(item, commit, review_write::not_sent(reason));
+            }
+            Err(SendError::HeadMoved) => ended(item, commit, LaneEnd::NotApproved),
             // Still `Lost`: the next read decides it (`after_read`).
-            Err(SendError::Lost { .. }) => None,
-        };
-        if let Some(end) = end {
-            ended(item, commit, end);
+            Err(SendError::Lost { .. }) => {}
         }
     }
     work

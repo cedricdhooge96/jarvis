@@ -1270,6 +1270,7 @@ fn an_older_outcome_at_the_same_head_is_not_this_confirms() {
     review_mut(&mut state, API).lane_outcome = Some(crate::domain::lane_approval::LaneOutcome {
         head: HEAD.to_owned(),
         end: crate::domain::lane_approval::LaneEnd::Approved,
+        reason: None,
     });
     let (_, confirmed, inbox) = confirmed(&state, &inbox);
 
@@ -1396,4 +1397,75 @@ fn on_automatic_a_row_whose_deep_review_failed_is_not_approved() {
     assert_eq!(review_of(&next, API).pending_send, None);
     let (read, _) = read_green(&next, &inbox, API);
     assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
+}
+
+/// Task 16 round 2: why the row's newest lane approval failed, as its item keeps it (board R.7's
+/// after-Confirm desk draws it under the row).
+fn failure_of(state: &HudState, item: &str) -> Option<String> {
+    crate::domain::lane_approval::failure(&state.items[&item_id(item)]).map(str::to_owned)
+}
+
+/// A refusal of GitHub stays on the row with GitHub's words, while the row stays in the lane.
+#[test]
+fn a_refused_lane_approval_keeps_githubs_words_on_its_row() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+    let (_, read) = read_green(&confirmed, &inbox, API);
+
+    let refused = review_sent(
+        &read,
+        &inbox,
+        API,
+        Err(SendError::Refused(
+            "Review Can not approve your own pull request".to_owned(),
+        )),
+    );
+
+    assert_eq!(lane_of(&refused, API), Some(Lane::In));
+    assert_eq!(
+        failure_of(&refused, API).as_deref(),
+        Some("could not send the review: Review Can not approve your own pull request")
+    );
+}
+
+/// An approval GitHub put on another commit failed for this head: the row says where it went.
+#[test]
+fn an_approval_put_on_another_commit_says_so_on_its_row() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+    let (_, read) = read_green(&confirmed, &inbox, API);
+
+    let elsewhere = review_sent(
+        &read,
+        &inbox,
+        API,
+        Ok(SendOutcome::Sent {
+            commit: MOVED.to_owned(),
+            at: None,
+            left_at: now(),
+        }),
+    );
+
+    assert_eq!(
+        failure_of(&elsewhere, API).as_deref(),
+        Some("GitHub put the approval on 444444444444: nothing merges")
+    );
+}
+
+/// An approved row carries no failure.
+#[test]
+fn only_a_failed_lane_approval_has_a_failure() {
+    let (state, inbox) = two_rows();
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+    let (_, read) = read_green(&confirmed, &inbox, API);
+    let (_, read) = read_green(&read, &inbox, WEB);
+    let approved = review_sent(&read, &inbox, API, Ok(approved_at_head()));
+    let refused = review_sent(
+        &approved,
+        &inbox,
+        WEB,
+        Err(SendError::Refused("Something went wrong".to_owned())),
+    );
+    assert_eq!(failure_of(&refused, API), None);
+    assert!(failure_of(&refused, WEB).is_some());
 }

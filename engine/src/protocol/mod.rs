@@ -1116,6 +1116,7 @@ fn review_view(
         },
         approves_by_itself: approves_by_itself(state, inbox, item),
         sending: review.pending_send.as_ref().is_some_and(|send| send.lane),
+        failed: crate::domain::lane_approval::failure(item).map(str::to_owned),
     });
     Some(ReviewItemView {
         opened: crate::domain::review_start::opened(item),
@@ -2091,6 +2092,14 @@ mod tests {
                 lost_at: None,
             });
         })?;
+        // Task 16 round 2: a row whose lane approval GitHub refused says why (board R.7).
+        let failed = lane_row("acme/web-app", 81, |review| {
+            review.lane_outcome = Some(crate::domain::lane_approval::LaneOutcome {
+                head: review.head.clone(),
+                end: crate::domain::lane_approval::LaneEnd::Failed,
+                reason: Some("could not send the review: Something went wrong".to_owned()),
+            });
+        })?;
         let automatic: InboxDoc = serde_json::from_value(json!({
             "kind": "flows", "repo": "acme/api",
             "layer": {"flows": {"review-request": {"steps": {
@@ -2107,7 +2116,7 @@ mod tests {
             frame.item_views[id]
                 .review
                 .as_ref()
-                .and_then(|review| review.lane)
+                .and_then(|review| review.lane.clone())
         };
         let api_lane = lane(&api).ok_or("acme/api has no lane")?;
         let web_lane = lane(&web).ok_or("acme/web-app has no lane")?;
@@ -2133,6 +2142,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(lane(&sending).ok_or("the sending row has no lane")?)?,
             json!({"inLane": true, "approvesByItself": false, "sending": true})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&failed).ok_or("the failed row has no lane")?)?,
+            json!({"inLane": true, "approvesByItself": false, "sending": false,
+                "failed": "could not send the review: Something went wrong"})
         );
         assert_eq!(
             serde_json::to_value(LaneHold::NotABumpOrDocsOrTests)?,
@@ -3840,9 +3854,10 @@ mod tests {
         // the `automatic` doc names the Merge step too.
         // Task 14: `ChangeFacts`' `additions`, `deletions` and `files` (in place of `lines`),
         // `bumpFiles` (`BumpFiles`) and `devDependencies`, the desk's lane rows.
+        // Task 16 round 2: `LaneView.failed`, why a row's lane approval failed.
         (
             50,
-            "0c89513cd1d2ff4640b7b392150fa2b3266aaeeabb822115041cff2d73fc0346",
+            "149aa253c3f688acfa3cd047602cde5beb13d7c80faf5dccb2a4c90b8d1e0d23",
         ),
     ];
 

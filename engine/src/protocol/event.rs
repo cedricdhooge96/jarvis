@@ -193,7 +193,7 @@ pub struct ReviewItemView {
 
 /// Where a review item Start opened stands with the fast lane (the Review desk, Task 13): FAST
 /// LANE, or ONE AT A TIME with its reason or none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub struct LaneView {
@@ -213,6 +213,13 @@ pub struct LaneView {
     /// rows in the lane that are not sending and do not approve by themselves, the rows its
     /// confirm card would list (`lane_approval::rows`).
     pub sending: bool,
+    /// Why its newest lane approval at its head failed (GitHub's refusal, the commit GitHub
+    /// put it on, a lost answer, the write guard), in the words of its history line
+    /// (`lane_approval::failure`): such a row stays in the lane, and the desk says why under
+    /// it (board R.7). Absent after any other end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failed: Option<String>,
 }
 
 /// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.

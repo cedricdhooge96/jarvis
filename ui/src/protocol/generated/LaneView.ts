@@ -27,4 +27,11 @@ approvesByItself: boolean,
  * rows in the lane that are not sending and do not approve by themselves, the rows its
  * confirm card would list (`lane_approval::rows`).
  */
-sending: boolean, };
+sending: boolean, 
+/**
+ * Why its newest lane approval at its head failed (GitHub's refusal, the commit GitHub
+ * put it on, a lost answer, the write guard), in the words of its history line
+ * (`lane_approval::failure`): such a row stays in the lane, and the desk says why under
+ * it (board R.7). Absent after any other end.
+ */
+failed?: string, };
