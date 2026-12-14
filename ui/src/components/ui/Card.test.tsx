@@ -506,7 +506,7 @@ test("Card.Thread draws a draft thread in the draft box", () => {
 });
 
 // The Review desk Task 19b fix round 1 (board R.6, `.opt` at 1fr 1fr 1fr): a draft's three answers in one row.
-test("Card.Answers row puts three answers abreast, each as wide", () => {
+test("Card.Answers row puts three answers abreast", () => {
   render(
     <Card kind="review" entering={false} waits={false}>
       <Card.Title>Add a timeout to the example runner</Card.Title>
@@ -519,5 +519,43 @@ test("Card.Answers row puts three answers abreast, each as wide", () => {
   );
   const box = (name: string) => screen.getByRole("button", { name }).getBoundingClientRect();
   expect([box("Comment").top, box("Approve").top]).toEqual([box("Request changes").top, box("Request changes").top]);
-  expect(box("Approve").width).toBe(box("Request changes").width);
+});
+
+// The Review desk Task 19b fix round 2 (board R.6's fork card): the draft box holds a line and a field under it.
+test("Card.DraftBox frames a line and a field in the draft box", () => {
+  render(
+    <Card kind="review" entering={false} waits={false}>
+      <Card.Title>Fix the help text of the import command</Card.Title>
+      <Card.DraftBox>
+        <span>Head in a fork: only the reviewers read the code.</span>
+        <textarea aria-label="Summary" defaultValue="1 finding." />
+      </Card.DraftBox>
+    </Card>,
+  );
+  const box = screen.getByRole("textbox", { name: "Summary" }).parentElement!;
+  expect(box.contains(screen.getByText("Head in a fork: only the reviewers read the code."))).toBe(true);
+  expect(getComputedStyle(box).borderTopColor).toBe("rgb(30, 58, 82)");
+  expect(screen.getByText("Head in a fork: only the reviewers read the code.").getBoundingClientRect().bottom).toBeLessThanOrEqual(screen.getByRole("textbox").getBoundingClientRect().top);
+});
+
+// Fix round 2: in the row, each answer starts from its label's width and never wraps: "Request changes" on one line at
+// the Review card's width at 1440 (about 396px free).
+test("Card.Answers row keeps each label on one line", () => {
+  render(
+    <div style={{ width: "396px" }}>
+      <Card kind="review" entering={false} waits={false}>
+        <Card.Title>Add a timeout to the example runner</Card.Title>
+        <Card.Answers look="row">
+          <Button variant="attention-primary">Request changes</Button>
+          <Button variant="attention-secondary">Comment</Button>
+          <Button variant="attention-secondary">Approve</Button>
+        </Card.Answers>
+      </Card>
+    </div>,
+  );
+  const change = screen.getByRole("button", { name: "Request changes" });
+  expect(getComputedStyle(change).whiteSpace).toBe("nowrap");
+  // One line: the boxed button's 44px; a wrapped label would make it taller.
+  expect(change.getBoundingClientRect().height).toBe(44);
+  expect(change.getBoundingClientRect().top).toBe(screen.getByRole("button", { name: "Approve" }).getBoundingClientRect().top);
 });

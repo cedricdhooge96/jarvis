@@ -309,12 +309,14 @@ function CardActions({ children, "data-part": part }: { children: ReactNode; "da
  * under the phone's More answers.
  */
 const answers = recipe({
-  base: "grid gap-2",
-  variants: { look: { pair: "grid-cols-2", row: "grid-cols-3", stack: "grid-cols-1" } },
+  base: "gap-2",
+  // `row` is a flex row, not three equal columns: each answer starts from its label's width and keeps it on one line
+  // (R.6's `.btn` never wraps), so "Request changes" fits at the Review card's width at 1440.
+  variants: { look: { pair: "grid grid-cols-2", row: "flex *:flex-1 *:basis-auto *:whitespace-nowrap", stack: "grid grid-cols-1" } },
   defaults: { look: "pair" },
 });
 
-/** `.opt`: a card's answers as equal buttons, `pair` two abreast (default), `row` three abreast, or `stack` one under the other. */
+/** `.opt`: a card's answers, `pair` two equal abreast (default), `row` in one row as wide as their labels, or `stack` one under the other. */
 function CardAnswers({ look = "pair", children }: { look?: "pair" | "row" | "stack"; children: ReactNode }) {
   return <div className={answers({ look })}>{children}</div>;
 }
@@ -443,6 +445,14 @@ function CardRuled({ look = "above", children }: { look?: "above" | "around"; ch
 }
 
 /** A section's lines: each a term in the mono face and its words; on a phone the words go under their term. */
+/**
+ * Board R.6's fork card: the draft box holding more than words, a line and the field that edits the summary under it.
+ * `Card.Draft` is a paragraph and holds no field.
+ */
+function CardDraftBox({ children }: { children: ReactNode }) {
+  return <div className={`${draftBox({ face: "body" })} flex flex-col gap-2 whitespace-normal`}>{children}</div>;
+}
+
 export type CardThreadProps = {
   /** "runner/exec.rs:88": the file and line it comments on. */
   place: string;
@@ -517,4 +527,5 @@ export const Card = Object.assign(CardRoot, {
   Ruled: CardRuled,
   Pairs: CardPairs,
   Thread: CardThread,
+  DraftBox: CardDraftBox,
 });

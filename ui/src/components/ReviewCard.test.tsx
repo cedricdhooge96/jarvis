@@ -282,11 +282,13 @@ test("a fork's head shows its line and no run qa", async () => {
     // Board R.6's fork card: the facts with no checks part, the fork line once, in gold, at the draft's start.
     expect(within(card).getByText("teammate-a · head in a fork · +64 −8 · 4 files")).toBeTruthy();
     expect(card.textContent?.match(/only the reviewers read the code/g)).toHaveLength(1);
+    // Its short form: the fork line leads the draft's box and the summary stays the user's to edit under it (R.6's
+    // note); no run line and no Inline comments label; the threads still edit and drop.
     const line = within(card).getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.");
-    expect(line.parentElement?.textContent).toBe("Head in a fork: only the reviewers read the code. No install, no checks, no QA. 1 finding.");
-    // Its short form: no run line, no Summary field and no Inline comments label; the threads still edit and drop.
+    const summary = within(card).getByRole("textbox", { name: "Summary" });
+    expect(summary).toHaveProperty("value", "1 finding.");
+    expect(line.closest("div")?.contains(summary)).toBe(true);
     expect(within(card).queryByText(/^Deep review of/)).toBeNull();
-    expect(within(card).queryByRole("textbox", { name: "Summary" })).toBeNull();
     expect(within(card).queryByText(/^Inline comments/)).toBeNull();
     expect(within(card).getByRole("button", { name: "Drop runner/config.rs:21" })).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "Run QA" })).toBeNull();

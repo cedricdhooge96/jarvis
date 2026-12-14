@@ -6659,9 +6659,10 @@ for (const viewport of PARITY_VIEWPORTS) {
         await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes"]);
       } else {
         await expect(card.locator("[data-action=answer]")).toHaveText(["Request changes", "Comment", "Approve"]);
-        // Board R.6: the three answers in one row.
-        const tops = await card.locator("[data-action=answer]").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
-        expect(new Set(tops).size).toBe(1);
+        // Board R.6: the three answers in one row, each label on one line.
+        const boxes = await card.locator("[data-action=answer]").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect()).map(({ top, height }) => ({ top, height })));
+        expect(new Set(boxes.map(({ top }) => top)).size).toBe(1);
+        expect(boxes.every(({ height }) => height === 44)).toBe(true);
       }
       await calm(page);
       await checkAndSave(page, "the deep review's draft", `${shots}deep-review-draft.png`, { part: card });
@@ -6687,10 +6688,10 @@ for (const viewport of PARITY_VIEWPORTS) {
       await devHook(page, "apply", { items: { [id]: { requestedReview: { headInFork: true } } } });
       await devHook(page, "setReviewViews", { [id]: { opened: true, draftStale: false, headInFork: true } });
       await expect(card.getByText("Head in a fork: only the reviewers read the code. No install, no checks, no QA.")).toHaveCSS("color", GOLD);
-      // Board R.6's fork card in its short form: no checks part, no run line, no Summary field.
+      // Board R.6's fork card in its short form: no checks part, no run line; the summary, editable, under the fork line.
       await expect(card.getByText("teammate-a · head in a fork · +64 −8 · 4 files", { exact: true })).toBeVisible();
       await expect(card.getByText(/^Deep review of/)).toHaveCount(0);
-      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveCount(0);
+      await expect(card.getByRole("textbox", { name: "Summary" })).toHaveValue("1 finding.");
       await expect(card.getByRole("button", { name: "Run QA" })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Comment" })).toHaveCSS("background-color", GOLD);
       await calm(page);
