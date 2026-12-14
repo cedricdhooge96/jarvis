@@ -278,6 +278,13 @@ describe("the desk", () => {
     const column = document.querySelector<HTMLElement>("[data-part=question]")!;
     const card = await within(column).findByTestId("question-b7-approve-1");
     expect(within(card).getByText("acme/api #482 Bump spring-boot from 3.4 to 3.5")).toBeTruthy();
+    // A second press while the card is open brings it up and sends nothing. The fake engine keeps only the newest taken
+    // `batchSettings` doc of a batch, as the engine's slice does, so the doc's id says whether a second one went.
+    const approveDocs = () => app.transport.inbox().filter((entry) => entry.kind === "batchSettings" && entry.approveLane === true).map((entry) => entry.id);
+    const first = approveDocs();
+    fireEvent.click(within(desk).getByRole("button", { name: "Approve 1" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(approveDocs()).toEqual(first);
     fireEvent.keyDown(within(card).getByRole("button", { name: "Back · Esc" }), { key: "Escape" });
     await waitFor(() => expect(app.transport.inbox().some((entry) => entry.kind === "answer" && entry.question === "b7-approve-1" && entry.answer === "Back")).toBe(true));
     await waitFor(() => expect(within(column).queryByTestId("question-b7-approve-1")).toBeNull());

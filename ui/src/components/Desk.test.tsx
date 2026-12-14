@@ -128,6 +128,12 @@ test("approve n is pressed while its confirm card is open", () => {
   expect(screen.getByRole("button", { name: "Approve 2" }).getAttribute("aria-pressed")).toBe("true");
 });
 
+test("the lane's line says the set waits while its card is open", () => {
+  renderDesk({ view: { ...VIEW, laneCard: "b7-approve-1" as QuestionId, result: "5 approved, 2 failed." } });
+  expect(screen.getByText("The set waits on the confirm card.")).toBeTruthy();
+  expect(screen.queryByText("5 approved, 2 failed.")).toBeNull();
+});
+
 test("the lane's line says the last confirm's result", () => {
   renderDesk({ view: { ...VIEW, result: "5 approved, 2 failed." } });
   expect(screen.getByText("5 approved, 2 failed.")).toBeTruthy();

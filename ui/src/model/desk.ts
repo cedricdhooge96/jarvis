@@ -158,7 +158,10 @@ function readWords(read: RequestedReview["read"]): string | null {
   return first === "" ? null : `read: ${first.charAt(0).toLowerCase()}${first.slice(1)}`;
 }
 
-/** The engine's line as a sentence: its first letter a capital, a full stop at its end. */
+/**
+ * The engine's reason is a fragment of a history line ("could not send the review: …"); the desk draws a row's reason
+ * as a sentence, as it draws the hold words ("Checks not green."), so a failed row reads like a held one.
+ */
 function sentence(line: string): string {
   const capital = `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;

@@ -6521,10 +6521,17 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
       const back = card.getByRole("button", { name: "Back · Esc" });
       await expect(back).toBeFocused();
+      // R.7 draws Back with its focus ring, also after a mouse press of APPROVE n.
+      expect(await back.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+      await expect(desk.locator("[data-part=desk-section]").filter({ visible: true }).first()).toContainText(narrow ? "Fast lane · 7" : "The set waits on the confirm card.");
       await expect(card.getByRole("button", { name: narrow ? "Confirm 7" : "Confirm 7 · Enter" })).toBeVisible();
       await expect(card).toHaveCSS("border-top-color", GOLD);
-      await calm(page);
+      // The card's shot keeps the focus on Back, so its ring shows as R.7 draws it (`calm` would blur it).
+      await page.mouse.move(0, 0);
+      await expect(back).toBeFocused();
+      await expect(back).not.toHaveCSS("outline-style", "none");
       await checkAndSave(page, "the confirm card", `${shots}lane-confirm.png`, { part: card });
+      await calm(page);
       await checkAndSave(page, "the confirm card over the HUD", `${shots}lane-confirm-screen.png`);
       // Escape presses Back: the card is answered and closes, and nothing is approved. The shots moved the focus.
       await back.press("Escape");

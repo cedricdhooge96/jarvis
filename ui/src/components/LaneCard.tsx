@@ -26,7 +26,9 @@ export function LaneCard({ question, startFacts, isEntering, answering, writable
 
   useEffect(() => {
     if (isOpen) {
-      back.current?.focus();
+      // The card mostly opens from a mouse press of APPROVE n, after which a browser shows no ring on a focus by script:
+      // the ring is what tells the user that Enter presses Back (board R.7).
+      back.current?.focus({ focusVisible: true });
     }
   }, [isOpen]);
 

@@ -171,8 +171,8 @@ export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane
         <div className={view.lane.length === 0 ? WIDE_ONLY : undefined}>
           <DeskList.Section
             label={`Fast lane · ${view.lane.length}`}
-            note={view.result ?? (view.lane.length === 0 ? "No row waits in the lane." : "Facts put a row here. The read can only take a row out.")}
-            noteTone={view.result === null ? "muted" : "attention"}
+            note={laneNote(view)}
+            noteTone={view.laneCard === null && view.result !== null ? "attention" : "muted"}
             action={approve}
           />
           {rows("lane", view.lane, (left) => `+ ${left.length} more in the lane`)}
@@ -197,4 +197,12 @@ export function Desk({ view, focused, writable, sending, onPressRow, onOutOfLane
 function answeredMore(left: readonly DeskRow[]): string {
   const words = (each: DeskRow) => (each.word === null ? each.place : `${each.place} ${each.word.word.charAt(0)}${each.word.word.slice(1).toLowerCase()}${each.word.sub === null ? "" : ` · ${each.word.sub}`}`);
   return left.length <= 3 ? `+ ${left.length} more: ${left.map(words).join(", ")}` : `+ ${left.length} more`;
+}
+
+/** The lane's line (board R.7): the open card holds the set, then the last confirm's result, then what puts a row here. */
+function laneNote(view: DeskView): string {
+  if (view.laneCard !== null) {
+    return "The set waits on the confirm card.";
+  }
+  return view.result ?? (view.lane.length === 0 ? "No row waits in the lane." : "Facts put a row here. The read can only take a row out.");
 }
