@@ -23,6 +23,9 @@ import {
   scopeFlows,
   stepGroups,
   stepSummary,
+  stepName,
+  runWhenLabel,
+  takesIssues,
   textLimits,
   AUTOMATIC_ELSEWHERE,
 } from "./flows";
@@ -104,6 +107,27 @@ describe("the Review request flow (board R.9)", () => {
     ]);
   });
 
+  test("the steps carry board R.9's names in this flow alone", () => {
+    const flow = review();
+    expect(flow.steps.map((step) => stepName(flow.kind, step.key as BuiltInStep))).toEqual(["Quick read", "Send review", "Issue", "Workspace", "Implement", "Checks", "Publish", "Follow CI", "Merge", "Clean up"]);
+    expect(stepName("code", "publish")).toBe("Open the PR");
+    // The setting rows and the dependency words read the same names.
+    const settings = flowSettingsOf(viewWith(), REPO);
+    expect(settings.find((setting) => setting.key === `flow:${REPO}:review-request:publish:decides`)?.label).toBe("Review request step 11 Publish: Who decides");
+    expect(neededBy(flow, "publish", () => true)).toEqual(["Follow CI needs Publish", "Merge needs Publish"]);
+  });
+
+  test("each step's Run when in board R.9's short words", () => {
+    const flow = review();
+    expect(flow.steps.map((step) => runWhenLabel(flow.kind, step.key as BuiltInStep))).toEqual(["always", "always", "on a take-over", "on a take-over", "on a take-over", "on a take-over", "on a take-over", "after approval or take-over", "after approval or take-over", "always"]);
+    expect(runWhenLabel("code", "publish")).toBeNull();
+  });
+
+  test("no issue may take this flow: the tab offers no preview on an issue", () => {
+    expect(takesIssues("reviewRequest")).toBe(false);
+    expect(takesIssues("code")).toBe(true);
+  });
+
   test("each step's line says what it does for a review item", () => {
     const flow = review();
     const line = (key: string) => {
@@ -138,6 +162,7 @@ describe("the Review request flow (board R.9)", () => {
       expect(decidesOf(desktop, REPO, step).offer).toBeUndefined();
       expect(decidesOf(desktop, REPO, step).note).toMatch(/^Automatic is set only here: on the desktop, in this repository's layer\./);
     }
+    expect(decidesOf(desktop, REPO, "sendReview").note).toBe("Automatic is set only here: on the desktop, in this repository's layer. A phone, a flow file and My defaults cannot set it. The same holds for Publish, Follow CI and Merge in this flow.");
     expect(decidesOf(desktop, REPO, "checks").note).toBeUndefined();
     // My defaults: the engine refuses Automatic there (`flow::refusal`), on the desktop too.
     const mine = flowSettingsOf(viewWith(), MY_DEFAULTS);

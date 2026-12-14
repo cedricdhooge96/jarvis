@@ -272,8 +272,9 @@ const GROUPS: Readonly<Record<FlowKind, readonly { label: string; note?: string;
 
 /** `flow`'s steps in its kind's groups, each group with the steps the flow has. */
 export function stepGroups(flow: FlowView): StepGroup[] {
+  const named = builtInSteps(flow);
   return GROUPS[flow.kind].flatMap(({ label, note, steps }) => {
-    const here = steps.flatMap((key) => flow.steps.filter((step) => step.key === key));
+    const here = steps.flatMap((key) => named.filter((step) => step.key === key));
     return here.length === 0 ? [] : [{ label, ...(note === undefined ? {} : { note }), steps: here }];
   });
 }
@@ -281,6 +282,11 @@ export function stepGroups(flow: FlowView): StepGroup[] {
 /** Whether a flow of `kind` shows `+ YOUR STEP` rows: code flows only (D6). */
 export function takesOwnSteps(kind: FlowKind): boolean {
   return kind === "code";
+}
+
+/** Whether an issue may take a flow of `kind`, so Preview on an issue shows what would run: never the Review request flow's. */
+export function takesIssues(kind: FlowKind): boolean {
+  return kind !== "reviewRequest";
 }
 
 /** Whether + New flow copies a flow of `kind`: the Review request flow is the one of its kind (the engine refuses a copy). */
@@ -297,9 +303,44 @@ export const OWN_POINTS: readonly { point: OwnPoint; after: BuiltInStep; label: 
   { point: "afterMerge", after: "merge", label: "after the merge" },
 ];
 
-/** A flow's built-in steps: its `steps` without the own steps the engine puts after their points (D14). */
-export function builtInSteps(flow: Pick<FlowView, "steps">): (StepView & { key: BuiltInStep })[] {
-  return flow.steps.filter((step): step is StepView & { key: BuiltInStep } => isBuiltInKey(step.key));
+/**
+ * A flow's built-in steps: its `steps` without the own steps the engine puts after their points (D14), each named as
+ * its flow's kind names it (`stepName`).
+ */
+export function builtInSteps(flow: Pick<FlowView, "steps" | "kind">): (StepView & { key: BuiltInStep })[] {
+  return flow.steps.filter((step): step is StepView & { key: BuiltInStep } => isBuiltInKey(step.key)).map((step) => ({ ...step, name: stepName(flow.kind, step.key) }));
+}
+
+/**
+ * Board R.9's names of the Review request flow's steps. The built-in steps are shared with the code flows, but here they
+ * do less (no issue, no new PR, a follow that only watches), so the code flow's names would say what this flow never does.
+ */
+const REVIEW_NAMES: Partial<Record<BuiltInStep, string>> = {
+  issue: "Issue",
+  workspace: "Workspace",
+  implement: "Implement",
+  publish: "Publish",
+  follow: "Follow CI",
+};
+
+/** A built-in step's name in a flow of `kind`: the Review request flow's own (board R.9), else the step's (`STEPS`). */
+export function stepName(kind: FlowKind, step: BuiltInStep): string {
+  return (kind === "reviewRequest" ? REVIEW_NAMES[step] : undefined) ?? STEP_WORDS[step].name;
+}
+
+/** Board R.9's short words of when a Review request flow's step runs (its Run when is fixed); null in any other flow. */
+export function runWhenLabel(kind: FlowKind, step: BuiltInStep): string | null {
+  if (kind !== "reviewRequest") {
+    return null;
+  }
+  switch (fixedRunWhen(kind, step)?.kind) {
+    case "takenOver":
+      return "on a take-over";
+    case "approvedOrTakenOver":
+      return "after approval or take-over";
+    default:
+      return "always";
+  }
 }
 
 /** The words of "who decides" on its chip: `Auto` (neutral) or `You` (gold), board 3.6. */
@@ -627,7 +668,7 @@ export function changedHere(flow: FlowView, scope: FlowScope): number {
  * "<step> needs <step>" (`flow::needs`). None for a step nothing on needs.
  */
 export function neededBy(flow: Pick<FlowView, "kind" | "steps">, step: BuiltInStep, on: (key: BuiltInStep) => boolean): string[] {
-  return builtInSteps(flow).flatMap(({ key }) => (on(key) && (NEEDS[key] ?? []).includes(step) ? [`${STEP_WORDS[key].name} needs ${STEP_WORDS[step].name}`] : []));
+  return builtInSteps(flow).flatMap(({ key }) => (on(key) && (NEEDS[key] ?? []).includes(step) ? [`${stepName(flow.kind, key)} needs ${stepName(flow.kind, step)}`] : []));
 }
 
 /** Whether "If it fails: Skip" is offered on `step`: never on a Required step, nor on one an on step needs (D11). */
@@ -754,8 +795,8 @@ export const AUTOMATIC_ELSEWHERE = "Stays Ask me here: Automatic is set only on 
 
 /** The words that say where Automatic of a Review request flow's write `step` is set, beside the others of its kind. */
 function automaticHere(step: BuiltInStep): string {
-  const others = (["sendReview", "publish", "follow", "merge"] as const).filter((each) => each !== step).map((each) => STEP_WORDS[each].number);
-  return `Automatic is set only here: on the desktop, in this repository's layer. A phone, a flow file and My defaults cannot set it. The same holds for steps ${others.slice(0, -1).join(", ")} and ${others.at(-1) ?? ""} of this flow.`;
+  const others = (["sendReview", "publish", "follow", "merge"] as const).filter((each) => each !== step).map((each) => stepName("reviewRequest", each));
+  return `Automatic is set only here: on the desktop, in this repository's layer. A phone, a flow file and My defaults cannot set it. The same holds for ${others.slice(0, -1).join(", ")} and ${others.at(-1) ?? ""} in this flow.`;
 }
 
 /**

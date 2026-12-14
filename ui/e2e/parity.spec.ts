@@ -1660,6 +1660,12 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(flows.locator("[data-part=group-label]")).toHaveText(["Read", "Take over", "Ship", "Finish"]);
       await expect(flows.locator("[data-part=group-note]")).toHaveText(["Always", "Runs only on a take-over", "After your approval or a take-over"]);
       await expect(flows.locator("[data-part=step-number]")).toHaveText(["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "15"]);
+      await expect(flows.locator("[data-part=step-name]")).toHaveText(["Quick read", "Send review", "Issue", "Workspace", "Implement", "Checks", "Publish", "Follow CI", "Merge", "Clean up"]);
+      // Board R.9 draws no Preview on an issue: no issue may take this flow.
+      await expect(flows.locator("[data-action=tool-preview]")).toHaveCount(0);
+      if (!narrow) {
+        await expect(flows.locator("[data-part=run-when]")).toHaveText(["always", "always", ...Array<string>(5).fill("on a take-over"), "after approval or take-over", "after approval or take-over", "always"]);
+      }
       const card = (step: string) => flows.locator(`[data-step-card="${step}"]`);
       // Board 0.1: V2, 11, 12 and 13 wait on you (gold `You`); V1 and the take-over work go on by themselves.
       await expect(card("sendReview").locator("[data-part=decides]")).toHaveText("You");
@@ -1691,6 +1697,27 @@ for (const viewport of PARITY_VIEWPORTS) {
         await checkAndSave(page, "Review request tab", `${shots}settings-flows-review.png`, { view: true });
       }
     });
+
+    if (narrow) {
+      test("a paired phone's Review request tab keeps Send review on Ask me (board R.9's phone)", async ({ page }) => {
+        await openHud(page, FIXTURE, "remote");
+        await openSettings(page, "repositories");
+        const dialog = page.locator("[data-part=settings-dialog]");
+        const section = dialog.locator("[data-part=repositories]");
+        await section.locator('[data-repo-tab="acme/site"]').click();
+        await section.getByRole("tab", { name: "Flows" }).click();
+        const flows = section.locator('[data-repo="acme/site"] [data-repo-page=flows]');
+        await flows.locator('[data-flow-tab="review-request"]').click();
+        await flows.locator('[data-step-card="sendReview"] [data-action=open-step]').click();
+        const panel = page.locator("dialog[data-part=step-sheet] [data-part=step-panel]");
+        const decides = panel.getByRole("radiogroup", { name: "Who decides" });
+        await expect(decides.getByRole("radio", { name: /Automatic/ })).toBeDisabled();
+        await expect(decides.getByRole("radio", { name: /Ask me/ })).toHaveAttribute("aria-checked", "true");
+        await expect(panel.locator("[data-part=decides-note]")).toHaveText("Stays Ask me here: Automatic is set only on the desktop, in a repository's own layer.");
+        await calm(page);
+        await checkAndSave(page, "V2's sheet on a paired phone", `${shots}settings-flows-review-remote.png`, { view: true });
+      });
+    }
 
     test("Quick task's step 11 panel: Linked PR, resume or a new PR (Ruling R21)", async ({ page, hud }) => {
       await openParity(page, hud, false);

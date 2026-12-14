@@ -20,7 +20,9 @@ import {
   STEP_FIELDS,
   stepGroups,
   stepSummary,
+  runWhenLabel,
   takesCopies,
+  takesIssues,
   takesOwnSteps,
   takesPrompt,
   wholeOf,
@@ -56,6 +58,7 @@ import { Cluster, Stack } from "../ui/Stack";
 import { Switch } from "../ui/Switch";
 import { Tabs } from "../ui/Tabs";
 import { FoldToggle } from "../ui/FoldToggle";
+import { Label } from "../ui/Label";
 import { TextField } from "../ui/TextField";
 import { FlowCompare } from "./FlowCompare";
 import { FlowExport, FlowImport, FlowSave } from "./FlowExchange";
@@ -292,6 +295,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
     const decidesRow = shown.get("decides");
     const onRow = shown.get("on");
     const model = modelWords(valueOf(step, shown, "model") as StepView["settings"]["model"], classes);
+    const runWhen = runWhenLabel(flow.kind, key);
     return (
       <StepCard key={key} data-step-card={key} selected={wide && selected?.key === key}>
         <StepCard.Open
@@ -306,6 +310,11 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
         />
         <StepCard.Aside>
           {wide && model !== null ? <MonoChip.Tag>{model}</MonoChip.Tag> : null}
+          {wide && runWhen !== null ? (
+            <Label size="small" data-part="run-when">
+              {runWhen}
+            </Label>
+          ) : null}
           {/* Board 3.6's phone draws no This repo chip: the name keeps the room (parity M2). */}
           {set && wide ? <MonoChip.Here>{here}</MonoChip.Here> : null}
           {/* The decides chip changes in place on the phone (board 3.6's phone); beside the list it reads, the panel edits. */}
@@ -546,7 +555,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
           {flow.builtIn ? <MonoChip.Here data-part="changed-here">{`Changed here: ${changedHere(flow, scope)}`}</MonoChip.Here> : null}
           {flowTools === null
             ? null
-            : TOOLS.filter((each) => !(remote && each.desktop)).map((each) => (
+            : TOOLS.filter((each) => !(remote && each.desktop) && (each.tool !== "preview" || takesIssues(flow.kind))).map((each) => (
                 <Button key={each.tool} variant="link" data-action={`tool-${each.tool}`} aria-pressed={tool === each.tool} onClick={() => openTool(each.tool)}>
                   {each.words}
                 </Button>

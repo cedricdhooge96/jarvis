@@ -249,10 +249,21 @@ function FieldRow({ field, label, shown, step, neededBy, maySkip, classes, tools
           </Stack>
         );
       case "decides": {
-        // A Review request flow's write outside the desktop's repository layer: the values the engine takes stay, the rest show disabled.
-        const { offer } = setting;
+        // The engine refuses Automatic of a Review request flow's write outside the desktop's repository layer
+        // (`flow::sets_a_review_write_to_automatic`): offered, it would only fail at Apply.
+        const { offer, note } = setting;
         const options = offer === undefined ? DECIDES : DECIDES.map((each) => ({ ...each, disabled: !offer.values.includes(stagedSetup(each.value)) }));
-        return <Segmented label={label} labelLook="hidden" tone={tone} value={value === "askMe" ? "askMe" : "automatic"} options={options} onValueChange={stage} />;
+        const choice = <Segmented label={label} labelLook="hidden" tone={tone} value={value === "askMe" ? "askMe" : "automatic"} options={options} onValueChange={stage} />;
+        return note === undefined ? (
+          choice
+        ) : (
+          <Stack gap="tight">
+            {choice}
+            <Pane.Note tone="muted" size="small" data-part="decides-note">
+              {note}
+            </Pane.Note>
+          </Stack>
+        );
       }
       case "model":
         return <ModelField label={label} value={value} classes={classes} stage={stage} onReset={() => onStage(setting.key, null)} />;
@@ -272,7 +283,7 @@ function FieldRow({ field, label, shown, step, neededBy, maySkip, classes, tools
   })();
 
   return (
-    <ShownSettingRow shown={shown} label={label} place={field === "instructions" || field === "options" ? "under" : "end"} {...(readOnly ? { note: setting.fixed ?? READ_ONLY_REPO_NOTE } : setting.note === undefined ? {} : { note: setting.note })} {...reset}>
+    <ShownSettingRow shown={shown} label={label} place={field === "instructions" || field === "options" ? "under" : "end"} {...(readOnly ? { note: setting.fixed ?? READ_ONLY_REPO_NOTE } : {})} {...reset}>
       {control}
     </ShownSettingRow>
   );
